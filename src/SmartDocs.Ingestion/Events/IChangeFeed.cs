@@ -20,7 +20,9 @@ public interface IChangeFeed
 
     /// <summary>
     /// Acknowledge that an event was processed successfully, so the broker does not
-    /// redeliver it. A no-op for at-most-once transports.
+    /// redeliver it. An event that is never acked is redelivered only by transports
+    /// that track delivery (peek-lock, visibility timeout, uncommitted offset); for
+    /// at-most-once transports this is a no-op and an unacked event is simply gone.
     /// </summary>
     Task AckAsync(DocumentChanged changed, CancellationToken cancellationToken = default);
 }
@@ -30,7 +32,9 @@ public interface IChangeFeed
 /// <see cref="Channel{T}"/>. Lets the ingest event pipeline run end to end with no
 /// broker — used by the unit tests and the dev inner loop. A publisher calls
 /// <see cref="PublishAsync"/> (or <see cref="Complete"/> to close the feed); the
-/// consumer drains it through <see cref="SubscribeAsync"/>.
+/// consumer drains it through <see cref="SubscribeAsync"/>. Delivery is at-most-once:
+/// reading an event removes it from the channel, so an event whose processing fails is
+/// not redelivered, and nothing survives a process restart.
 /// </summary>
 public sealed class ChannelChangeFeed : IChangeFeed
 {
@@ -58,7 +62,7 @@ public sealed class ChannelChangeFeed : IChangeFeed
     /// <inheritdoc />
     public Task AckAsync(DocumentChanged changed, CancellationToken cancellationToken = default)
     {
-        // In-process delivery is exactly-once already; nothing to ack to a broker.
+        // At-most-once: the read already removed the event; there is nothing to ack.
         ArgumentNullException.ThrowIfNull(changed);
         return Task.CompletedTask;
     }
