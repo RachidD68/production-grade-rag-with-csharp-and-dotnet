@@ -109,12 +109,132 @@ public sealed class IngestEventConsumerTests
         Assert.DoesNotContain("doc-1#2", ids);
     }
 
+    [Fact]
+    public async Task A_failed_event_does_not_stop_the_background_loop()
+    {
+        var feed = new RecordingFeed();
+        var reingest = new RecordingReingest { FailFor = "doc-bad" };
+        using var consumer = new IngestEventConsumer(
+            feed, reingest, (_, _) => Task.CompletedTask, NullLogger<IngestEventConsumer>.Instance);
+
+        await feed.PublishAsync(new DocumentChanged("doc-bad", "t", 1));
+        await feed.PublishAsync(new DocumentChanged("doc-good", "t", 1));
+        feed.Complete();
+
+        await consumer.StartAsync(default);
+        await consumer.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(consumer.ExecuteTask.IsCompletedSuccessfully);
+        Assert.Equal(["doc-bad", "doc-good"], reingest.Reingested);
+        Assert.Equal(["doc-good"], feed.Acked.Select(e => e.DocumentId));
+    }
+
+    [Fact]
+    public async Task A_timeout_inside_reingest_is_a_failed_event_not_a_shutdown()
+    {
+        // HttpClient timeouts surface as TaskCanceledException even though the host
+        // is not stopping; that must not end the loop either.
+        var feed = new RecordingFeed();
+        var reingest = new RecordingReingest { FailFor = "doc-slow", Failure = new TaskCanceledException("timeout") };
+        using var consumer = new IngestEventConsumer(
+            feed, reingest, (_, _) => Task.CompletedTask, NullLogger<IngestEventConsumer>.Instance);
+
+        await feed.PublishAsync(new DocumentChanged("doc-slow", "t", 1));
+        await feed.PublishAsync(new DocumentChanged("doc-next", "t", 1));
+        feed.Complete();
+
+        await consumer.StartAsync(default);
+        await consumer.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(consumer.ExecuteTask.IsCompletedSuccessfully);
+        Assert.Equal(["doc-next"], feed.Acked.Select(e => e.DocumentId));
+    }
+
+    [Fact]
+    public async Task A_failed_event_is_not_acked_and_can_be_retried()
+    {
+        var feed = new RecordingFeed();
+        var reingest = new RecordingReingest { FailFor = "doc-1" };
+        var consumer = new IngestEventConsumer(
+            feed, reingest, (_, _) => Task.CompletedTask, NullLogger<IngestEventConsumer>.Instance);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => consumer.ProcessAsync(new DocumentChanged("doc-1", "t", 4)));
+        Assert.Empty(feed.Acked);
+
+        reingest.FailFor = null; // the redelivery succeeds
+        Assert.True(await consumer.ProcessAsync(new DocumentChanged("doc-1", "t", 4)));
+        Assert.Single(feed.Acked);
+    }
+
+    [Fact]
+    public async Task The_version_guard_never_moves_backwards_under_concurrent_events()
+    {
+        // v2 starts first and stalls; v3 overtakes it and completes; then v2 completes.
+        // The guard must stay at 3, so a redelivered v3 is still recognized as done.
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reingest = new RecordingReingest { Gate = (_, call) => call == 1 ? release.Task : Task.CompletedTask };
+        var consumer = new IngestEventConsumer(
+            new ChannelChangeFeed(), reingest, (_, _) => Task.CompletedTask,
+            NullLogger<IngestEventConsumer>.Instance);
+
+        var v2 = consumer.ProcessAsync(new DocumentChanged("doc-1", "t", 2));
+        Assert.True(await consumer.ProcessAsync(new DocumentChanged("doc-1", "t", 3)));
+        release.SetResult();
+        await v2;
+
+        var redelivered = await consumer.ProcessAsync(new DocumentChanged("doc-1", "t", 3));
+
+        Assert.False(redelivered);
+        Assert.Equal(2, reingest.Reingested.Count);
+    }
+
     private sealed class RecordingReingest : IDocumentReingestService
     {
+        private int _calls;
+
         public List<string> Reingested { get; } = [];
-        public Task ReingestAsync(string documentId, CancellationToken cancellationToken = default)
+        public string? FailFor { get; set; }
+        public Exception Failure { get; init; } = new HttpRequestException("embedding provider down");
+        public Func<string, int, Task>? Gate { get; init; }
+
+        public async Task ReingestAsync(string documentId, CancellationToken cancellationToken = default)
         {
-            Reingested.Add(documentId);
+            var call = Interlocked.Increment(ref _calls);
+            lock (Reingested)
+            {
+                Reingested.Add(documentId);
+            }
+            if (Gate is not null)
+            {
+                await Gate(documentId, call);
+            }
+            if (string.Equals(documentId, FailFor, StringComparison.Ordinal))
+            {
+                throw Failure;
+            }
+        }
+    }
+
+    /// <summary>A channel-backed feed that records which events were acked.</summary>
+    private sealed class RecordingFeed : IChangeFeed
+    {
+        private readonly ChannelChangeFeed _inner = new();
+
+        public List<DocumentChanged> Acked { get; } = [];
+
+        public ValueTask PublishAsync(DocumentChanged changed) => _inner.PublishAsync(changed);
+
+        public void Complete() => _inner.Complete();
+
+        public IAsyncEnumerable<DocumentChanged> SubscribeAsync(CancellationToken cancellationToken = default) =>
+            _inner.SubscribeAsync(cancellationToken);
+
+        public Task AckAsync(DocumentChanged changed, CancellationToken cancellationToken = default)
+        {
+            lock (Acked)
+            {
+                Acked.Add(changed);
+            }
             return Task.CompletedTask;
         }
     }
