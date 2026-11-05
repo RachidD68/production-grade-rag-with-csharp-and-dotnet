@@ -79,6 +79,33 @@ public sealed partial class SmartDocsMemoryProviderTests
             s => s.Contains("remember about this user", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Recall_adds_memory_without_dropping_the_question_tools_or_instructions()
+    {
+        // First-edition defect: InvokingCoreAsync returned ONLY the memory message, and
+        // ChatClientAgent replaces the request context with whatever that hook returns,
+        // so a recall turn reached the model without the user's question, the
+        // retrieval tools or the agent's instructions.
+        var store = new InMemoryVectorStore("mem-merge");
+        await store.EnsureCollectionExistsAsync();
+        var embeddings = BuildEmbeddingService();
+        var summarizer = new ScriptedChatClient(_ => "The user works in the Montreal office.");
+        await RememberAsync(store, embeddings, summarizer, "user-A", "Where am I based?");
+
+        var provider = new SmartDocsMemoryProvider(store, embeddings, summarizer);
+        var chat = new CapturingChatClient();
+        var agent = SmartDocsAgent.CreateWithMemory(chat, provider, new ConstantRetriever([]));
+        var session = await agent.CreateSessionAsync();
+        SmartDocsMemoryProvider.WithUserId(session, "user-A");
+
+        await agent.RunAsync("Which office am I in?", session, options: null);
+
+        Assert.Contains(chat.SystemMessages, s => s.Contains("Montreal", StringComparison.Ordinal));
+        Assert.Contains(chat.UserMessages, u => u.Contains("Which office am I in?", StringComparison.Ordinal));
+        Assert.NotEmpty(chat.ToolNames);
+        Assert.False(string.IsNullOrWhiteSpace(chat.Instructions));
+    }
+
     // Runs one turn that lets the provider remember a fact for the user.
     private static async Task RememberAsync(
         InMemoryVectorStore store,
@@ -160,6 +187,12 @@ public sealed partial class SmartDocsMemoryProviderTests
     {
         public List<string> SystemMessages { get; } = [];
 
+        public List<string> UserMessages { get; } = [];
+
+        public List<string> ToolNames { get; } = [];
+
+        public string? Instructions { get; private set; }
+
         public ChatClientMetadata Metadata { get; } = new("capturing");
 
         public Task<ChatResponse> GetResponseAsync(
@@ -167,7 +200,7 @@ public sealed partial class SmartDocsMemoryProviderTests
             ChatOptions? options = null,
             CancellationToken cancellationToken = default)
         {
-            Capture(messages);
+            Capture(messages, options);
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "ok")));
         }
 
@@ -176,7 +209,7 @@ public sealed partial class SmartDocsMemoryProviderTests
             ChatOptions? options = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            Capture(messages);
+            Capture(messages, options);
             await Task.Yield();
             yield return new ChatResponseUpdate(ChatRole.Assistant, "ok");
         }
@@ -186,14 +219,26 @@ public sealed partial class SmartDocsMemoryProviderTests
 
         public void Dispose() { }
 
-        private void Capture(IEnumerable<ChatMessage> messages)
+        private void Capture(IEnumerable<ChatMessage> messages, ChatOptions? options)
         {
-            foreach (var m in messages.Where(m => m.Role == ChatRole.System))
+            foreach (var m in messages.Where(m => !string.IsNullOrWhiteSpace(m.Text)))
             {
-                if (!string.IsNullOrWhiteSpace(m.Text))
+                if (m.Role == ChatRole.System)
                 {
                     SystemMessages.Add(m.Text);
                 }
+                else if (m.Role == ChatRole.User)
+                {
+                    UserMessages.Add(m.Text);
+                }
+            }
+
+            ToolNames.AddRange(options?.Tools?.Select(t => t.Name) ?? []);
+            Instructions ??= options?.Instructions;
+            if (string.IsNullOrWhiteSpace(Instructions))
+            {
+                // Some agent versions send instructions as a system message instead.
+                Instructions = SystemMessages.FirstOrDefault(s => !s.Contains("remember about this user", StringComparison.Ordinal));
             }
         }
     }

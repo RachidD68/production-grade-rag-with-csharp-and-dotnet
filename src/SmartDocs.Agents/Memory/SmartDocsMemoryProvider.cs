@@ -13,10 +13,11 @@ namespace SmartDocs.Agents.Memory;
 /// on the way <em>out</em> (remember) of every agent turn.
 ///
 /// <list type="bullet">
-///   <item><b>Recall</b> (<see cref="InvokingCoreAsync"/>) — embed the incoming
+///   <item><b>Recall</b> (<see cref="ProvideAIContextAsync"/>) — embed the incoming
 ///   question, search the caller's memory partition, and return the top facts as a
-///   system message MAF prepends to the request.</item>
-///   <item><b>Remember</b> (<see cref="InvokedCoreAsync"/>) — after the turn,
+///   system message. The base class merges it into the request context, so the
+///   question, history, tools and instructions all still reach the model.</item>
+///   <item><b>Remember</b> (<see cref="StoreAIContextAsync"/>) — after a successful turn,
 ///   distil one to three durable facts (via the summarizer, with a deterministic
 ///   fallback) and upsert them into the vector store.</item>
 /// </list>
@@ -38,10 +39,18 @@ namespace SmartDocs.Agents.Memory;
 /// </para>
 ///
 /// <para>
-/// The managed alternative is <c>Mem0Provider</c> (see
-/// <see cref="SmartDocsMemoryRegistration"/>); both are <see cref="AIContextProvider"/>s,
-/// so swapping one for the other is a single line in
-/// <see cref="ChatClientAgentOptions.AIContextProviders"/>.
+/// <b>Override the provide/store hooks, not the core hooks.</b>
+/// <see cref="AIContextProvider.InvokingCoreAsync"/> must return the <em>full</em> merged
+/// context (the agent replaces its request with it); returning only the memory message
+/// silently drops the question, history, tools and instructions. This provider overrides
+/// <see cref="ProvideAIContextAsync"/> and <see cref="StoreAIContextAsync"/> so the base
+/// class does the merging, source stamping and failure filtering.
+/// </para>
+///
+/// <para>
+/// MAF's first-party alternative over the same vector abstractions is
+/// <c>ChatHistoryMemoryProvider</c>; both are <see cref="AIContextProvider"/>s, so swapping
+/// one for the other is a single line in <see cref="ChatClientAgentOptions.AIContextProviders"/>.
 /// </para>
 /// </summary>
 public sealed class SmartDocsMemoryProvider : AIContextProvider
@@ -100,12 +109,12 @@ public sealed class SmartDocsMemoryProvider : AIContextProvider
 
     /// <summary>
     /// Recall hook. Embeds the incoming question, searches the caller's memory
-    /// partition, and returns the top facts as a single system message MAF prepends
-    /// to the request. Returns an empty context when no tenant is bound or no
-    /// memories match — the agent then runs ungrounded by memory, as it would
-    /// without this provider.
+    /// partition, and returns the top facts as a single system message for the base
+    /// class to merge into the request. Returns an empty context when no tenant is
+    /// bound or no memories match — the agent then runs ungrounded by memory, as it
+    /// would without this provider.
     /// </summary>
-    protected override async ValueTask<AIContext> InvokingCoreAsync(
+    protected override async ValueTask<AIContext> ProvideAIContextAsync(
         InvokingContext context,
         CancellationToken cancellationToken = default)
     {
@@ -156,11 +165,11 @@ public sealed class SmartDocsMemoryProvider : AIContextProvider
     }
 
     /// <summary>
-    /// Remember hook. After the turn completes, distils durable facts from the
-    /// question and the agent's answer and upserts them into the caller's memory
-    /// partition. No-ops when no tenant is bound or the turn faulted.
+    /// Remember hook. After a successful turn (the base class skips faulted ones),
+    /// distils durable facts from the question and the agent's answer and upserts
+    /// them into the caller's memory partition. No-ops when no tenant is bound.
     /// </summary>
-    protected override async ValueTask InvokedCoreAsync(
+    protected override async ValueTask StoreAIContextAsync(
         InvokedContext context,
         CancellationToken cancellationToken = default)
     {

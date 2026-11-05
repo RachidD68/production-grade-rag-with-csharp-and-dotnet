@@ -134,9 +134,9 @@ public static class SmartDocsAgent
     ///
     /// <para>
     /// Pass <paramref name="memory"/> from
-    /// <see cref="SmartDocsMemoryRegistration"/> — either the self-hosted
-    /// <see cref="SmartDocsMemoryProvider"/> or the managed <c>Mem0Provider</c>; the
-    /// agent doesn't care which. Bind the tenant on the session before the first turn
+    /// <see cref="SmartDocsMemoryRegistration"/> (the self-hosted
+    /// <see cref="SmartDocsMemoryProvider"/>) or MAF's <c>ChatHistoryMemoryProvider</c>;
+    /// the agent doesn't care which. Bind the tenant on the session before the first turn
     /// (the self-hosted provider reads the user id from
     /// <see cref="AgentSession.StateBag"/>).
     /// </para>
