@@ -31,15 +31,18 @@ public sealed class CitationTests
     }
 
     [Fact]
-    public void CitationPipeline_skips_invalid_source_indices()
+    public void CitationPipeline_flags_invalid_source_indices_instead_of_dropping_them()
     {
         var sources = new[] { new RetrievalResult(Chunk("a", "Only Source"), 0.9) };
 
         var citations = CitationPipeline.ExtractCitations(
             "First [Source 1]. Second [Source 99]. Third [Source 0].", sources);
 
-        Assert.Single(citations);
+        Assert.Equal(3, citations.Count);
         Assert.Equal(1, citations[0].SourceIndex);
+        Assert.Equal(CitationStatus.Unverified, citations[0].Status);
+        Assert.Equal(CitationStatus.InvalidMarker, citations[1].Status);
+        Assert.Equal(CitationStatus.InvalidMarker, citations[2].Status);
     }
 
     [Fact]

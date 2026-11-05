@@ -1,0 +1,213 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Serialization;
+using SmartDocs.Core.Documents;
+
+namespace SmartDocs.Generation.Citations;
+
+/// <summary>
+/// What is known about one <c>[Source N]</c> marker. Parsing a marker proves
+/// only that the model <em>wrote</em> it; it says nothing about whether the
+/// source supports the claim. So every parsed citation starts as
+/// <see cref="Unverified"/>, and only a real verification step
+/// (<see cref="ICitationVerifier"/>) may move it to <see cref="Supported"/> or
+/// <see cref="Unsupported"/>.
+/// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter<CitationStatus>))]
+public enum CitationStatus
+{
+    /// <summary>The marker resolved to a source, but nobody has checked that the source supports the claim. The default.</summary>
+    Unverified = 0,
+
+    /// <summary>A verifier judged that the cited source supports the claim.</summary>
+    Supported = 1,
+
+    /// <summary>A verifier judged that the cited source does not support the claim.</summary>
+    Unsupported = 2,
+
+    /// <summary>The marker points at a source number that was not in the context (e.g. <c>[Source 99]</c> with three sources).</summary>
+    InvalidMarker = 3,
+
+    /// <summary>
+    /// At audit time the cited chunk no longer matches the evidence pinned when
+    /// the answer was produced (its text hash differs, or the chunk is gone).
+    /// </summary>
+    ChangedSinceAnswer = 4,
+}
+
+/// <summary>Wire labels for <see cref="CitationStatus"/> (the legacy <c>Confidence</c> string).</summary>
+public static class CitationStatusLabels
+{
+    /// <summary>The upper-case label for <paramref name="status"/>, e.g. <c>"UNVERIFIED"</c>.</summary>
+    public static string ToLabel(this CitationStatus status) => status switch
+    {
+        CitationStatus.Supported => "SUPPORTED",
+        CitationStatus.Unsupported => "UNSUPPORTED",
+        CitationStatus.InvalidMarker => "INVALID_MARKER",
+        CitationStatus.ChangedSinceAnswer => "CHANGED_SINCE_ANSWER",
+        _ => "UNVERIFIED",
+    };
+
+    /// <summary>
+    /// Parse a label produced by <see cref="ToLabel"/> (case-insensitive).
+    /// Anything unrecognized maps to <see cref="CitationStatus.Unverified"/> —
+    /// an unknown label is never read as support.
+    /// </summary>
+    public static CitationStatus Parse(string? label) => label?.Trim().ToUpperInvariant() switch
+    {
+        "SUPPORTED" => CitationStatus.Supported,
+        "UNSUPPORTED" => CitationStatus.Unsupported,
+        "INVALID_MARKER" => CitationStatus.InvalidMarker,
+        "CHANGED_SINCE_ANSWER" => CitationStatus.ChangedSinceAnswer,
+        _ => CitationStatus.Unverified,
+    };
+}
+
+/// <summary>
+/// One claim in the answer paired with the source its <c>[Source N]</c> marker
+/// points at, plus the <em>evidence pin</em>: the chunk text hash, offsets and
+/// (when known) document version exactly as they were placed in the prompt.
+/// A chunk id alone is not evidence — positional ids such as
+/// <c>{DocumentId}#{ChunkIndex}</c> survive a re-ingest even when the text
+/// under them changes — so an auditor compares the pin, not the id, against the
+/// current chunk (<see cref="CitationEvidence.Check"/>).
+/// </summary>
+public sealed record Citation
+{
+    /// <summary>Create a citation with an explicit <see cref="CitationStatus"/> and optional evidence pin.</summary>
+    /// <param name="ClaimText">The sentence the marker annotates, with the markers stripped.</param>
+    /// <param name="SourceIndex">The 1-based <c>N</c> of <c>[Source N]</c>.</param>
+    /// <param name="ChunkId">Cited chunk id, or <see cref="string.Empty"/> for an <see cref="CitationStatus.InvalidMarker"/>.</param>
+    /// <param name="DocumentId">Parent document id, or empty for an invalid marker.</param>
+    /// <param name="Title">Parent document title, or empty for an invalid marker.</param>
+    /// <param name="Status">What is known about the citation; see <see cref="CitationStatus"/>.</param>
+    /// <param name="ContentSha256">Lowercase hex SHA-256 of the chunk text that was in the prompt; null when not pinned.</param>
+    /// <param name="StartCharOffset">Inclusive offset of the chunk in the parent document's content, as retrieved.</param>
+    /// <param name="EndCharOffset">Exclusive offset of the chunk in the parent document's content, as retrieved.</param>
+    /// <param name="DocumentVersion">Version of the parent document, when the store exposes one (null until it does).</param>
+    /// <param name="ProvenanceSignature">The chunk's ingest-time provenance signature, as retrieved (null when unsigned).</param>
+    [JsonConstructor]
+    public Citation(
+        string ClaimText,
+        int SourceIndex,
+        string ChunkId,
+        string DocumentId,
+        string Title,
+        CitationStatus Status,
+        string? ContentSha256 = null,
+        int? StartCharOffset = null,
+        int? EndCharOffset = null,
+        string? DocumentVersion = null,
+        string? ProvenanceSignature = null)
+    {
+        this.ClaimText = ClaimText;
+        this.SourceIndex = SourceIndex;
+        this.ChunkId = ChunkId;
+        this.DocumentId = DocumentId;
+        this.Title = Title;
+        this.Status = Status;
+        this.ContentSha256 = ContentSha256;
+        this.StartCharOffset = StartCharOffset;
+        this.EndCharOffset = EndCharOffset;
+        this.DocumentVersion = DocumentVersion;
+        this.ProvenanceSignature = ProvenanceSignature;
+    }
+
+    /// <summary>
+    /// First-edition shape: a citation labelled with a free-form confidence
+    /// string. The label is parsed with <see cref="CitationStatusLabels.Parse"/>
+    /// (unknown labels become <see cref="CitationStatus.Unverified"/>); the
+    /// evidence pin is left empty. Prefer the <see cref="CitationStatus"/>
+    /// overload, or <see cref="CitationPipeline.ExtractCitations"/>.
+    /// </summary>
+    public Citation(
+        string ClaimText,
+        int SourceIndex,
+        string ChunkId,
+        string DocumentId,
+        string Title,
+        string Confidence)
+        : this(ClaimText, SourceIndex, ChunkId, DocumentId, Title, CitationStatusLabels.Parse(Confidence))
+    {
+    }
+
+    /// <summary>The sentence the marker annotates, with the markers stripped.</summary>
+    public string ClaimText { get; init; }
+
+    /// <summary>The 1-based <c>N</c> of <c>[Source N]</c>.</summary>
+    public int SourceIndex { get; init; }
+
+    /// <summary>Cited chunk id, or empty for an invalid marker.</summary>
+    public string ChunkId { get; init; }
+
+    /// <summary>Parent document id, or empty for an invalid marker.</summary>
+    public string DocumentId { get; init; }
+
+    /// <summary>Parent document title, or empty for an invalid marker.</summary>
+    public string Title { get; init; }
+
+    /// <summary>What is known about the citation. Defaults to <see cref="CitationStatus.Unverified"/>.</summary>
+    public CitationStatus Status { get; init; }
+
+    /// <summary>Lowercase hex SHA-256 of the chunk text as it was placed in the prompt.</summary>
+    public string? ContentSha256 { get; init; }
+
+    /// <summary>Inclusive offset of the chunk in the parent document's content, as retrieved.</summary>
+    public int? StartCharOffset { get; init; }
+
+    /// <summary>Exclusive offset of the chunk in the parent document's content, as retrieved.</summary>
+    public int? EndCharOffset { get; init; }
+
+    /// <summary>Parent document version, when the store exposes one. Null for now.</summary>
+    public string? DocumentVersion { get; init; }
+
+    /// <summary>The chunk's provenance signature as retrieved (null when unsigned).</summary>
+    public string? ProvenanceSignature { get; init; }
+
+    /// <summary>The legacy upper-case label of <see cref="Status"/>, e.g. <c>"UNVERIFIED"</c>.</summary>
+    public string Confidence => Status.ToLabel();
+}
+
+/// <summary>
+/// Evidence pinning helpers: hash what was retrieved, and later compare a
+/// citation's pin with the chunk as it is now.
+/// </summary>
+public static class CitationEvidence
+{
+    /// <summary>Lowercase hex SHA-256 of the UTF-8 bytes of <paramref name="text"/>.</summary>
+    public static string Sha256(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    }
+
+    /// <summary>
+    /// Re-check <paramref name="citation"/> against <paramref name="current"/>,
+    /// the chunk as the store holds it now. Returns
+    /// <see cref="CitationStatus.ChangedSinceAnswer"/> when the chunk is gone, its
+    /// id differs, or its text hash differs from the pinned
+    /// <see cref="Citation.ContentSha256"/>; <see cref="CitationStatus.Unverified"/>
+    /// when the citation carries no pin (nothing to compare, so nothing is
+    /// proven); otherwise the citation's own status, unchanged.
+    /// <see cref="CitationStatus.InvalidMarker"/> is returned as is.
+    /// </summary>
+    public static CitationStatus Check(Citation citation, DocumentChunk? current)
+    {
+        ArgumentNullException.ThrowIfNull(citation);
+        if (citation.Status == CitationStatus.InvalidMarker)
+        {
+            return CitationStatus.InvalidMarker;
+        }
+        if (citation.ContentSha256 is not { } pinned)
+        {
+            return CitationStatus.Unverified;
+        }
+        if (current is null
+            || !string.Equals(current.ChunkId, citation.ChunkId, StringComparison.Ordinal)
+            || !string.Equals(Sha256(current.Text), pinned, StringComparison.Ordinal))
+        {
+            return CitationStatus.ChangedSinceAnswer;
+        }
+        return citation.Status;
+    }
+}
