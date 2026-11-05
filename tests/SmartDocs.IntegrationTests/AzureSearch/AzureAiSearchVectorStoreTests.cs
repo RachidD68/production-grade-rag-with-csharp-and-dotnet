@@ -16,16 +16,9 @@ public sealed class AzureAiSearchVectorStoreTests
 {
     private const string GateVar = "RUN_AZURE_SEARCH_INTEGRATION";
 
-    [Fact]
+    [RequiresEnvFact(GateVar, "set AZURE_SEARCH_ENDPOINT and AZURE_SEARCH_API_KEY")]
     public async Task Roundtrip_upsert_search_delete_against_real_azure_search()
     {
-        if (Environment.GetEnvironmentVariable(GateVar) != "1")
-        {
-            Console.WriteLine(
-                "[SKIP] set RUN_AZURE_SEARCH_INTEGRATION=1 + AZURE_SEARCH_ENDPOINT/AZURE_SEARCH_API_KEY to run");
-            return;
-        }
-
         var endpoint = Environment.GetEnvironmentVariable("AZURE_SEARCH_ENDPOINT");
         var apiKey = Environment.GetEnvironmentVariable("AZURE_SEARCH_API_KEY");
         Assert.False(string.IsNullOrWhiteSpace(endpoint), "AZURE_SEARCH_ENDPOINT must be set when the gate is on.");

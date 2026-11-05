@@ -23,20 +23,11 @@ namespace SmartDocs.IntegrationTests.Ollama;
 public sealed class OllamaProviderTests
 {
     private const string GateVar = "RUN_OLLAMA_INTEGRATION";
-    private const string GateMessage = "Set RUN_OLLAMA_INTEGRATION=1 and start a local Ollama to run.";
+    private const string HowToRun = "start a local Ollama with nomic-embed-text and llama3.2 pulled";
 
-    [Fact]
+    [RequiresEnvFact(GateVar, HowToRun)]
     public async Task Ollama_provider_can_actually_embed_text()
     {
-        if (!IsGateOpen(out var skipReason))
-        {
-            // xunit v2 has no runtime Assert.Skip; we vacuously pass with a
-            // log line so opt-in test runs surface a clear "ran" / "skipped"
-            // signal, and CI without Ollama doesn't fail.
-            Console.WriteLine($"[SKIP] {skipReason}");
-            return;
-        }
-
         var sp = BuildOllamaProvider();
         var embeddings = sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>();
 
@@ -50,15 +41,9 @@ public sealed class OllamaProviderTests
         Assert.Equal(768, vector.Length);
     }
 
-    [Fact]
+    [RequiresEnvFact(GateVar, HowToRun)]
     public async Task Ollama_provider_can_actually_chat()
     {
-        if (!IsGateOpen(out var skipReason))
-        {
-            Console.WriteLine($"[SKIP] {skipReason}");
-            return;
-        }
-
         var sp = BuildOllamaProvider();
         var chat = sp.GetRequiredService<IChatClient>();
 
@@ -67,17 +52,6 @@ public sealed class OllamaProviderTests
 
         Assert.NotNull(response);
         Assert.False(string.IsNullOrWhiteSpace(response.Text), "chat response should not be empty");
-    }
-
-    private static bool IsGateOpen(out string skipReason)
-    {
-        if (Environment.GetEnvironmentVariable(GateVar) != "1")
-        {
-            skipReason = GateMessage;
-            return false;
-        }
-        skipReason = string.Empty;
-        return true;
     }
 
     private static ServiceProvider BuildOllamaProvider()

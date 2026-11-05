@@ -15,15 +15,9 @@ public sealed class QdrantVectorStoreTests
 {
     private const string GateVar = "RUN_QDRANT_INTEGRATION";
 
-    [Fact]
+    [RequiresEnvFact(GateVar, "start a local Qdrant on localhost:6334 (gRPC)")]
     public async Task Roundtrip_upsert_search_delete_against_real_qdrant()
     {
-        if (Environment.GetEnvironmentVariable(GateVar) != "1")
-        {
-            Console.WriteLine("[SKIP] set RUN_QDRANT_INTEGRATION=1 + start a local Qdrant to run");
-            return;
-        }
-
         var collection = $"smartdocs-itest-{Guid.NewGuid():N}";
         var client = new QdrantClient("localhost", port: 6334);
         var store = new QdrantVectorStore(client, collection, vectorSize: 3);
