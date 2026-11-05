@@ -4,7 +4,10 @@ using SmartDocs.Core.Documents;
 
 namespace SmartDocs.Ingestion.Indexing;
 
-/// <summary>Embed the chunk itself; the baseline strategy.</summary>
+/// <summary>
+/// Embed the chunk itself; the baseline strategy. The row is the chunk, so it
+/// keeps the chunk's own <see cref="DocumentChunk.ChunkId"/>.
+/// </summary>
 public sealed class ChunkIndexingStrategy : IIndexingStrategy
 {
     public string Strategy => "chunk";
@@ -22,6 +25,9 @@ public sealed class ChunkIndexingStrategy : IIndexingStrategy
 /// <summary>
 /// Embed the first sentence of the chunk (the "proposition"); retrieve the
 /// full chunk. Cheap and surprisingly effective on dense paragraph corpora.
+/// The row is keyed <c>{ChunkId}::sub-chunk:0</c> (see
+/// <see cref="IndexedRepresentation"/>) so it can share a collection with the
+/// chunk's own row.
 /// </summary>
 public sealed partial class SubChunkIndexingStrategy : IIndexingStrategy
 {
@@ -41,7 +47,7 @@ public sealed partial class SubChunkIndexingStrategy : IIndexingStrategy
         {
             yield break;
         }
-        yield return new IndexedItem(first, chunk);
+        yield return new IndexedItem(first, IndexedRepresentation.For(chunk, Strategy, 0));
     }
 }
 
@@ -49,7 +55,11 @@ public sealed partial class SubChunkIndexingStrategy : IIndexingStrategy
 /// Generate <c>QuestionsPerChunk</c> hypothetical questions per chunk via
 /// an <see cref="IChatClient"/>; embed each question; retrieve the parent
 /// chunk. Pays an extra LLM call per chunk at index time and produces the
-/// strongest top-1 retrieval on FAQ-style corpora.
+/// strongest top-1 retrieval on FAQ-style corpora. Each question is its own
+/// row, keyed <c>{ChunkId}::query:{n}</c> (see <see cref="IndexedRepresentation"/>),
+/// so the N rows coexist in the store instead of overwriting each other;
+/// search through a <see cref="ParentResolvingVectorStore"/> to get each
+/// parent chunk back once.
 /// </summary>
 public sealed class QueryIndexingStrategy : IIndexingStrategy
 {
@@ -77,15 +87,19 @@ public sealed class QueryIndexingStrategy : IIndexingStrategy
             $"Passage:\n{chunk.Text}";
         var response = await _chat.GetResponseAsync(prompt, cancellationToken: cancellationToken).ConfigureAwait(false);
         var text = response.Text ?? string.Empty;
+        var ordinal = 0;
         foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            yield return new IndexedItem(line, chunk);
+            yield return new IndexedItem(line, IndexedRepresentation.For(chunk, Strategy, ordinal++));
         }
     }
 }
 
-/// <summary>Embed an LLM-generated summary; retrieve the original chunk.</summary>
+/// <summary>
+/// Embed an LLM-generated summary; retrieve the original chunk. The row is
+/// keyed <c>{ChunkId}::summary:0</c> (see <see cref="IndexedRepresentation"/>).
+/// </summary>
 public sealed class SummaryIndexingStrategy : IIndexingStrategy
 {
     private readonly IChatClient _chat;
@@ -110,6 +124,6 @@ public sealed class SummaryIndexingStrategy : IIndexingStrategy
         {
             yield break;
         }
-        yield return new IndexedItem(summary, chunk);
+        yield return new IndexedItem(summary, IndexedRepresentation.For(chunk, Strategy, 0));
     }
 }

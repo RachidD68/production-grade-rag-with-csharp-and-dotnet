@@ -30,4 +30,17 @@ public interface IIndexingStrategy
 }
 
 /// <summary>An ((embedding-input text), (retrieval-time payload chunk)) pair.</summary>
-public sealed record IndexedItem(string EmbedText, DocumentChunk Payload);
+/// <param name="EmbedText">The text the embedding service encodes.</param>
+/// <param name="Payload">
+/// The row to store: the source chunk itself (chunk strategy), or a copy of it
+/// keyed by its own representation id (see <see cref="IndexedRepresentation"/>)
+/// so that several rows from one chunk never overwrite each other.
+/// </param>
+public sealed record IndexedItem(string EmbedText, DocumentChunk Payload)
+{
+    /// <summary>The stored row's id (the <see cref="DocumentChunk.ChunkId"/> of <see cref="Payload"/>).</summary>
+    public string RepresentationId => Payload.ChunkId;
+
+    /// <summary>The id of the source chunk this row resolves to at retrieval time.</summary>
+    public string ParentChunkId => IndexedRepresentation.ParentChunkIdOf(Payload.ChunkId);
+}

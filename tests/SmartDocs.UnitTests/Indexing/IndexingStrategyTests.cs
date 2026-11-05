@@ -31,7 +31,9 @@ public sealed class IndexingStrategyTests
 
         Assert.Single(items);
         Assert.Equal("First sentence.", items[0].EmbedText);
-        Assert.Same(chunk, items[0].Payload);
+        Assert.Equal("d#0::sub-chunk:0", items[0].RepresentationId);
+        Assert.Equal("d#0", items[0].ParentChunkId);
+        Assert.Equal(chunk with { ChunkId = "d#0::sub-chunk:0" }, items[0].Payload);
     }
 
     [Fact]
@@ -43,7 +45,10 @@ public sealed class IndexingStrategyTests
 
         Assert.Equal(3, items.Count);
         Assert.Equal("How many vacation days?", items[0].EmbedText);
-        Assert.Same(chunk, items[0].Payload);
+        Assert.Equal(["d#0::query:0", "d#0::query:1", "d#0::query:2"], items.Select(i => i.RepresentationId));
+        Assert.All(items, i => Assert.Equal("d#0", i.ParentChunkId));
+        Assert.All(items, i => Assert.Equal(chunk.Text, i.Payload.Text));
+        Assert.All(items, i => Assert.Equal(chunk.DocumentId, i.Payload.DocumentId));
     }
 
     [Fact]
@@ -55,6 +60,8 @@ public sealed class IndexingStrategyTests
 
         Assert.Single(items);
         Assert.Equal("HR policy with detailed exceptions.", items[0].EmbedText);
+        Assert.Equal("d#0::summary:0", items[0].RepresentationId);
+        Assert.Equal(chunk.Text, items[0].Payload.Text);
     }
 
     [Fact]
