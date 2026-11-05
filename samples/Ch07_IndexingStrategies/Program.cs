@@ -5,8 +5,14 @@
 // strategy projects a DocumentChunk into one or more "embedding inputs"; the
 // harness embeds those inputs, upserts them into a fresh in-memory vector
 // store, runs a fixed gold query set, and reports recall@k alongside the cost
-// signals that distinguish the strategies — vectors indexed, index-time LLM
+// signals that distinguish the strategies — rows stored, index-time LLM
 // calls, and wall-clock.
+//
+// Every row a strategy emits has its own id ({ChunkId}::{strategy}:{n}, see
+// IndexedRepresentation), so query indexing's N questions per chunk coexist
+// in the store; the gold queries search through a ParentResolvingVectorStore,
+// which folds the question hits back onto their parent chunk so each of the
+// K slots holds a distinct passage.
 //
 // Deterministic and offline by default: a bag-of-words embedder and a stub
 // IChatClient stand in for a real model so the run is reproducible in CI with
@@ -102,16 +108,17 @@ foreach (var strategy in strategies)
 // --- Comparison table. ------------------------------------------------------
 Console.WriteLine();
 Console.WriteLine(
-    $"{"strategy",-10} {"vectors",8} {"LLM calls",10} {$"recall@{K}",10} {"wall (ms)",10}");
-Console.WriteLine(new string('-', 52));
+    $"{"strategy",-10} {"embedded",9} {"stored",7} {"LLM calls",10} {$"recall@{K}",10} {"wall (ms)",10}");
+Console.WriteLine(new string('-', 61));
 foreach (var r in reports)
 {
     Console.WriteLine(
-        $"{r.Strategy,-10} {r.VectorsIndexed,8} {r.LlmCalls,10} {r.RecallAtK,10:P1} {r.WallClockMs,10:F1}");
+        $"{r.Strategy,-10} {r.VectorsIndexed,9} {r.RowsStored,7} {r.LlmCalls,10} {r.RecallAtK,10:P1} {r.WallClockMs,10:F1}");
 }
 Console.WriteLine();
-Console.WriteLine($"Recall is measured at k={K} over {gold.Count} gold queries; vectors are the embedding");
-Console.WriteLine("inputs each strategy produced (query indexing fans one chunk out to N rows).");
+Console.WriteLine($"Recall is measured at k={K} distinct parent chunks over {gold.Count} gold queries.");
+Console.WriteLine("'embedded' counts the embedding inputs each strategy produced; 'stored' counts the rows");
+Console.WriteLine("read back from the store (query indexing fans one chunk out to N rows, each with its own id).");
 return 0;
 
 // --- Harness ----------------------------------------------------------------
@@ -128,25 +135,37 @@ static async Task<StrategyReport> EvaluateAsync(
     int k)
 {
     chat.Reset();
-    var store = new InMemoryVectorStore($"ch07-{strategy.Strategy}");
+    var rows = new InMemoryVectorStore($"ch07-{strategy.Strategy}");
+    // Over-fetch by the widest fan-out so K distinct parents survive the collapse.
+    var fanOut = strategy is QueryIndexingStrategy q ? q.QuestionsPerChunk : 1;
+    var store = new ParentResolvingVectorStore(rows, overFetchFactor: fanOut);
     await store.EnsureCollectionExistsAsync().ConfigureAwait(false);
 
     var sw = Stopwatch.StartNew();
 
     // Index: project each chunk into IndexedItems, embed the key text, upsert.
     var vectorsIndexed = 0;
+    var dimensions = 0;
     foreach (var chunk in chunks)
     {
         await foreach (var item in strategy.IndexAsync(chunk).ConfigureAwait(false))
         {
             var vector = await EmbedAsync(embedder, item.EmbedText).ConfigureAwait(false);
+            dimensions = vector.Length;
             await store.UpsertAsync(
                 [new EmbeddedChunk(item.Payload, vector, embeddingModelName)]).ConfigureAwait(false);
             vectorsIndexed++;
         }
     }
 
-    // Query: embed each gold query, search top-k, pair hits with the gold item.
+    // Rows actually stored, read back from the raw store rather than counted
+    // from upsert calls, so an id collision shows up here as a shortfall.
+    var rowsStored = vectorsIndexed == 0
+        ? 0
+        : (await rows.SearchAsync(new float[dimensions], vectorsIndexed + 1).ConfigureAwait(false)).Count;
+
+    // Query: embed each gold query, search the top-k distinct parent chunks,
+    // pair hits with the gold item.
     var samples = new List<(GoldenItem Gold, IReadOnlyList<RetrievalResult> Hits)>(gold.Count);
     foreach (var item in gold)
     {
@@ -163,6 +182,7 @@ static async Task<StrategyReport> EvaluateAsync(
     return new StrategyReport(
         Strategy: strategy.Strategy,
         VectorsIndexed: vectorsIndexed,
+        RowsStored: rowsStored,
         LlmCalls: chat.CallCount,
         RecallAtK: metrics.RecallAtK,
         WallClockMs: sw.Elapsed.TotalMilliseconds);
@@ -199,6 +219,7 @@ static async Task<bool> IsOllamaReachableAsync(Uri endpoint)
 internal sealed record StrategyReport(
     string Strategy,
     int VectorsIndexed,
+    int RowsStored,
     int LlmCalls,
     double RecallAtK,
     double WallClockMs);
