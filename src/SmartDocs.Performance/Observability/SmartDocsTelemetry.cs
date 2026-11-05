@@ -8,14 +8,15 @@ namespace SmartDocs.Performance.Observability;
 /// <summary>
 /// OpenTelemetry wiring for the SmartDocs performance instrumentation (Ch 21).
 /// Registers the pipeline <see cref="PipelineActivitySource"/> trace source and
-/// the <see cref="CostMeter"/> cost-counter meter so the per-stage spans and the
-/// per-tenant cost metric flow to whatever exporter the host configures (the
+/// the <see cref="CostMeter"/> cost-counter and <see cref="CacheMetrics"/> cache-lookup
+/// meters so the per-stage spans, the per-tenant cost metric and the cache
+/// hit/miss/bypass counts flow to whatever exporter the host configures (the
 /// Aspire dashboard, an OTLP collector, …).
 /// </summary>
 public static class SmartDocsTelemetry
 {
     /// <summary>
-    /// Register the SmartDocs activity source and cost meter on the OpenTelemetry
+    /// Register the SmartDocs activity source, cost meter and cache meter on the OpenTelemetry
     /// trace and metric pipelines. Call after <c>AddOpenTelemetry()</c> or use it
     /// as the single entry point — it adds <c>AddOpenTelemetry()</c> itself, so it
     /// is safe to call standalone.
@@ -28,7 +29,7 @@ public static class SmartDocsTelemetry
 
         services.AddOpenTelemetry()
             .WithTracing(tracing => tracing.AddSource(PipelineActivitySource.SourceName))
-            .WithMetrics(metrics => metrics.AddMeter(CostMeter.MeterName));
+            .WithMetrics(metrics => metrics.AddMeter(CostMeter.MeterName, CacheMetrics.MeterName));
 
         return services;
     }

@@ -102,12 +102,17 @@ public sealed class CacheInvalidator : ICacheInvalidator
     /// were cited by, and removes them.
     ///
     /// <para>
-    /// The content-keyed embedding cache is deliberately left alone: its entries are
-    /// content-addressable (SHA of the text), so a chunk whose text is unchanged
-    /// keeps a valid embedding even when the document around it changed — re-embedding
-    /// it would be wasted work. (A summary / community cache, when one is in scope,
-    /// is invalidated through the same drained-key path, since its entries register
-    /// their constituent chunks with the tracker exactly like the other layers.)
+    /// The embedding cache is deliberately left alone: its entries are keyed by the
+    /// text and the model identity, so a chunk whose text is unchanged keeps a valid
+    /// embedding even when the document around it changed — re-embedding it would be
+    /// wasted work.
+    /// </para>
+    /// <para>
+    /// Only entries registered with the <see cref="CachedDependencyTracker"/> are
+    /// reached — today the response and retrieval caches. The LazyGraphRAG summary
+    /// cache (<c>ISummaryCache</c>) does <em>not</em> register its entries, so a
+    /// document change does not evict graph summaries; they leave only through their
+    /// own TTL or an explicit <c>ISummaryCache.EvictByEntityAsync</c> call.
     /// </para>
     /// </summary>
     /// <param name="documentId">The id of the document whose derived entries are now stale.</param>
