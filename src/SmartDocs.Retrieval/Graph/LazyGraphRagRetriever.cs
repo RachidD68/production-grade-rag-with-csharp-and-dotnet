@@ -5,36 +5,75 @@ using SmartDocs.Core.Documents;
 namespace SmartDocs.Retrieval.Graph;
 
 /// <summary>
-/// LazyGraphRAG (Microsoft Research, November 2024) — defers all summarization
-/// to query time. At index time we only build the bare graph (entities +
-/// relations + chunk-text mapping). At query time we:
-///   1. extract query entities
-///   2. traverse the graph to gather a candidate subgraph
-///   3. ask the chat model to summarize just that subgraph
-///
-/// Result: ~0.1% of full-GraphRAG indexing cost; query cost rises a bit
-/// because summarization is now per-query. Supplying an
-/// <see cref="ISummaryCache"/> makes that per-query cost real but bounded:
-/// queries that resolve to a subgraph already summarized reuse the cached
-/// summary and skip the LLM call entirely.
+/// A simplified lazy-summarization graph retriever inspired by Microsoft
+/// Research's LazyGraphRAG (November 2024). Nothing is summarized at index
+/// time; at query time it:
+///   1. extracts the query's seed entities (one LLM call),
+///   2. traverses the graph to gather a candidate subgraph,
+///   3. asks the chat model for a question-independent summary of just that
+///      subgraph (one LLM call, skipped on a cache hit).
 /// </summary>
+/// <remarks>
+/// <para>
+/// Cost: this removes only the up-front community-summarization pass of eager
+/// GraphRAG. The index is still built by <see cref="DocumentToGraphPipeline"/>,
+/// which runs the same per-chunk LLM extraction as eager GraphRAG, so the
+/// indexing cost is NOT Microsoft Research's reported ~0.1% (their indexer uses
+/// NLP noun-phrase extraction with no LLM). Query cost rises by one
+/// summarization call per distinct subgraph.
+/// </para>
+/// <para>
+/// Caching: the summary prompt does not contain the question, so an
+/// <see cref="ISummaryCache"/> keyed by <see cref="SubgraphSummaryKey"/>
+/// (entity ids + entity content + prompt version + model id) can serve any
+/// question that reaches the same, unchanged subgraph. Editing an entity, the
+/// prompt or the model changes the key.
+/// </para>
+/// <para>
+/// Authorization: the result's <see cref="DocumentMetadata"/> is derived from
+/// the subgraph's <see cref="GraphProvenance"/> — the most restrictive
+/// confidentiality level among its entities (unknown ⇒ <c>Confidential</c>),
+/// with office / silo kept only when every entity agrees. It is recomputed on
+/// every query and never cached. The whole summary takes that label: callers
+/// must filter on it (as <c>graph_search</c> does), and a caller cleared below
+/// any one entity receives no summary at all.
+/// </para>
+/// <para>
+/// At most ONE result is returned per query, whatever <c>topK</c> is.
+/// </para>
+/// </remarks>
 public sealed class LazyGraphRagRetriever : IRetriever
 {
+    /// <summary>
+    /// Version tag of the summary prompt; part of every
+    /// <see cref="SubgraphSummaryKey"/>, so changing the prompt invalidates the
+    /// cache. Bump it whenever <see cref="BuildPrompt"/> changes.
+    /// </summary>
+    public const string SummaryPromptVersion = "lazy-subgraph-summary/v2";
+
+    private const string DocumentIdPrefix = "lazy-graph/";
+
     private readonly EntityExtractor _extractor;
     private readonly IGraphStore _graph;
     private readonly IChatClient _chat;
     private readonly ISummaryCache? _cache;
+
+    /// <summary>Traversal radius from the seed entities.</summary>
     public int MaxHops { get; }
 
     /// <summary>Create the retriever.</summary>
     /// <param name="extractor">Extracts the query's seed entities.</param>
     /// <param name="graph">The graph store traversed to assemble the subgraph.</param>
-    /// <param name="chat">The chat client used to summarize the subgraph at query time.</param>
+    /// <param name="chat">
+    /// The chat client used to summarize the subgraph at query time. Its
+    /// <see cref="ChatClientMetadata.DefaultModelId"/> (when reported) is part of
+    /// the cache key.
+    /// </param>
     /// <param name="maxHops">Traversal radius from the seed entities (default 2).</param>
     /// <param name="cache">
-    /// Optional per-subgraph summary cache. When supplied, an identical subgraph
-    /// served a second time reuses the cached summary and skips the LLM call;
-    /// when <see langword="null"/>, every query is summarized afresh.
+    /// Optional per-subgraph summary cache. When supplied, a question that
+    /// reaches an identical subgraph reuses the cached summary and skips the LLM
+    /// call; when <see langword="null"/>, every query is summarized afresh.
     /// </param>
     public LazyGraphRagRetriever(
         EntityExtractor extractor,
@@ -54,15 +93,35 @@ public sealed class LazyGraphRagRetriever : IRetriever
         _cache = cache;
     }
 
+    /// <inheritdoc />
     public string Strategy => "lazy-graph-rag";
 
+    /// <summary>
+    /// Return the subgraph summary for <paramref name="query"/> as a single
+    /// synthetic chunk, or an empty list when the query names no entity in the
+    /// graph. <paramref name="topK"/> is validated but at most one result is
+    /// ever returned.
+    /// </summary>
     public async Task<IReadOnlyList<RetrievalResult>> RetrieveAsync(
         string query,
         int topK,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(query);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(topK);
+        var summary = await SummarizeAsync(query, cancellationToken).ConfigureAwait(false);
+        return summary is null ? [] : [new RetrievalResult(summary.Chunk, 1.0)];
+    }
+
+    /// <summary>
+    /// Same as <see cref="RetrieveAsync"/>, but returns the full
+    /// <see cref="SubgraphSummary"/> — key, member entity ids, source chunk ids
+    /// and cache status — so callers can register dependencies for
+    /// invalidation or write an audit trail. <see langword="null"/> when the
+    /// query names no entity in the graph.
+    /// </summary>
+    public async Task<SubgraphSummary?> SummarizeAsync(string query, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(query);
 
         var extraction = await _extractor.ExtractAsync(query, cancellationToken).ConfigureAwait(false);
         var names = extraction.Entities.Select(e => e.Name)
@@ -71,55 +130,94 @@ public sealed class LazyGraphRagRetriever : IRetriever
             .ToList();
         if (names.Count == 0)
         {
-            return Array.Empty<RetrievalResult>();
+            return null;
         }
 
-        var subgraph = await _graph.TraverseAsync(names, MaxHops, cancellationToken).ConfigureAwait(false);
+        var traversed = await _graph.TraverseAsync(names, MaxHops, cancellationToken).ConfigureAwait(false);
+        var subgraph = traversed
+            .Where(e => !string.IsNullOrWhiteSpace(e.Id))
+            .DistinctBy(e => e.Id, StringComparer.Ordinal)
+            .OrderBy(e => e.Id, StringComparer.Ordinal)
+            .ToList();
         if (subgraph.Count == 0)
         {
-            return Array.Empty<RetrievalResult>();
+            return null;
         }
 
-        // The cache key is the set of subgraph entity ids — two different
-        // natural-language queries that traverse to the same entities share one
-        // summary. On a hit we skip the (expensive) summarization LLM call.
-        var subgraphIds = subgraph.Select(e => e.Id).ToList();
+        var modelId = _chat.GetService<ChatClientMetadata>()?.DefaultModelId;
+        var key = SubgraphSummaryKey.Create(subgraph, SummaryPromptVersion, modelId);
+
+        string? text = null;
         if (_cache is not null)
         {
-            var cached = await _cache.TryGetAsync(subgraphIds, cancellationToken).ConfigureAwait(false);
-            if (cached is not null)
+            text = await _cache.TryGetAsync(key, cancellationToken).ConfigureAwait(false);
+        }
+        var fromCache = text is not null;
+
+        if (text is null)
+        {
+            var response = await _chat.GetResponseAsync(BuildPrompt(subgraph), cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            text = (response.Text ?? string.Empty).Trim();
+            if (_cache is not null)
             {
-                return [BuildResult(cached)];
+                await _cache.SetAsync(key, text, cancellationToken).ConfigureAwait(false);
             }
         }
 
-        // Per-query summarization (the "Lazy" part — no precomputed summaries).
-        var subgraphText = string.Join("\n",
-            subgraph.Select(e => $"- {e.Type}: {e.Name}" +
-                (e.Properties.Count == 0 ? "" : " (" + string.Join("; ", e.Properties.Select(p => $"{p.Key}={p.Value}")) + ")")));
-
-        var prompt =
-            $"Given the following subgraph, summarize it as a single concise paragraph " +
-            $"that would help answer the question. Reply with ONLY the summary.\n\n" +
-            $"Question: {query}\n\nSubgraph:\n{subgraphText}";
-
-        var response = await _chat.GetResponseAsync(prompt, cancellationToken: cancellationToken).ConfigureAwait(false);
-        var summary = (response.Text ?? string.Empty).Trim();
-
-        if (_cache is not null)
-        {
-            await _cache.SetAsync(subgraphIds, summary, cancellationToken).ConfigureAwait(false);
-        }
-
-        return [BuildResult(summary)];
+        var sourceChunkIds = subgraph.SelectMany(GraphProvenance.SourceChunkIds)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        return new SubgraphSummary(key, BuildChunk(key, subgraph, text), key.EntityIds, sourceChunkIds, fromCache);
     }
 
-    private static RetrievalResult BuildResult(string summary)
+    // Question-independent by design: the question is NOT in the prompt, which
+    // is what makes reusing the summary across questions correct. Provenance
+    // keys are omitted from the text (they label the result; they are not facts).
+    private static string BuildPrompt(IReadOnlyList<GraphEntity> subgraph)
     {
-        var meta = new DocumentMetadata("lazy-graph", "graph", "Graph", "All",
-            "Internal", "GraphSummary", 2026, "lazy-graph-rag",
-            new DateOnly(2026, 1, 1), "LazyGraphRAG subgraph summary");
-        var chunk = new DocumentChunk("lazy-graph#0", "lazy-graph", 0, summary, 0, summary.Length, meta);
-        return new RetrievalResult(chunk, 1.0);
+        var lines = subgraph.Select(e =>
+        {
+            var props = GraphProvenance.OrEmpty(e.Properties)
+                .Where(p => !GraphProvenance.IsProvenanceKey(p.Key))
+                .OrderBy(p => p.Key, StringComparer.Ordinal)
+                .Select(p => $"{p.Key}={p.Value}")
+                .ToList();
+            return $"- {e.Type}: {e.Name}" + (props.Count == 0 ? "" : " (" + string.Join("; ", props) + ")");
+        });
+
+        return "Summarize the following subgraph as one concise, question-independent paragraph " +
+               "that states the facts it contains about each entity. Reply with ONLY the summary.\n\n" +
+               "Subgraph:\n" + string.Join("\n", lines);
+    }
+
+    private static DocumentChunk BuildChunk(SubgraphSummaryKey key, List<GraphEntity> subgraph, string text)
+    {
+        // Stable and distinct per subgraph content: the first 16 hex chars of the key.
+        var documentId = DocumentIdPrefix + key.Value[..16];
+        var meta = GraphProvenance.DeriveMetadata(subgraph, documentId, "GraphSummary", "lazy-graph-rag",
+            $"LazyGraphRAG summary of {subgraph.Count} entities");
+        return new DocumentChunk(documentId + "#0", documentId, 0, text, 0, text.Length, meta);
     }
 }
+
+/// <summary>A LazyGraphRAG subgraph summary with its identity and provenance.</summary>
+/// <param name="Key">The cache key the summary is stored under.</param>
+/// <param name="Chunk">
+/// The synthetic chunk (id <c>lazy-graph/{key[..16]}#0</c>) whose metadata
+/// carries the most restrictive classification of the subgraph.
+/// </param>
+/// <param name="EntityIds">The ordinal-sorted ids of the summarized entities.</param>
+/// <param name="SourceChunkIds">
+/// The source chunks the entities were extracted from (from
+/// <see cref="GraphProvenance.SourceChunksKey"/>); empty for entities written
+/// without provenance.
+/// </param>
+/// <param name="FromCache">Whether the text came from the <see cref="ISummaryCache"/>.</param>
+public sealed record SubgraphSummary(
+    SubgraphSummaryKey Key,
+    DocumentChunk Chunk,
+    IReadOnlyList<string> EntityIds,
+    IReadOnlyList<string> SourceChunkIds,
+    bool FromCache);

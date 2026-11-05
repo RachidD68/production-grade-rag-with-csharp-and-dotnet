@@ -36,6 +36,9 @@ public sealed class CommunitySummaryIndexer
     /// <c>DocumentId = graph-community</c>, <c>DocumentType = "GraphSummary"</c>).
     /// The summary text is augmented with the member entity types and names so
     /// the embedding — and any later citation — carries the community's roster.
+    /// The chunk's metadata comes from <see cref="GraphProvenance.DeriveMetadata"/>
+    /// over the members: the most restrictive confidentiality level among them
+    /// (unknown ⇒ <c>Confidential</c>), office / silo only when all agree.
     /// </summary>
     public async Task IndexSummariesAsync(
         IReadOnlyList<GraphRagPipeline.CommunitySummary> summaries,
@@ -52,17 +55,14 @@ public sealed class CommunitySummaryIndexer
                 ? summary.Summary
                 : $"{summary.Summary}\n\nMembers: {memberLine}";
 
-            var meta = new DocumentMetadata(
-                Id: summary.CommunityId,
-                Silo: "graph",
-                Department: "All",
-                Office: "All",
-                ConfidentialityLevel: "Internal",
-                DocumentType: "GraphSummary",
-                FiscalYear: 2026,
-                Author: "graph-rag",
-                LastModified: new DateOnly(2026, 1, 1),
-                Title: $"Community {summary.CommunityId}");
+            // The summary inherits the most restrictive classification of its
+            // members (unknown => Confidential) — never a fixed label.
+            var meta = GraphProvenance.DeriveMetadata(
+                summary.Members,
+                id: summary.CommunityId,
+                documentType: "GraphSummary",
+                author: "graph-rag",
+                title: $"Community {summary.CommunityId}");
 
             var chunk = new DocumentChunk(
                 ChunkId: $"community/{summary.CommunityId}#0",

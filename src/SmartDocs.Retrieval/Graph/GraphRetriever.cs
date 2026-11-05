@@ -8,6 +8,8 @@ namespace SmartDocs.Retrieval.Graph;
 /// each entity as a synthetic <see cref="DocumentChunk"/>. The query's
 /// own entities are extracted via <see cref="EntityExtractor"/>; the
 /// graph store traverses up to <see cref="MaxHops"/> from each match.
+/// Each node's metadata is derived from its <see cref="GraphProvenance"/>, so
+/// downstream security filters see the classification of its source chunks.
 /// </summary>
 public sealed class GraphRetriever : IRetriever
 {
@@ -43,17 +45,19 @@ public sealed class GraphRetriever : IRetriever
         }
 
         var entities = await _graph.TraverseAsync(names, MaxHops, cancellationToken).ConfigureAwait(false);
-        var meta = new DocumentMetadata("graph", "graph", "Graph", "All",
-            "Internal", "GraphNode", 2026, "graph",
-            new DateOnly(2026, 1, 1), "Knowledge graph subgraph");
 
         return [.. entities
             .Take(topK)
             .Select((e, i) =>
             {
-                var text = $"{e.Type}: {e.Name}" +
-                    (e.Properties.Count == 0 ? "" : " (" + string.Join("; ",
-                        e.Properties.Select(p => $"{p.Key}={p.Value}")) + ")");
+                var props = GraphProvenance.OrEmpty(e.Properties)
+                    .Where(p => !GraphProvenance.IsProvenanceKey(p.Key))
+                    .Select(p => $"{p.Key}={p.Value}")
+                    .ToList();
+                var text = $"{e.Type}: {e.Name}" + (props.Count == 0 ? "" : " (" + string.Join("; ", props) + ")");
+                // Each node carries its own source classification (unknown => Confidential).
+                var meta = GraphProvenance.DeriveMetadata([e], $"graph/{e.Id}", "GraphNode", "graph",
+                    $"Knowledge graph node {e.Name}");
                 var chunk = new DocumentChunk($"graph#{e.Id}", "graph", i, text, 0, text.Length, meta);
                 return new RetrievalResult(chunk, 1.0 / (i + 1));
             })];

@@ -165,42 +165,60 @@ public sealed class GraphRagTests
         Assert.Contains(hits, h => h.Chunk.ChunkId == "community/community-0#0");
     }
 
+    private static GraphEntity E(string id, string value = "v") =>
+        new(id, "Client", id.ToUpperInvariant(), new Dictionary<string, string> { ["k"] = value });
+
+    private static SubgraphSummaryKey Key(params GraphEntity[] entities) =>
+        SubgraphSummaryKey.Create(entities, "prompt-v1", "model-a");
+
     [Fact]
     public async Task InMemorySummaryCache_counts_hits_and_misses()
     {
         var cache = new InMemorySummaryCache();
 
-        Assert.Null(await cache.TryGetAsync(["a", "b"]));
+        Assert.Null(await cache.TryGetAsync(Key(E("a"), E("b"))));
         Assert.Equal(0, cache.Hits);
         Assert.Equal(1, cache.Misses);
 
-        await cache.SetAsync(["a", "b"], "summary");
+        await cache.SetAsync(Key(E("a"), E("b")), "summary");
 
-        Assert.Equal("summary", await cache.TryGetAsync(["a", "b"]));
+        Assert.Equal("summary", await cache.TryGetAsync(Key(E("a"), E("b"))));
         Assert.Equal(1, cache.Hits);
         Assert.Equal(1, cache.Misses);
     }
 
     [Fact]
-    public async Task InMemorySummaryCache_key_is_stable_across_reordered_ids()
+    public async Task InMemorySummaryCache_key_is_stable_across_reordered_entities()
     {
         var cache = new InMemorySummaryCache();
-        await cache.SetAsync(["b", "a", "c"], "summary");
+        await cache.SetAsync(Key(E("b"), E("a"), E("c")), "summary");
 
         // Same set, different order (and a duplicate) -> same key -> hit.
-        Assert.Equal("summary", await cache.TryGetAsync(["c", "b", "a", "a"]));
+        Assert.Equal("summary", await cache.TryGetAsync(Key(E("c"), E("b"), E("a"), E("a"))));
         Assert.Equal(1, cache.Hits);
         Assert.Equal(0, cache.Misses);
+    }
+
+    [Fact]
+    public void SubgraphSummaryKey_changes_with_entity_content_prompt_and_model()
+    {
+        var baseline = Key(E("a"), E("b"));
+
+        Assert.Equal(baseline, Key(E("b"), E("a")));
+        Assert.NotEqual(baseline, Key(E("a"), E("b", value: "edited")));
+        Assert.NotEqual(baseline, SubgraphSummaryKey.Create([E("a"), E("b")], "prompt-v2", "model-a"));
+        Assert.NotEqual(baseline, SubgraphSummaryKey.Create([E("a"), E("b")], "prompt-v1", "model-b"));
+        Assert.Equal(["a", "b"], baseline.EntityIds);
     }
 
     [Fact]
     public async Task InMemorySummaryCache_expired_entry_is_a_miss()
     {
         var cache = new InMemorySummaryCache(TimeSpan.FromMilliseconds(1));
-        await cache.SetAsync(["a"], "summary");
+        await cache.SetAsync(Key(E("a")), "summary");
         await Task.Delay(20);
 
-        Assert.Null(await cache.TryGetAsync(["a"]));
+        Assert.Null(await cache.TryGetAsync(Key(E("a"))));
         Assert.Equal(0, cache.Hits);
         Assert.Equal(1, cache.Misses);
     }
