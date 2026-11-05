@@ -64,3 +64,33 @@ jobs:
         run: dotnet restore RAG-in-DotNet.slnx
       - name: Format check
         run: dotnet format RAG-in-DotNet.slnx --verify-no-changes --severity warn
+
+  # The offline eval gate (tools/eval-runner, Chapter 20) on every pull request.
+  # Runs the 12-case SmartDocs HR gold set through retrieval and the RagPipeline
+  # with the deterministic offline generator and judge (no model, no key), then
+  # compares it case by case with the committed eval-baseline.json. It fails
+  # closed: a missing, mismatched or malformed baseline fails the job (exit 2),
+  # a regression blocks it (exit 1). After an intended change, re-record the
+  # baseline with `dotnet run --project tools/eval-runner -c Release --
+  # --write-baseline eval-baseline.json` and commit it with the change.
+  eval-gate:
+    name: eval gate (offline)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Run eval gate
+        run: >-
+          dotnet run --project tools/eval-runner -c Release --
+          --gate
+          --generator offline
+          --report eval-report.json
+      - name: Upload eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: eval-report.json
+          if-no-files-found: ignore
