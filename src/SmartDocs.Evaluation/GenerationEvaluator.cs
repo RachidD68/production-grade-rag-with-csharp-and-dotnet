@@ -4,13 +4,31 @@ using SmartDocs.Core.Documents;
 namespace SmartDocs.Evaluation;
 
 /// <summary>Per-query faithfulness assessment.</summary>
+/// <param name="Query">The question that was asked.</param>
+/// <param name="Answer">The answer that was graded.</param>
+/// <param name="SupportedClaims">Claims the judge graded SUPPORTED.</param>
+/// <param name="PartiallySupportedClaims">Claims graded PARTIALLY_SUPPORTED (half credit).</param>
+/// <param name="NotSupportedClaims">Claims graded NOT_SUPPORTED.</param>
+/// <param name="FaithfulnessScore">
+/// (supported + 0.5 × partial) / claims, in [0, 1]. An unanswered query
+/// (empty or whitespace answer) scores 0 — never 1 — so an outage that returns
+/// empty strings lowers the score instead of raising it.
+/// </param>
 public sealed record FaithfulnessAssessment(
     string Query,
     string Answer,
     int SupportedClaims,
     int PartiallySupportedClaims,
     int NotSupportedClaims,
-    double FaithfulnessScore);
+    double FaithfulnessScore)
+{
+    /// <summary>
+    /// <see langword="false"/> when the answer was empty or whitespace. Such a
+    /// query has no claims to grade; report it through
+    /// <see cref="GenerationEvaluator.AnswerRate"/> next to the faithfulness mean.
+    /// </summary>
+    public bool IsAnswered { get; init; } = true;
+}
 
 /// <summary>
 /// LLM-as-judge faithfulness scorer. Asks the chat client to grade each
@@ -27,6 +45,13 @@ public sealed class GenerationEvaluator
         _judge = judge;
     }
 
+    /// <summary>
+    /// Grade <paramref name="answer"/> against <paramref name="sources"/>. An
+    /// empty or whitespace answer is not sent to the judge: it is returned as
+    /// unanswered (<see cref="FaithfulnessAssessment.IsAnswered"/> =
+    /// <see langword="false"/>) with a score of 0. A non-empty answer too short
+    /// to split into sentences is graded as a single claim.
+    /// </summary>
     public async Task<FaithfulnessAssessment> AssessAsync(
         string query,
         string answer,
@@ -37,10 +62,15 @@ public sealed class GenerationEvaluator
         ArgumentNullException.ThrowIfNull(answer);
         ArgumentNullException.ThrowIfNull(sources);
 
+        if (string.IsNullOrWhiteSpace(answer))
+        {
+            return new FaithfulnessAssessment(query, answer, 0, 0, 0, 0.0) { IsAnswered = false };
+        }
+
         var sentences = SplitSentences(answer);
         if (sentences.Count == 0)
         {
-            return new FaithfulnessAssessment(query, answer, 0, 0, 0, 1.0);
+            sentences = [answer.Trim()];
         }
 
         var contextBlock = string.Join("\n",
@@ -74,14 +104,22 @@ public sealed class GenerationEvaluator
         return new FaithfulnessAssessment(query, answer, supported, partial, notSupported, score);
     }
 
-    private static IReadOnlyList<string> SplitSentences(string text)
+    /// <summary>
+    /// The share of <paramref name="assessments"/> that carried an answer
+    /// (<see cref="FaithfulnessAssessment.IsAnswered"/>). Report it next to the
+    /// faithfulness mean: faithfulness alone cannot tell "grounded" from
+    /// "said nothing". Returns 0 for an empty list.
+    /// </summary>
+    public static double AnswerRate(IReadOnlyCollection<FaithfulnessAssessment> assessments)
     {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return [];
-        }
-        return [.. text
+        ArgumentNullException.ThrowIfNull(assessments);
+        return assessments.Count == 0
+            ? 0
+            : (double)assessments.Count(a => a.IsAnswered) / assessments.Count;
+    }
+
+    private static List<string> SplitSentences(string text) =>
+        [.. text
             .Split(['.', '!', '?'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(s => s.Length > 3)];
-    }
 }

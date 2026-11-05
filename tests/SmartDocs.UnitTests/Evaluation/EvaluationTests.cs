@@ -27,7 +27,8 @@ public sealed class EvaluationTests
         Assert.Equal(1.0, metrics.RecallAtK, precision: 4);
         Assert.Equal(2.0 / 3, metrics.PrecisionAtK, precision: 4);
         Assert.Equal(1.0, metrics.Mrr, precision: 4);
-        Assert.True(metrics.NdcgAtK > 0 && metrics.NdcgAtK <= 1.0);
+        // DCG = 1 + 1/log2(4) = 1.5 over IDCG = 1 + 1/log2(3).
+        Assert.Equal(1.5 / (1 + 1 / Math.Log2(3)), metrics.NdcgAtK, precision: 4);
     }
 
     [Fact]
@@ -65,5 +66,56 @@ public sealed class EvaluationTests
         Assert.Equal(1, assessment.PartiallySupportedClaims);
         // (1 SUPPORTED + 0.5 * 1 PARTIAL) / 3 = 0.5
         Assert.Equal(0.5, assessment.FaithfulnessScore, precision: 3);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\n\t")]
+    public async Task GenerationEvaluator_scores_an_empty_answer_as_unanswered_not_faithful(string answer)
+    {
+        var judgeCalls = 0;
+        var judge = new StubChatClient(_ =>
+        {
+            judgeCalls++;
+            return "SUPPORTED";
+        });
+        var evaluator = new GenerationEvaluator(judge);
+        var sources = new[] { new RetrievalResult(Chunk("a", "20 paid vacation days"), 0.9) };
+
+        var assessment = await evaluator.AssessAsync("vacation?", answer, sources);
+
+        // An outage that returns empty strings must lower the score, never raise it.
+        Assert.Equal(0.0, assessment.FaithfulnessScore);
+        Assert.False(assessment.IsAnswered);
+        Assert.Equal(0, judgeCalls);
+    }
+
+    [Fact]
+    public async Task GenerationEvaluator_grades_a_short_answer_as_one_claim()
+    {
+        var judge = new StubChatClient(_ => "NOT_SUPPORTED");
+        var evaluator = new GenerationEvaluator(judge);
+
+        var assessment = await evaluator.AssessAsync("vacation?", "Yes.", []);
+
+        Assert.True(assessment.IsAnswered);
+        Assert.Equal(1, assessment.NotSupportedClaims);
+        Assert.Equal(0.0, assessment.FaithfulnessScore);
+    }
+
+    [Fact]
+    public void GenerationEvaluator_answer_rate_counts_answered_assessments()
+    {
+        FaithfulnessAssessment[] assessments =
+        [
+            new("q1", "An answer.", 1, 0, 0, 1.0),
+            new("q2", "", 0, 0, 0, 0.0) { IsAnswered = false },
+            new("q3", "Another answer.", 0, 1, 0, 0.5),
+            new("q4", " ", 0, 0, 0, 0.0) { IsAnswered = false },
+        ];
+
+        Assert.Equal(0.5, GenerationEvaluator.AnswerRate(assessments), precision: 6);
+        Assert.Equal(0.0, GenerationEvaluator.AnswerRate([]));
     }
 }
