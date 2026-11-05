@@ -98,7 +98,7 @@ public sealed class IngestEventConsumerTests
         var reingest = new DocumentReingestService(
             (_, _) => Task.FromResult(newVersion),
             embedder, store);
-        reingest.RegisterExisting("doc-1", initial.Select(c => c.ChunkId));
+        await reingest.RegisterExistingAsync("doc-1", initial.Select(c => c.ChunkId));
 
         await reingest.ReingestAsync("doc-1");
 
