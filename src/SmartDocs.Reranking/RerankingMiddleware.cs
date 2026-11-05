@@ -16,6 +16,14 @@ namespace SmartDocs.Reranking;
 /// set lets the generator abstain with the grounded "I don't know" answer
 /// rather than ground a response in weak passages.
 /// </para>
+/// <para>
+/// Contract: the middleware reranks once per <see cref="RetrieveAsync"/> call.
+/// Do not stack it, and do not rerank its output again with the same
+/// <see cref="IReranker"/>; <c>AddSmartDocsReranking()</c> refuses to wrap an
+/// existing <see cref="RerankingMiddleware"/>. The candidates go to the reranker
+/// unchanged, so the inner retriever must already enforce the caller's
+/// authorization (a store-side pre-filter) when the reranker is a hosted service.
+/// </para>
 /// </summary>
 public sealed class RerankingMiddleware : IRetriever
 {

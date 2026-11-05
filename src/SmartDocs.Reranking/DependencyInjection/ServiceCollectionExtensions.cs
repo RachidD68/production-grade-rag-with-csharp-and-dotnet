@@ -31,10 +31,27 @@ public static class ServiceCollectionExtensions
     /// <list type="bullet">
     ///   <item><c>none</c> → <see cref="NoOpReranker"/> (default, A/B control, fallback).</item>
     ///   <item><c>llm</c> → <see cref="LlmRerank"/> over the registered <see cref="IChatClient"/>.</item>
-    ///   <item><c>cohere</c> → <see cref="CohereReranker"/> over the named <c>cohere</c> HttpClient + <c>COHERE_API_KEY</c>.</item>
+    ///   <item><c>cohere</c> → <see cref="CohereReranker"/> over the named <c>cohere</c> HttpClient + <c>COHERE_API_KEY</c>,
+    ///         with the model id from <see cref="CohereRerankerOptions"/> (default <c>rerank-v3.5</c>).</item>
     ///   <item><c>onnx</c> → <see cref="OnnxCrossEncoderReranker"/>, requires a registered <see cref="ICrossEncoderModel"/>
     ///         (add <c>SmartDocs.Reranking.Onnx</c> and call <c>AddSmartDocsOnnxCrossEncoder</c>).</item>
     /// </list>
+    /// </para>
+    /// <para>
+    /// <strong>Rerank exactly once.</strong> After this call every consumer of
+    /// <see cref="IRetriever"/> gets reranked results. A component that reranks on
+    /// its own with <see cref="IReranker"/> (the MCP <c>search_and_rerank</c> tool)
+    /// must not also consume the decorated <see cref="IRetriever"/>, or each query
+    /// is reranked twice (two hosted calls). The SmartDocs MCP <c>SearchTool</c>
+    /// reads the vector store directly for that reason. Calling this method more
+    /// than once is safe: an <see cref="IRetriever"/> that is already a
+    /// <see cref="RerankingMiddleware"/> is not wrapped again.
+    /// </para>
+    /// <para>
+    /// <strong>Authorize first.</strong> <see cref="RerankingMiddleware"/> passes the
+    /// inner retriever's candidates to the reranker as they are; with a hosted
+    /// reranker (<c>cohere</c>, <c>llm</c> over a hosted model) the inner retriever
+    /// must already apply the caller's security filter as a pre-filter.
     /// </para>
     /// </summary>
     /// <param name="services">The DI container being built.</param>
@@ -62,6 +79,12 @@ public static class ServiceCollectionExtensions
 
         services.Decorate<IRetriever>((inner, sp) =>
         {
+            if (inner is RerankingMiddleware)
+            {
+                // Already decorated by an earlier call: never rerank twice.
+                return inner;
+            }
+
             var reranking = sp.GetRequiredService<IOptions<SmartDocsOptions>>().Value.Reranking;
             return new RerankingMiddleware(
                 inner,
@@ -82,7 +105,8 @@ public static class ServiceCollectionExtensions
             throw new InvalidOperationException(
                 "Reranking mode 'cohere' requires the COHERE_API_KEY environment variable to be set.");
         }
-        return new CohereReranker(httpClient, apiKey);
+        var options = sp.GetService<IOptions<CohereRerankerOptions>>()?.Value ?? new CohereRerankerOptions();
+        return new CohereReranker(httpClient, apiKey, options);
     }
 
     private static OnnxCrossEncoderReranker BuildOnnxReranker(IServiceProvider sp)

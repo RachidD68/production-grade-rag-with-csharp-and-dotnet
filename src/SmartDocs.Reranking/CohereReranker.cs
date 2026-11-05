@@ -6,11 +6,18 @@ using SmartDocs.Core.Documents;
 namespace SmartDocs.Reranking;
 
 /// <summary>
-/// Cohere Rerank API (<c>rerank-v3.5</c>, the single multilingual model in the
-/// v3.5 line and the 2026 default in the book). Sends the query + candidate
-/// texts to Cohere's v2 Rerank endpoint and replaces the score with the API's
-/// relevance_score. Requires <c>COHERE_API_KEY</c> in the environment OR an
-/// explicit constructor argument.
+/// Cohere Rerank API. Sends the query + candidate texts to Cohere's v2 Rerank
+/// endpoint and replaces the score with the API's relevance_score. The model id
+/// defaults to <c>rerank-v3.5</c> (<see cref="CohereRerankerOptions.DefaultModel"/>,
+/// the single multilingual model in the v3.5 line and the book's default) and is
+/// configurable through <see cref="CohereRerankerOptions"/>. Requires
+/// <c>COHERE_API_KEY</c> in the environment OR an explicit constructor argument.
+/// <para>
+/// This is a hosted hop: every candidate text leaves the process. Callers must
+/// authorize the candidates (apply the caller's security filter) before calling
+/// <see cref="RerankAsync"/>. Relevance scores are model-specific and are not
+/// comparable across model ids or versions; see <see cref="CohereRerankerOptions"/>.
+/// </para>
 /// </summary>
 public sealed class CohereReranker : IReranker
 {
@@ -18,17 +25,41 @@ public sealed class CohereReranker : IReranker
     private readonly HttpClient _http;
     private readonly string _model;
     private readonly string _apiKey;
+    private readonly int? _maxTokensPerDoc;
 
-    public CohereReranker(HttpClient http, string apiKey, string model = "rerank-v3.5")
+    /// <summary>Create the reranker for one model id.</summary>
+    /// <param name="http">The HTTP client used to call the Rerank endpoint.</param>
+    /// <param name="apiKey">The Cohere API key (bearer token).</param>
+    /// <param name="model">The model id; defaults to <see cref="CohereRerankerOptions.DefaultModel"/>.</param>
+    public CohereReranker(HttpClient http, string apiKey, string model = CohereRerankerOptions.DefaultModel)
+        : this(http, apiKey, new CohereRerankerOptions { Model = model })
+    {
+    }
+
+    /// <summary>Create the reranker from <see cref="CohereRerankerOptions"/> (model id, token budget).</summary>
+    /// <param name="http">The HTTP client used to call the Rerank endpoint.</param>
+    /// <param name="apiKey">The Cohere API key (bearer token).</param>
+    /// <param name="options">The model id and the optional per-document token budget.</param>
+    public CohereReranker(HttpClient http, string apiKey, CohereRerankerOptions options)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
-        ArgumentException.ThrowIfNullOrWhiteSpace(model);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.Model, nameof(options));
+        if (options.MaxTokensPerDoc is { } budget)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(budget, nameof(options));
+        }
         _http = http;
         _apiKey = apiKey;
-        _model = model;
+        _model = options.Model;
+        _maxTokensPerDoc = options.MaxTokensPerDoc;
     }
 
+    /// <summary>
+    /// <c>cohere-</c> followed by the model id, so telemetry and evaluation reports
+    /// keep scores from different models apart.
+    /// </summary>
     public string Implementation => $"cohere-{_model}";
 
     public async Task<IReadOnlyList<RetrievalResult>> RerankAsync(
@@ -49,7 +80,8 @@ public sealed class CohereReranker : IReranker
             Model: _model,
             Query: query,
             Documents: [.. candidates.Select(c => c.Chunk.Text)],
-            TopN: Math.Min(topK, candidates.Count));
+            TopN: Math.Min(topK, candidates.Count),
+            MaxTokensPerDoc: _maxTokensPerDoc);
 
         using var msg = new HttpRequestMessage(HttpMethod.Post, RerankEndpoint)
         {
@@ -74,9 +106,9 @@ public sealed class CohereReranker : IReranker
         [property: JsonPropertyName("query")] string Query,
         [property: JsonPropertyName("documents")] IReadOnlyList<string> Documents,
         [property: JsonPropertyName("top_n")] int TopN,
-        // Cohere's per-document token budget (API default 4096). Left null by
-        // default and omitted from the wire payload so the API applies its own
-        // default; only serialized when explicitly set.
+        // Cohere's per-document token budget. Left null by default and omitted
+        // from the wire payload so the API applies its own default; serialized
+        // only when CohereRerankerOptions.MaxTokensPerDoc is set.
         [property: JsonPropertyName("max_tokens_per_doc")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         int? MaxTokensPerDoc = null);
