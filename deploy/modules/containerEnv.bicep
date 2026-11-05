@@ -9,12 +9,11 @@ param location string = resourceGroup().location
 @description('Backend subnet id — the Container Apps environment is VNet-injected here.')
 param infrastructureSubnetId string
 
-@description('Log Analytics workspace customer id (GUID).')
-param logAnalyticsCustomerId string
-
-@description('Log Analytics workspace shared key.')
-@secure()
-param logAnalyticsSharedKey string
+// The workspace is looked up by name here rather than receiving its key from main.bicep:
+// listKeys() needs a resource id known at deployment start, and in main.bicep the workspace
+// id is a module output (Bicep error BCP181). Inside this module the name is a parameter.
+@description('Name of the existing Log Analytics workspace (appInsights.bicep output workspaceName).')
+param logAnalyticsWorkspaceName string
 
 var tags = {
   environment: environment
@@ -24,6 +23,10 @@ var tags = {
 var suffix = uniqueString(resourceGroup().id, environment)
 var envName = 'cae-smartdocs-${environment}-${suffix}'
 
+resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
+  name: logAnalyticsWorkspaceName
+}
+
 resource managedEnv 'Microsoft.App/managedEnvironments@2024-10-02-preview' = {
   name: envName
   location: location
@@ -32,8 +35,8 @@ resource managedEnv 'Microsoft.App/managedEnvironments@2024-10-02-preview' = {
     appLogsConfiguration: {
       destination: 'log-analytics'
       logAnalyticsConfiguration: {
-        customerId: logAnalyticsCustomerId
-        sharedKey: logAnalyticsSharedKey
+        customerId: logAnalytics.properties.customerId
+        sharedKey: logAnalytics.listKeys().primarySharedKey
       }
     }
     vnetConfiguration: {

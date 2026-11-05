@@ -216,8 +216,7 @@ module containerEnv 'modules/containerEnv.bicep' = {
     environment: environment
     location: location
     infrastructureSubnetId: network.outputs.backendSubnetId
-    logAnalyticsCustomerId: appInsights.outputs.customerId
-    logAnalyticsSharedKey: listKeys(appInsights.outputs.workspaceId, '2023-09-01').primarySharedKey
+    logAnalyticsWorkspaceName: appInsights.outputs.workspaceName
   }
 }
 
@@ -233,10 +232,12 @@ module neo4j 'modules/neo4j.bicep' = {
 }
 
 // Guard the conditional qdrant output: empty host when running the managed search backend.
-var qdrantHost = hybridBackend == 'qdrant' ? qdrant.outputs.host : ''
-var searchHost = hybridBackend == 'azure-search' ? azureSearch.outputs.host : ''
+var qdrantHost = hybridBackend == 'qdrant' ? qdrant!.outputs.host : ''
+var searchHost = hybridBackend == 'azure-search' ? azureSearch!.outputs.host : ''
 
-// 11. App Service — SmartDocs.Api. Explicit dependsOn per the chapter's resource graph.
+// 11. App Service — SmartDocs.Api. Every dependency (Key Vault, Qdrant or Search, Redis,
+// Cosmos, OpenAI, App Insights, App Configuration) is reached through an output reference,
+// so Bicep derives the deployment order and no explicit dependsOn is needed.
 module appService 'modules/appService.bicep' = {
   name: 'appService'
   params: {
@@ -256,15 +257,6 @@ module appService 'modules/appService.bicep' = {
     hybridBackend: hybridBackend
     appConfigEndpoint: appConfig.outputs.endpoint
   }
-  dependsOn: [
-    keyVault
-    qdrant
-    redis
-    cosmos
-    openai
-    appInsights
-    appConfig
-  ]
 }
 
 // MCP server — HTTP Container App fronting the API.
@@ -291,65 +283,55 @@ module ingestWorker 'modules/ingestWorker.bicep' = {
   }
 }
 
-// RBAC: grant the App Service identity read access to Key Vault secrets.
-resource kv 'Microsoft.KeyVault/vaults@2024-11-01' existing = {
-  name: keyVault.outputs.name
-}
+// RBAC. Each assignment is its own module: a role assignment's name and scope must be known
+// at deployment start, and the vault / store names and the principal ids are module outputs
+// here (Bicep error BCP120 when the assignment is declared inline in this file).
 
-resource appKvSecretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(kv.id, appService.outputs.principalId, keyVaultSecretsUserRoleId)
-  scope: kv
-  properties: {
+// Key Vault Secrets User: the App Service, Neo4j and the ingest worker read their secrets.
+module appKvSecretsUser 'modules/keyVaultRoleAssignment.bicep' = {
+  name: 'rbac-kv-app'
+  params: {
+    keyVaultName: keyVault.outputs.name
     principalId: appService.outputs.principalId
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsUserRoleId)
-    principalType: 'ServicePrincipal'
+    roleDefinitionId: keyVaultSecretsUserRoleId
   }
 }
 
-// RBAC: Neo4j and the ingest worker also read their secrets from Key Vault.
-resource neo4jKvSecretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(kv.id, neo4j.outputs.principalId, keyVaultSecretsUserRoleId)
-  scope: kv
-  properties: {
+module neo4jKvSecretsUser 'modules/keyVaultRoleAssignment.bicep' = {
+  name: 'rbac-kv-neo4j'
+  params: {
+    keyVaultName: keyVault.outputs.name
     principalId: neo4j.outputs.principalId
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsUserRoleId)
-    principalType: 'ServicePrincipal'
+    roleDefinitionId: keyVaultSecretsUserRoleId
   }
 }
 
-resource ingestKvSecretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(kv.id, ingestWorker.outputs.principalId, keyVaultSecretsUserRoleId)
-  scope: kv
-  properties: {
+module ingestKvSecretsUser 'modules/keyVaultRoleAssignment.bicep' = {
+  name: 'rbac-kv-ingest'
+  params: {
+    keyVaultName: keyVault.outputs.name
     principalId: ingestWorker.outputs.principalId
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsUserRoleId)
-    principalType: 'ServicePrincipal'
+    roleDefinitionId: keyVaultSecretsUserRoleId
   }
 }
 
-// RBAC: the App Service identity (and its blue-green staging slot) read config + feature
-// flags from App Configuration at request scope — App Configuration Data Reader.
-resource appConfigStore 'Microsoft.AppConfiguration/configurationStores@2024-05-01' existing = {
-  name: appConfig.outputs.name
-}
-
-resource appConfigDataReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(appConfigStore.id, appService.outputs.principalId, appConfigDataReaderRoleId)
-  scope: appConfigStore
-  properties: {
+// App Configuration Data Reader: the App Service and its blue-green staging slot read config
+// + feature flags at request scope.
+module appConfigDataReader 'modules/appConfigRoleAssignment.bicep' = {
+  name: 'rbac-appconfig-app'
+  params: {
+    appConfigName: appConfig.outputs.name
     principalId: appService.outputs.principalId
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', appConfigDataReaderRoleId)
-    principalType: 'ServicePrincipal'
+    roleDefinitionId: appConfigDataReaderRoleId
   }
 }
 
-resource slotAppConfigDataReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(appConfigStore.id, appService.outputs.slotPrincipalId, appConfigDataReaderRoleId)
-  scope: appConfigStore
-  properties: {
+module slotAppConfigDataReader 'modules/appConfigRoleAssignment.bicep' = {
+  name: 'rbac-appconfig-slot'
+  params: {
+    appConfigName: appConfig.outputs.name
     principalId: appService.outputs.slotPrincipalId
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', appConfigDataReaderRoleId)
-    principalType: 'ServicePrincipal'
+    roleDefinitionId: appConfigDataReaderRoleId
   }
 }
 
