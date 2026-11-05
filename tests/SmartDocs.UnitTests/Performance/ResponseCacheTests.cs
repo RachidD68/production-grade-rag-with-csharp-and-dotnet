@@ -4,6 +4,8 @@ using Microsoft.Extensions.Options;
 using SmartDocs.Core.Documents;
 using SmartDocs.Generation;
 using SmartDocs.Performance;
+using SmartDocs.Performance.Caching;
+using SmartDocs.Routing.Filtering;
 
 namespace SmartDocs.UnitTests.Performance;
 
@@ -12,6 +14,11 @@ public sealed class ResponseCacheTests
     private static MemoryDistributedCache NewCache() =>
         new(Options.Create(new MemoryDistributedCacheOptions()));
 
+    private static readonly ICacheScope Scope = new SecurityContextCacheScope(new SecurityContext("Internal"));
+    private static readonly ResponseCacheIdentity Identity = new("prompt-v1", "test-model");
+
+    private static ResponseCache NewResponseCache(IRagPipeline inner) => new(inner, NewCache(), Scope, Identity);
+
     private static RagResponse Response(string answer) =>
         new(answer, [], LatencyMs: 5, Strategy: "stub");
 
@@ -19,7 +26,7 @@ public sealed class ResponseCacheTests
     public async Task AskAsync_miss_then_hit_skips_inner_pipeline()
     {
         var inner = new CountingPipeline(_ => Response("42 days"));
-        var cache = new ResponseCache(inner, NewCache());
+        var cache = NewResponseCache(inner);
 
         var first = await cache.AskAsync("How many vacation days?");
         var second = await cache.AskAsync("How many vacation days?");
@@ -33,7 +40,7 @@ public sealed class ResponseCacheTests
     public async Task AskAsync_normalises_the_key_across_case_and_whitespace()
     {
         var inner = new CountingPipeline(_ => Response("answer"));
-        var cache = new ResponseCache(inner, NewCache());
+        var cache = NewResponseCache(inner);
 
         await cache.AskAsync("  What's the Policy? ");
         await cache.AskAsync("what's the policy?");
@@ -50,7 +57,7 @@ public sealed class ResponseCacheTests
         };
         var inner = new CountingPipeline(
             askResponse: _ => new RagResponse("the answer", sources, 5, "stub"));
-        var cache = new ResponseCache(inner, NewCache());
+        var cache = NewResponseCache(inner);
 
         // Populate via AskAsync so the streaming path is a pure hit.
         await cache.AskAsync("q");
@@ -74,7 +81,7 @@ public sealed class ResponseCacheTests
     public async Task AskStreamingAsync_miss_streams_inner_and_populates_cache()
     {
         var inner = new CountingPipeline(_ => Response("unused"));
-        var cache = new ResponseCache(inner, NewCache());
+        var cache = NewResponseCache(inner);
 
         var streamed = new List<RagStreamEvent>();
         await foreach (var ev in cache.AskStreamingAsync("fresh"))
@@ -88,6 +95,7 @@ public sealed class ResponseCacheTests
         // After the miss, AskAsync is served from the populated cache.
         var hit = await cache.AskAsync("fresh");
         Assert.Equal("hello world", hit.Answer); // assembled from the inner token stream
+        Assert.Equal(ResponseCache.HitStrategyPrefix + ResponseCache.StreamedStrategy, hit.Strategy);
         Assert.Equal(0, inner.AskCalls);
     }
 

@@ -4,6 +4,8 @@ using Microsoft.Extensions.Options;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 using SmartDocs.Performance;
+using SmartDocs.Performance.Caching;
+using SmartDocs.Routing.Filtering;
 
 namespace SmartDocs.UnitTests.Performance;
 
@@ -11,6 +13,8 @@ public sealed class RetrievalCacheTests
 {
     private static MemoryDistributedCache NewCache() =>
         new(Options.Create(new MemoryDistributedCacheOptions()));
+
+    private static readonly ICacheScope Scope = new SecurityContextCacheScope(new SecurityContext("Internal"));
 
     private static DocumentChunk Chunk(string id, string text)
     {
@@ -23,7 +27,7 @@ public sealed class RetrievalCacheTests
     public async Task RetrieveAsync_miss_then_hit_skips_inner_retriever()
     {
         var inner = new CountingRetriever(q => [new RetrievalResult(Chunk("a", q), 0.9)]);
-        var cache = new RetrievalCache(inner, NewCache());
+        var cache = new RetrievalCache(inner, NewCache(), Scope);
 
         var first = await cache.RetrieveAsync("vacation", topK: 5);
         var second = await cache.RetrieveAsync("vacation", topK: 5);
@@ -39,7 +43,7 @@ public sealed class RetrievalCacheTests
     public async Task RetrieveAsync_keys_on_topK_so_different_topK_misses()
     {
         var inner = new CountingRetriever(q => [new RetrievalResult(Chunk("a", q), 0.5)]);
-        var cache = new RetrievalCache(inner, NewCache());
+        var cache = new RetrievalCache(inner, NewCache(), Scope);
 
         await cache.RetrieveAsync("q", topK: 3);
         await cache.RetrieveAsync("q", topK: 7); // Different topK ⇒ different key ⇒ miss.
@@ -51,7 +55,7 @@ public sealed class RetrievalCacheTests
     public void Strategy_wraps_inner_strategy()
     {
         var inner = new CountingRetriever(_ => []);
-        var cache = new RetrievalCache(inner, NewCache());
+        var cache = new RetrievalCache(inner, NewCache(), Scope);
         Assert.Equal("cached(counting)", cache.Strategy);
     }
 

@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Caching.Memory;
 using SmartDocs.Performance;
+using SmartDocs.Performance.Caching;
+using SmartDocs.Routing.Filtering;
 
 namespace SmartDocs.UnitTests.Performance;
 
@@ -46,7 +48,9 @@ public sealed class PerformanceTests
     [Fact]
     public void QueryCache_set_get_round_trip()
     {
-        var cache = new QueryCache(new MemoryCache(new MemoryCacheOptions()));
+        var cache = new QueryCache(
+            new MemoryCache(new MemoryCacheOptions()),
+            new SecurityContextCacheScope(new SecurityContext("Internal")));
         var resp = new SmartDocs.Generation.RagResponse(
             Answer: "ok",
             Sources: [],
@@ -58,6 +62,18 @@ public sealed class PerformanceTests
 
         Assert.True(hit);
         Assert.Same(resp, got);
+    }
+
+    [Fact]
+    public void QueryCache_without_an_access_scope_never_stores_or_serves()
+    {
+        var cache = new QueryCache(new MemoryCache(new MemoryCacheOptions()), BypassCacheScope.Instance);
+        var resp = new SmartDocs.Generation.RagResponse("ok", [], 100, "stub");
+
+        cache.Set("Hello?", resp);
+
+        Assert.False(cache.TryGet("hello?", out var got));
+        Assert.Null(got);
     }
 
     [Fact]

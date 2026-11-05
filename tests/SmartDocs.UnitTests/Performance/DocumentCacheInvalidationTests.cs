@@ -5,6 +5,8 @@ using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 using SmartDocs.Generation;
 using SmartDocs.Performance;
+using SmartDocs.Performance.Caching;
+using SmartDocs.Routing.Filtering;
 
 namespace SmartDocs.UnitTests.Performance;
 
@@ -15,6 +17,9 @@ namespace SmartDocs.UnitTests.Performance;
 public sealed class DocumentCacheInvalidationTests
 {
     private static readonly float[] EmbeddingVector = [0.1f, 0.2f];
+
+    private static readonly ICacheScope Scope = new SecurityContextCacheScope(new SecurityContext("Internal"));
+    private static readonly ResponseCacheIdentity Identity = new("prompt-v1", "test-model");
 
     private static MemoryDistributedCache NewCache() =>
         new(Options.Create(new MemoryDistributedCacheOptions()));
@@ -33,34 +38,37 @@ public sealed class DocumentCacheInvalidationTests
         var tracker = new CachedDependencyTracker();
 
         // Retrieval cache citing doc-1's chunk; and a response cache citing doc-1.
-        var retrieval = new RetrievalCache(
-            new StubRetriever([new RetrievalResult(Chunk("doc-1", 0, "alpha"), 0.9)]),
-            distributed, ttl: null, dependencies: tracker);
-        var response = new ResponseCache(
-            new StubPipeline(new RagResponse("answer", [new RetrievalResult(Chunk("doc-1", 0, "alpha"), 0.9)], 1, "stub")),
-            distributed, ttl: null, dependencies: tracker);
+        var doc1Retriever = new StubRetriever([new RetrievalResult(Chunk("doc-1", 0, "alpha"), 0.9)]);
+        var retrieval = new RetrievalCache(doc1Retriever, distributed, Scope, ttl: null, dependencies: tracker);
+        var doc1Pipeline = new StubPipeline(
+            new RagResponse("answer", [new RetrievalResult(Chunk("doc-1", 0, "alpha"), 0.9)], 1, "stub"));
+        var response = new ResponseCache(doc1Pipeline, distributed, Scope, Identity, ttl: null, dependencies: tracker);
 
         // An unrelated retrieval entry citing doc-2.
-        var unrelated = new RetrievalCache(
-            new StubRetriever([new RetrievalResult(Chunk("doc-2", 0, "zulu"), 0.8)]),
-            distributed, ttl: null, dependencies: tracker);
+        var doc2Retriever = new StubRetriever([new RetrievalResult(Chunk("doc-2", 0, "zulu"), 0.8)]);
+        var unrelated = new RetrievalCache(doc2Retriever, distributed, Scope, ttl: null, dependencies: tracker);
 
         // Populate all three (store registers cited chunks with the tracker).
         await retrieval.RetrieveAsync("q-doc1", topK: 5);
         await response.AskAsync("question about doc1");
         await unrelated.RetrieveAsync("q-doc2", topK: 5);
 
-        // Sanity: the doc-1 retrieval entry exists.
-        Assert.NotNull(await distributed.GetAsync("retr:5:q-doc1"));
+        // Sanity: a repeat is served from the cache.
+        await retrieval.RetrieveAsync("q-doc1", topK: 5);
+        Assert.Equal(1, doc1Retriever.Calls);
 
         var invalidator = new CacheInvalidator(distributed, tracker);
         await invalidator.InvalidateForDocumentAsync("doc-1");
 
-        // doc-1's response + retrieval entries are gone.
-        Assert.Null(await distributed.GetAsync("retr:5:q-doc1"));
-        Assert.Null(await distributed.GetAsync("resp:question about doc1"));
+        // doc-1's response + retrieval entries are gone: the next calls miss.
+        await retrieval.RetrieveAsync("q-doc1", topK: 5);
+        await response.AskAsync("question about doc1");
+        Assert.Equal(2, doc1Retriever.Calls);
+        Assert.Equal(2, doc1Pipeline.Calls);
+
         // The unrelated doc-2 entry survives.
-        Assert.NotNull(await distributed.GetAsync("retr:5:q-doc2"));
+        await unrelated.RetrieveAsync("q-doc2", topK: 5);
+        Assert.Equal(1, doc2Retriever.Calls);
     }
 
     [Fact]
@@ -74,16 +82,16 @@ public sealed class DocumentCacheInvalidationTests
         const string EmbeddingKey = "emb:deadbeef";
         memory.Set(EmbeddingKey, EmbeddingVector);
 
-        var retrieval = new RetrievalCache(
-            new StubRetriever([new RetrievalResult(Chunk("doc-1", 0, "alpha"), 0.9)]),
-            distributed, ttl: null, dependencies: tracker);
+        var retriever = new StubRetriever([new RetrievalResult(Chunk("doc-1", 0, "alpha"), 0.9)]);
+        var retrieval = new RetrievalCache(retriever, distributed, Scope, ttl: null, dependencies: tracker);
         await retrieval.RetrieveAsync("q", topK: 3);
 
         var invalidator = new CacheInvalidator(distributed, tracker);
         await invalidator.InvalidateForDocumentAsync("doc-1");
 
         // Retrieval entry evicted; the embedding cache is content-keyed and untouched.
-        Assert.Null(await distributed.GetAsync("retr:3:q"));
+        await retrieval.RetrieveAsync("q", topK: 3);
+        Assert.Equal(2, retriever.Calls);
         Assert.True(memory.TryGetValue(EmbeddingKey, out _));
     }
 
@@ -99,17 +107,25 @@ public sealed class DocumentCacheInvalidationTests
     {
         private readonly IReadOnlyList<RetrievalResult> _results;
         public StubRetriever(IReadOnlyList<RetrievalResult> results) => _results = results;
+        public int Calls { get; private set; }
         public string Strategy => "stub";
-        public Task<IReadOnlyList<RetrievalResult>> RetrieveAsync(string q, int topK, CancellationToken ct = default) =>
-            Task.FromResult(_results);
+        public Task<IReadOnlyList<RetrievalResult>> RetrieveAsync(string q, int topK, CancellationToken ct = default)
+        {
+            Calls++;
+            return Task.FromResult(_results);
+        }
     }
 
     private sealed class StubPipeline : IRagPipeline
     {
         private readonly RagResponse _response;
         public StubPipeline(RagResponse response) => _response = response;
-        public Task<RagResponse> AskAsync(string question, CancellationToken ct = default) =>
-            Task.FromResult(_response);
+        public int Calls { get; private set; }
+        public Task<RagResponse> AskAsync(string question, CancellationToken ct = default)
+        {
+            Calls++;
+            return Task.FromResult(_response);
+        }
 
         public async IAsyncEnumerable<RagStreamEvent> AskStreamingAsync(
             string question,
