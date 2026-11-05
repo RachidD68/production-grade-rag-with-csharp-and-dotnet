@@ -7,7 +7,7 @@
          DependencyInjection/ServiceCollectionExtensions.cs binds
          LlmClientOptions from IConfiguration and runs ValidateDataAnnotations —
          both reflection-based and flagged IL2026/IL3050 — and the package also
-         pulls Azure.AI.OpenAI + OllamaSharp, which are not AOT-annotated.
+         pulls OpenAI + OllamaSharp, which are not AOT-annotated.
          Turning on <IsAotCompatible>true</IsAotCompatible> therefore fails the
          warnings-as-errors build, and annotating AddSmartDocsCore with
          [RequiresUnreferencedCode]/[RequiresDynamicCode] would cascade the
@@ -23,10 +23,11 @@
     <PackageReference Include="Microsoft.Extensions.AI" />
     <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
-    <PackageReference Include="Azure.AI.OpenAI" />
+    <PackageReference Include="OpenAI" />
     <PackageReference Include="OllamaSharp" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Binder" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Http" />
     <PackageReference Include="Microsoft.Extensions.Options" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
     <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" />

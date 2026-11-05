@@ -65,7 +65,8 @@
   </ItemGroup>
 
   <ItemGroup Label="LLM provider SDKs">
-    <PackageVersion Include="Azure.AI.OpenAI" Version="2.1.0" />
+    <!-- Azure.AI.OpenAI is not used: MAF dropped it in 1.21 and Azure OpenAI is reached
+         through the OpenAI SDK on the resource's /openai/v1/ endpoint (ADR-0018). -->
     <!-- OpenAI 2.14.0 is the floor of both MAF 1.27.0 and MEAI.OpenAI 10.11.0, and the
          version they were built against. Never pair OpenAI 2.14+ with MEAI.OpenAI
          below 10.10.1: OpenAI 2.14 renamed a type MEAI.OpenAI 10.10.0 loads, which

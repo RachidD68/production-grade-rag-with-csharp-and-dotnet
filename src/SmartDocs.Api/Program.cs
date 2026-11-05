@@ -39,8 +39,9 @@ builder.Services.AddSmartDocsCore(builder.Configuration);
 
 // 3.1 Resilience: register the resilient named HttpClient (4 retries + jitter,
 // 30 s attempt timeout, 50% circuit breaker, 100 s total budget) for the Azure
-// OpenAI + embedding transports. The provider SDK / IChatClient is handed this
-// client in a real deployment; here it makes the pipeline available to DI.
+// OpenAI + embedding transports. Registering them also tells AddSmartDocsCore
+// to route the chat and embedding provider clients through these handlers and
+// to switch the SDK's own retries off (one retry layer).
 builder.Services.AddResilientLlmHttpClient("llm");
 builder.Services.AddResilientLlmHttpClient("embeddings");
 

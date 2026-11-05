@@ -30,18 +30,22 @@
 // Verified against the installed assemblies:
 //   • Azure.Identity 1.21.0 — DefaultAzureCredential / ManagedIdentityCredential
 //   • Azure.Search.Documents 12.0.0 — SearchClient(Uri, string, TokenCredential)
-//   • Azure.AI.OpenAI 2.1.0 — AzureOpenAIClient(Uri, TokenCredential)
+//   • OpenAI 2.14.0 — OpenAIClient(AuthenticationPolicy, OpenAIClientOptions) on the
+//                    resource's /openai/v1/ endpoint; System.ClientModel BearerTokenPolicy
+//                    takes the TokenCredential directly (it derives from
+//                    AuthenticationTokenProvider). Azure.AI.OpenAI is not needed.
 //   • Azure.Core — TokenRequestContext(string[] scopes); AccessToken.Token (string);
 //                  TokenCredential.GetTokenAsync(TokenRequestContext, CancellationToken)
 //                  returns ValueTask<AccessToken>
 //
 // Run: dotnet run --project samples/Ch23_SecureAzureRag
 
+using System.ClientModel.Primitives;
 using System.Net.Http.Headers;
-using Azure.AI.OpenAI;
 using Azure.Core;
 using Azure.Identity;
 using Azure.Search.Documents;
+using OpenAI;
 using SmartDocs.Security.ContentSafety;
 
 var isProduction = string.Equals(
@@ -93,11 +97,18 @@ if (string.IsNullOrEmpty(openAiEndpoint) || string.IsNullOrEmpty(searchEndpoint)
 // ── 2. Keyless client construction (only reached when endpoints are present). ─
 // Note: NO AzureKeyCredential / admin key anywhere — the TokenCredential is the
 // only secret material, and it is brokered by Entra, not stored in config.
-var azureOpenAi = new AzureOpenAIClient(new Uri(openAiEndpoint), credential);
+// Azure OpenAI through the plain OpenAI SDK on the v1 endpoint, with an Entra
+// bearer token for the https://ai.azure.com/.default scope. (The constructor taking
+// an AuthenticationPolicy is still marked experimental in OpenAI 2.14.)
+#pragma warning disable OPENAI001
+var azureOpenAi = new OpenAIClient(
+    new BearerTokenPolicy(credential, "https://ai.azure.com/.default"),
+    new OpenAIClientOptions { Endpoint = new Uri(openAiEndpoint.TrimEnd('/') + "/openai/v1/") });
+#pragma warning restore OPENAI001
 var searchClient = new SearchClient(new Uri(searchEndpoint), searchIndex, credential);
 
 Console.WriteLine();
-Console.WriteLine($"Constructed keyless AzureOpenAIClient for {openAiEndpoint}.");
+Console.WriteLine($"Constructed keyless OpenAIClient for {openAiEndpoint}openai/v1/.");
 Console.WriteLine($"Constructed keyless SearchClient for {searchEndpoint} (index '{searchIndex}').");
 
 // A real RAG turn would now:
@@ -182,5 +193,7 @@ static void PrintSecureSearchChecklist()
     Console.WriteLine("    var cred = new DefaultAzureCredential();            // dev");
     Console.WriteLine("    // var cred = new ManagedIdentityCredential(clientId); // prod");
     Console.WriteLine("    var search = new SearchClient(new Uri(endpoint), index, cred);");
-    Console.WriteLine("    var openai = new AzureOpenAIClient(new Uri(endpoint), cred);");
+    Console.WriteLine("    var openai = new OpenAIClient(");
+    Console.WriteLine("        new BearerTokenPolicy(cred, \"https://ai.azure.com/.default\"),");
+    Console.WriteLine("        new OpenAIClientOptions { Endpoint = new Uri(endpoint + \"openai/v1/\") });");
 }

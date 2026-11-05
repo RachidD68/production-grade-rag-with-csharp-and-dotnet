@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Polly;
+using SmartDocs.Core.DependencyInjection;
 
 namespace SmartDocs.Performance;
 
@@ -53,7 +54,11 @@ public static class ResilienceWiring
     /// standard resilience pipeline attached. The returned
     /// <see cref="IHttpClientFactory"/> client (resolved by
     /// <paramref name="clientName"/>) is the resilient transport to hand to the
-    /// provider SDK / <c>IChatClient</c>.
+    /// provider SDK / <c>IChatClient</c>. It also registers a
+    /// <see cref="LlmTransportRegistration"/> for the name, so
+    /// <c>AddSmartDocsCore</c> actually routes the provider client through it
+    /// (<c>llm</c> for chat, <c>embeddings</c> for embeddings) and disables the
+    /// SDK's own retries — one retry layer, not two.
     ///
     /// <para>
     /// The pipeline is configured to the Ch 25 <see cref="StandardProfile"/>:
@@ -92,6 +97,17 @@ public static class ResilienceWiring
 
                 options.TotalRequestTimeout.Timeout = StandardProfile.TotalRequestTimeout;
             });
+
+        // One marker per client name (TryAddEnumerable would treat two marker
+        // instances of the same type as duplicates, so compare names instead).
+        var alreadyMarked = services.Any(d =>
+            d.ServiceType == typeof(LlmTransportRegistration)
+            && d.ImplementationInstance is LlmTransportRegistration r
+            && r.ClientName == clientName);
+        if (!alreadyMarked)
+        {
+            services.AddSingleton(new LlmTransportRegistration(clientName));
+        }
 
         return services;
     }

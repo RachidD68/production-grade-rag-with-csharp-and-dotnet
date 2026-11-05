@@ -12,9 +12,9 @@ public enum LlmProvider
     Ollama,
 
     /// <summary>
-    /// Azure OpenAI via <c>Azure.AI.OpenAI</c> +
-    /// <c>Microsoft.Extensions.AI.OpenAI</c>. The default production target
-    /// throughout the book.
+    /// Azure OpenAI through the OpenAI SDK on the resource's <c>/openai/v1/</c>
+    /// endpoint, adapted by <c>Microsoft.Extensions.AI.OpenAI</c>. The default
+    /// production target throughout the book.
     /// </summary>
     AzureOpenAI,
 }
@@ -42,11 +42,20 @@ public sealed class LlmClientOptions
     public string Endpoint { get; set; } = "http://localhost:11434";
 
     /// <summary>
-    /// Required when <see cref="Provider"/> is <see cref="LlmProvider.AzureOpenAI"/>;
-    /// ignored otherwise. Read from the matching environment variable or
-    /// user-secrets store, never committed to source control.
+    /// Required when <see cref="Provider"/> is <see cref="LlmProvider.AzureOpenAI"/>
+    /// and <see cref="UseEntraId"/> is <see langword="false"/>; ignored otherwise.
+    /// Read from the matching environment variable or user-secrets store, never
+    /// committed to source control.
     /// </summary>
     public string? ApiKey { get; set; }
+
+    /// <summary>
+    /// Keyless authentication for Azure OpenAI: when <see langword="true"/>, the client
+    /// sends a Microsoft Entra ID bearer token (scope <c>https://ai.azure.com/.default</c>)
+    /// obtained from the <c>System.ClientModel.AuthenticationTokenProvider</c> registered
+    /// in DI, such as <c>DefaultAzureCredential</c> or <c>ManagedIdentityCredential</c>.
+    /// </summary>
+    public bool UseEntraId { get; set; }
 
     /// <summary>
     /// Chat model identifier. Ollama: a tag like <c>llama3.2</c>. Azure OpenAI:
