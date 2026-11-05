@@ -67,6 +67,37 @@ public sealed class McpServerSmokeTests : IClassFixture<McpServerSmokeTests.Test
         Assert.Contains("ingest", names);
     }
 
+    [Theory]
+    [InlineData("search")]
+    [InlineData("search_and_rerank")]
+    public async Task Search_tools_resolve_from_the_host_container_and_return_hits(string toolName)
+    {
+        // The SDK activates SearchTool per call from the host's DI container, so
+        // this proves the composition provides every constructor dependency
+        // (embedding service, vector store, reranker, caller scope).
+        var httpClient = _factory.CreateClient();
+        httpClient.BaseAddress = new Uri(httpClient.BaseAddress!, "/");
+
+        await using var mcp = await McpClient.CreateAsync(
+            new HttpClientTransport(
+                new HttpClientTransportOptions
+                {
+                    Endpoint = new Uri(httpClient.BaseAddress!, "mcp"),
+                    TransportMode = HttpTransportMode.StreamableHttp,
+                },
+                httpClient,
+                loggerFactory: null,
+                ownsHttpClient: false));
+
+        var result = await mcp.CallToolAsync(
+            toolName,
+            new Dictionary<string, object?> { ["query"] = "vacation days", ["k"] = 3 });
+
+        Assert.NotEqual(true, result.IsError);
+        var text = string.Concat(result.Content.OfType<ModelContextProtocol.Protocol.TextContentBlock>().Select(c => c.Text));
+        Assert.Contains("hr-vacation", text, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// Hosts the HTTP MCP sample with an always-authenticated test auth scheme so
     /// the smoke test exercises the <c>MapMcp().RequireAuthorization()</c> path

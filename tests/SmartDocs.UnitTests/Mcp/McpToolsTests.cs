@@ -2,6 +2,7 @@ using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 using SmartDocs.Mcp;
 using SmartDocs.Reranking;
+using SmartDocs.Retrieval.VectorStores;
 using SmartDocs.Routing.Filtering;
 
 namespace SmartDocs.UnitTests.Mcp;
@@ -32,8 +33,7 @@ public sealed class McpToolsTests
     [Fact]
     public async Task Search_returns_typed_hits_scoped_to_tenant()
     {
-        var hit = Hit(Chunk("hr-vacation", "20 days vacation"));
-        var tool = new SearchTool(new ConstantRetriever([hit]), new PassThroughReranker(), FullAccess());
+        var tool = SearchToolOver([Chunk("hr-vacation", "20 days vacation")], FullAccess());
 
         var results = await tool.SearchAsync("vacation", k: 5);
 
@@ -45,10 +45,9 @@ public sealed class McpToolsTests
     [Fact]
     public async Task SearchAndRerank_returns_typed_reranked_hits()
     {
-        var a = Hit(Chunk("hr-a", "alpha"), 0.5);
-        var b = Hit(Chunk("hr-b", "bravo"), 0.4);
-        // PassThroughReranker preserves order; assert both survive and are typed.
-        var tool = new SearchTool(new ConstantRetriever([a, b]), new PassThroughReranker(), FullAccess());
+        // PassThroughReranker preserves the store order (hr-a is nearer); assert
+        // both survive and are typed.
+        var tool = SearchToolOver([Chunk("hr-a", "alpha"), Chunk("hr-b", "bravo")], FullAccess());
 
         var results = await tool.SearchAndRerankAsync("anything", k: 5);
 
@@ -59,10 +58,10 @@ public sealed class McpToolsTests
     [Fact]
     public async Task Search_drops_hits_outside_the_principal_clearance()
     {
-        var publicHit = Hit(Chunk("pub", "public text", confidentiality: "Public"));
-        var confidentialHit = Hit(Chunk("secret", "confidential text", confidentiality: "Confidential"));
-        var tool = new SearchTool(
-            new ConstantRetriever([publicHit, confidentialHit]), new PassThroughReranker(), PublicOnly());
+        var tool = SearchToolOver(
+            [Chunk("pub", "public text", confidentiality: "Public"),
+             Chunk("secret", "confidential text", confidentiality: "Confidential")],
+            PublicOnly());
 
         var results = await tool.SearchAsync("anything", k: 10);
 
@@ -166,11 +165,37 @@ public sealed class McpToolsTests
 
     // --- Stubs ---------------------------------------------------------------
 
-    private sealed class ConstantRetriever(IReadOnlyList<RetrievalResult> results) : IRetriever
+    // Indexes the chunks in an in-memory store so the first chunk is the nearest
+    // to every query, then builds the tool over it with a pass-through reranker.
+    private static SearchTool SearchToolOver(IReadOnlyList<DocumentChunk> chunks, ITenantContext tenant)
     {
-        public string Strategy => "stub";
-        public Task<IReadOnlyList<RetrievalResult>> RetrieveAsync(string query, int topK, CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<RetrievalResult>>([.. results.Take(topK)]);
+        var embeddings = new AxisEmbeddingService();
+        var store = new InMemoryVectorStore("mcp-tools");
+        for (var i = 0; i < chunks.Count; i++)
+        {
+            var vector = new float[] { 1f, i * 0.1f };
+            store.UpsertAsync([new EmbeddedChunk(chunks[i], vector, embeddings.EmbeddingModel)]).GetAwaiter().GetResult();
+        }
+        return new SearchTool(embeddings, store, new PassThroughReranker(), tenant);
+    }
+
+    private sealed class AxisEmbeddingService : IEmbeddingService
+    {
+        private static readonly float[] QueryAxis = [1f, 0f];
+
+        public string EmbeddingModel => "axis-2";
+
+        public int Dimensions => 2;
+
+        public Task<EmbeddedChunk> EmbedAsync(DocumentChunk chunk, CancellationToken cancellationToken = default)
+            => Task.FromResult(new EmbeddedChunk(chunk, QueryAxis, EmbeddingModel));
+
+        public Task<ReadOnlyMemory<float>> EmbedQueryAsync(string query, CancellationToken cancellationToken = default)
+            => Task.FromResult<ReadOnlyMemory<float>>(QueryAxis);
+
+        public IAsyncEnumerable<EmbeddedChunk> EmbedAsync(
+            IAsyncEnumerable<DocumentChunk> chunks, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 
     private sealed class PassThroughReranker : IReranker
