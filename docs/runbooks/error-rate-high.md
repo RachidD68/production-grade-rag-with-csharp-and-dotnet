@@ -53,7 +53,10 @@ exceptions
 # Is a dependency simply down?
 az redis show -g rg-smartdocs-prod -n redis-smartdocs-prod --query "provisioningState"
 az cosmosdb show -g rg-smartdocs-prod -n cosmos-smartdocs-prod --query "provisioningState"
-az container show -g rg-smartdocs-prod -n aci-qdrant-prod \
+# Vector backend: Azure AI Search in prod (hybridBackend = azure-search)
+az search service show -g rg-smartdocs-prod -n <search-service-name> --query "status"
+# Dev-only qdrant backend (single ACI node, no failover)
+az container show -g <resource-group> -n <aci-qdrant-name> \
   --query "containers[0].instanceView.currentState.state"
 ```
 
@@ -61,7 +64,7 @@ az container show -g rg-smartdocs-prod -n aci-qdrant-prod \
 
 - **Upstream 429s (rate limiting).** Azure OpenAI throttling under load; the resilience pipeline's retries are exhausted and the request surfaces a 5xx. Look for `resultCode == 429` on the `openai.*` dependencies.
 - **Auth failures.** An expired secret, a rotated key not yet propagated from Key Vault, or a managed-identity/RBAC change. Look for `401`/`403` on a dependency that was healthy minutes ago.
-- **Dependency down.** Qdrant container restarted, Redis failed over, Cosmos throttled to the point of `429`/`503`. Readiness should have pulled the instance, so a broad outage means the probe or the dependency itself is the problem.
+- **Dependency down.** Azure AI Search throttling or unavailable (or, on the dev-only qdrant backend, the single Qdrant container restarted), Redis failed over, Cosmos throttled to the point of `429`/`503`. Readiness should have pulled the instance, so a broad outage means the probe or the dependency itself is the problem.
 - **Bad deploy.** A regression shipped in the last revision — error onset lines up with the deploy timestamp.
 
 ## Mitigation

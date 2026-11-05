@@ -1,4 +1,8 @@
-// Microsoft.Search/searchServices — the managed-HA hybrid backend alternative to self-hosted Qdrant (selected when hybridBackend == 'azure-search').
+// Microsoft.Search/searchServices — the managed hybrid backend, and the default (hybridBackend == 'azure-search').
+// Availability comes from replicas: a one-replica service has no availability SLA (the
+// Azure AI Search SLA starts at two replicas for queries), so prod sets
+// searchReplicaCount = 2. Replicas are copies of the index for load and availability, not
+// backups: when the index is lost it is rebuilt from the source documents.
 
 @description('Logical environment name (dev, staging, prod). Used as a name suffix.')
 param environment string

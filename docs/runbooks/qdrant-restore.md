@@ -1,36 +1,54 @@
-# Runbook: Qdrant restore from blob snapshot
+# Runbook: Qdrant restore from snapshot (dev-only `qdrant` backend)
 
-**Alert:** Qdrant data loss / corruption / collection missing -> page on-call (Sev-1 if retrieval is down).
+**Alert:** Qdrant data loss / corruption / collection missing in an environment that runs the `qdrant` backend. Production runs `azure-search`, so this is a dev or test incident, never a prod page.
 
-The vector store is gone or corrupt and retrieval is returning empty or wrong results. Self-hosted Qdrant has no managed backup, so recovery means restoring the most recent snapshot from blob. Stop ingest first so you do not race the restore, recover the snapshot, verify counts, then resume. Move deliberately — a half-restored collection that serves traffic is worse than a brief read outage.
+## Scope: read this first
 
-The snapshots are produced by the scheduled job in `deploy/modules/qdrant.bicep`, which calls the Qdrant snapshot API daily and uploads to the `qdrant-snapshots` blob container (`deploy/modules/storage.bicep`).
+`deploy/modules/qdrant.bicep` runs a **single Qdrant node on Azure Container Instances** with its storage on an **Azure Files share (SMB)**. Qdrant requires block-level storage with a POSIX-compatible filesystem and does not support network filesystems, and ACI has no block-storage volume. That module is therefore **dev-only**: `main.bicep` refuses it unless `qdrantOnAciDevOnly = true`, and `prod.bicepparam` / `staging.bicepparam` use `azure-search`.
 
-## DR posture
+What that means here:
 
-- **RPO ~24h** — snapshots run daily (`snapshotCron`, default 02:00 UTC). Worst case you lose up to one day of ingested documents; re-run ingest for that window after restore to close the gap. Tighten RPO by lowering the cron interval.
-- **RTO ~30–60 min** — dominated by snapshot download + recover time, which scales with collection size. A multi-GB collection is the long pole.
-- **Managed-HA alternative:** the `azure-search` backend (`deploy/modules/azureSearch.bicep`) replicates the index across replicas/partitions — no manual snapshots, no restore runbook, near-zero RPO. If this restore is happening more than rarely, that is the signal to switch `hybridBackend` to `azure-search`.
+- **No cluster, no replica, no failover.** One node; when it is down, retrieval is down.
+- **No scheduled backup is deployed.** Nothing snapshots this node unless someone runs `deploy/scripts/Backup-QdrantSnapshots.ps1` (by hand, or from a job you schedule yourself).
+- **No RPO or RTO is promised.** The data loss window is "everything ingested since the last backup you actually ran", and the restore time depends on collection size, network and disk. Measure both on your own data before you quote numbers. For scale: a local drill against Qdrant 1.20.0 on Windows (three collections, 5,250 points of 64 dimensions, about 965 MB of snapshot files) took 211 s to back up and 189 s to restore. That is a toy figure, not an Azure RTO.
+- **The index is derived data.** The source documents in Blob Storage are the system of record. When no usable snapshot exists, rebuild the collection from them (`reindex-cutover.md`, backfill into a fresh collection). For a dev environment that is often the quickest path anyway.
+
+If you need durable self-hosted Qdrant, deploy it on supported storage instead of this module: AKS with Qdrant's official Helm chart on an Azure Disk CSI volume, a VM with a managed data disk, or Qdrant Cloud. Write and test a backup/restore procedure for that topology before relying on it.
+
+## What the scripts do
+
+`deploy/scripts/Backup-QdrantSnapshots.ps1` works only over the Qdrant REST API, so it needs no access to the node's filesystem:
+
+1. lists the collections (`GET /collections`, all names) or takes `-Collection`;
+2. creates a snapshot per collection (`POST /collections/{c}/snapshots?wait=true`) and records the exact point count (`POST /collections/{c}/points/count`, `exact: true`);
+3. downloads each snapshot over HTTP, checks its SHA-256 against the checksum Qdrant reports, then deletes the server copy so snapshots do not fill the share;
+4. writes `manifest.json` (collection, snapshot name, checksum, size, point count);
+5. with `-StorageAccount`, uploads the run folder to the `qdrant-snapshots` blob container (`az storage blob upload-batch --auth-mode login`). A lifecycle rule in `deploy/modules/storage.bicep` deletes those blobs after `qdrantSnapshotRetentionDays` (default 14).
+
+Any error stops the script with exit code 1. `deploy/scripts/Restore-QdrantSnapshot.ps1` checks each file's checksum, restores it with `POST /collections/{c}/snapshots/upload?priority=snapshot`, and fails unless the exact restored point count equals the manifest.
+
+Both scripts need PowerShell 7 and network access to the node's private IP (port 6333). Run them from a host or job inside the VNet. Pass `-ApiKey` if the server sets `QDRANT__SERVICE__API_KEY`.
 
 ## Symptoms
 
-- `ask` returns "no results" or wildly off-topic citations across all tenants.
-- `qdrant.search` dependency calls fail, or the collection point count reads 0 / far below expected.
-- The Qdrant container restarted onto an empty or corrupt volume.
+- `ask` returns "no results" or off-topic citations across all tenants.
+- Qdrant calls fail, or a collection's point count reads 0 or far below expected.
+- The container group restarted and the collection is empty or will not load.
 
 ## Diagnostic queries
 
 ```bash
-# Is the collection present and how many points?
-curl -s "http://<qdrant-host>:6333/collections/smartdocs" \
-  | sed -n 's/.*"status":"\([a-z]*\)".*/\1/p'
-curl -s "http://<qdrant-host>:6333/collections/smartdocs" \
-  | sed -n 's/.*"points_count":\([0-9]*\).*/\1/p'
+# Exact point count of a collection
+curl -s -X POST "http://<qdrant-host>:6333/collections/smartdocs/points/count" \
+  -H "Content-Type: application/json" -d '{"exact":true}'
 
-# Latest snapshots available in blob (most recent prefix wins)
-az storage blob list \
-  --account-name <snapshot-storage-account> --auth-mode login \
-  -c qdrant-snapshots --query "[].name" -o tsv | sort | tail -20
+# Container state
+az container show -g <resource-group> -n <aci-qdrant-name> \
+  --query "containers[0].instanceView.currentState" -o json
+
+# Snapshot runs available in blob (one folder per UTC timestamp)
+az storage blob list --account-name <storage-account> --auth-mode login \
+  -c qdrant-snapshots --query "[?ends_with(name, 'manifest.json')].name" -o tsv | sort
 ```
 
 ## Procedure
@@ -40,89 +58,54 @@ az storage blob list \
 Pause the ingest worker so nothing writes during the restore.
 
 ```bash
-# Scale the ingest worker Container App to zero
-az containerapp update -g rg-smartdocs-prod -n ca-ingest-prod \
+az containerapp update -g <resource-group> -n <ingest-container-app> \
   --min-replicas 0 --max-replicas 0
 ```
 
-Optionally put the API into read-degraded mode (feature flag) so users get a clear "temporarily unavailable" rather than empty answers:
+### 2. Get a backup run
+
+Pick the newest run whose `manifest.json` lists every collection you need, and download it.
 
 ```bash
-az appconfig feature set --endpoint <appConfigEndpoint> --auth-mode login \
-  --feature retrieval-maintenance --yes
+RUN=<timestamp folder, e.g. 20261105T120807Z>
+az storage blob download-batch --account-name <storage-account> --auth-mode login \
+  -s qdrant-snapshots --pattern "$RUN/*" -d ./restore
 ```
 
-### 2. Pull the snapshot from blob
-
-Download the most recent good snapshot to a working dir.
+### 3. Restore and verify
 
 ```bash
-SNAP=$(az storage blob list --account-name <snapshot-storage-account> \
-  --auth-mode login -c qdrant-snapshots --query "[].name" -o tsv | sort | tail -1)
-
-az storage blob download \
-  --account-name <snapshot-storage-account> --auth-mode login \
-  -c qdrant-snapshots -n "$SNAP" -f ./smartdocs.snapshot
+pwsh deploy/scripts/Restore-QdrantSnapshot.ps1 \
+  -QdrantUrl http://<qdrant-host>:6333 -BackupDirectory ./restore/$RUN
 ```
 
-### 3. Restore the snapshot to the ACI volume
+Exit code 0 means every listed collection was restored and its exact point count matches the manifest. A non-zero exit names the collection and the mismatch.
 
-Use the Qdrant recover API to rebuild the collection from the snapshot. Upload-and-recover is the supported path; for a full-volume corruption, place the `.snapshot` on the mounted file share and point recover at it.
+If the container cannot start on its share at all, delete and redeploy the container group (dev only; the share content is not trustworthy after corruption), then restore into the empty node. Re-read the `host` output afterwards: ACI does not guarantee the private IP survives a re-creation.
 
-```bash
-# Place the downloaded snapshot on the mounted share, then recover from it.
-# The snapshot dir on the persistent volume is /qdrant/storage/snapshots
-# (QDRANT__STORAGE__SNAPSHOTS_PATH), matching the snapshot job in qdrant.bicep.
-curl -X POST "http://<qdrant-host>:6333/collections/smartdocs/snapshots/recover" \
-  -H "Content-Type: application/json" \
-  -d '{"location":"file:///qdrant/storage/snapshots/smartdocs.snapshot"}'
-```
-
-If the container itself is unhealthy, restart the ACI group so it remounts the persistent share, then recover:
+### 4. Smoke a known query
 
 ```bash
-az container restart -g rg-smartdocs-prod -n aci-qdrant-prod
-```
-
-### 4. Verify collection counts
-
-Confirm the restored point count matches the expected pre-incident count (capture it from the last good snapshot's metadata or a prior monitoring sample).
-
-```bash
-curl -s "http://<qdrant-host>:6333/collections/smartdocs" \
-  | sed -n 's/.*"points_count":\([0-9]*\).*/\1/p'
-
-# Smoke a known query end-to-end and confirm a citation comes back
-curl -s -X POST https://app-smartdocs-prod.azurewebsites.net/api/ask \
+curl -s -X POST https://<app-host>/api/ask \
   -H "Content-Type: application/json" \
   -d '{"question":"<known-good question with a known citation>"}'
 ```
 
-### 5. Resume ingest
+### 5. Resume ingest and close the gap
 
-Re-enable the ingest worker and clear maintenance mode. Re-run ingest for any documents added after the snapshot timestamp to close the RPO gap.
+Re-enable the ingest worker, then re-ingest every document added after the backup's timestamp. Without that step those documents stay missing.
 
 ```bash
-az containerapp update -g rg-smartdocs-prod -n ca-ingest-prod \
+az containerapp update -g <resource-group> -n <ingest-container-app> \
   --min-replicas 0 --max-replicas 5
-
-az appconfig feature delete --endpoint <appConfigEndpoint> --auth-mode login \
-  --feature retrieval-maintenance --yes
 ```
-
-## Verification
-
-- Point count matches the expected baseline (within the documents added since the snapshot).
-- A known-good query returns the correct citation.
-- `qdrant.search` p95 and error rate back to nominal (`p95-latency-high.md`).
-- Faithfulness sample recovers on the next cycle (`faithfulness-degraded.md`).
 
 ## Rollback
 
-There is no "rollback" of a restore — if the chosen snapshot is itself bad (counts wrong, queries off), repeat the procedure with the **next-older** snapshot from the `qdrant-snapshots` listing. Keep ingest stopped until a snapshot verifies clean.
+A restore has no rollback. If the chosen run is bad (the restore script fails, or queries are wrong), repeat with the next-older run. If none verifies, rebuild from the source documents.
 
 ## Escalation
 
-- No usable snapshot exists (job was failing, container empty): this is a data-loss incident — page the platform lead and the retrieval owner, declare Sev-1, and rebuild from source via full re-ingest (`reindex-cutover.md` backfill path against a fresh collection).
-- Restore succeeds but counts stay short: the snapshot predates recent ingest — re-ingest the gap window; if the gap is large, communicate expected recovery time to stakeholders.
-- This runbook fires repeatedly: escalate the decision to migrate to the managed `azure-search` backend (see DR posture above).
+- No usable backup run exists: rebuild the collection from source via `reindex-cutover.md` (backfill into a fresh collection).
+- The restore verifies but documents are missing: they were ingested after the backup. Re-ingest that window.
+- This keeps happening: the storage is the cause. Move the environment to `azure-search`, or to Qdrant on supported block storage.
