@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using SmartDocs.Generation;
+using SmartDocs.Performance.Cost;
 
 namespace SmartDocs.Operations.Budgeting;
 
@@ -27,14 +28,38 @@ public static class BudgetEnforcementRegistration
     /// <param name="tenantAccessor">
     /// Resolves the current tenant id. Defaults to a single <c>"default"</c> tenant.
     /// </param>
+    /// <param name="pricing">
+    /// The price of the deployed generation model. When omitted,
+    /// <paramref name="deployment"/> is looked up in the <see cref="TokenPriceTable"/>
+    /// registered with <see cref="TokenPricingRegistration.AddTokenPricing"/>.
+    /// </param>
+    /// <param name="deployment">
+    /// The generation deployment whose price the quota is metered at, resolved from
+    /// the registered <see cref="TokenPriceTable"/> when <paramref name="pricing"/>
+    /// is omitted.
+    /// </param>
     /// <returns>The same <paramref name="services"/> for chaining.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// Neither <paramref name="pricing"/> nor <paramref name="deployment"/> is given
+    /// (thrown at registration), or the deployment has no chat price in the
+    /// registered table (thrown when the pipeline is first resolved). A quota
+    /// metered at another model's price is never assumed.
+    /// </exception>
     public static IServiceCollection AddBudgetEnforcement(
         this IServiceCollection services,
         BudgetPolicy? policy = null,
         TimeSpan? window = null,
-        Func<string>? tenantAccessor = null)
+        Func<string>? tenantAccessor = null,
+        TokenPricing? pricing = null,
+        string? deployment = null)
     {
         ArgumentNullException.ThrowIfNull(services);
+
+        if (pricing is null && string.IsNullOrWhiteSpace(deployment))
+        {
+            throw new InvalidOperationException(
+                "AddBudgetEnforcement needs the price of the deployed generation model: pass pricing, or pass deployment and register the price table with AddTokenPricing(configuration).");
+        }
 
         var effectivePolicy = policy ?? BudgetPolicy.Default;
         var effectiveWindow = window ?? TimeSpan.FromHours(1);
@@ -59,10 +84,19 @@ public static class BudgetEnforcementRegistration
                 effectivePolicy,
                 sp.GetRequiredService<TenantSpendLedger>(),
                 tenantAccessor,
+                pricing: pricing ?? ResolvePricing(sp, deployment!),
                 timeProvider: sp.GetService<TimeProvider>()),
             innerDescriptor.Lifetime));
 
         return services;
+    }
+
+    private static TokenPricing ResolvePricing(IServiceProvider sp, string deployment)
+    {
+        var table = sp.GetService<TokenPriceTable>()
+            ?? throw new InvalidOperationException(
+                $"AddBudgetEnforcement(deployment: \"{deployment}\") needs a TokenPriceTable; call AddTokenPricing(configuration) first.");
+        return table.GetRequiredChatPricing(deployment);
     }
 
     private static object CreateInner(ServiceDescriptor descriptor, IServiceProvider sp)

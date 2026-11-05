@@ -1,13 +1,19 @@
 using System.Runtime.CompilerServices;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SmartDocs.Generation;
 using SmartDocs.Operations.Budgeting;
+using SmartDocs.Performance.Cost;
 
 namespace SmartDocs.UnitTests.Operations;
 
 public sealed class BudgetEnforcementTests
 {
     private static readonly DateTimeOffset Start = new(2026, 6, 22, 12, 0, 0, TimeSpan.Zero);
+
+    // A test price ($0.15 in / $0.60 out per 1M tokens), not a real list price.
+    private static readonly TokenPricing TestPricing =
+        TokenPricing.FromPerMillionTokens(inputPerMillion: 0.15, outputPerMillion: 0.60);
 
     private static RagResponse Answer(string text = "the answer") =>
         new(text, [], LatencyMs: 1, Strategy: "stub");
@@ -64,6 +70,7 @@ public sealed class BudgetEnforcementTests
             inner,
             BudgetPolicy.Default with { SpendQuotaUsd = 100 },
             ledger,
+            pricing: TestPricing,
             timeProvider: new MutableTimeProvider(Start));
 
         var response = await pipeline.AskAsync("hello");
@@ -86,6 +93,7 @@ public sealed class BudgetEnforcementTests
             inner,
             BudgetPolicy.Default with { SpendQuotaUsd = 1.0, MaxRequests = 1000 },
             ledger,
+            pricing: TestPricing,
             timeProvider: clock);
 
         var ex = await Assert.ThrowsAsync<BudgetExceededException>(() => pipeline.AskAsync("hi"));
@@ -112,6 +120,7 @@ public sealed class BudgetEnforcementTests
                 BreakerCooldown = TimeSpan.FromMinutes(5),
             },
             ledger,
+            pricing: TestPricing,
             timeProvider: clock);
 
         // First over-budget call trips the breaker (SpendQuotaExceeded).
@@ -144,6 +153,7 @@ public sealed class BudgetEnforcementTests
             inner,
             BudgetPolicy.Default with { SpendQuotaUsd = 1000, MaxRequests = 2, RateWindow = TimeSpan.FromMinutes(1) },
             ledger,
+            pricing: TestPricing,
             timeProvider: clock);
 
         await pipeline.AskAsync("1");
@@ -165,6 +175,7 @@ public sealed class BudgetEnforcementTests
             inner,
             BudgetPolicy.Default with { SpendQuotaUsd = 1000, MaxRequests = 1000 },
             ledger,
+            pricing: TestPricing,
             timeProvider: clock);
 
         await pipeline.AskAsync("q");
@@ -185,6 +196,7 @@ public sealed class BudgetEnforcementTests
             inner,
             BudgetPolicy.Default with { SpendQuotaUsd = 1.0, MaxRequests = 1000 },
             ledger,
+            pricing: TestPricing,
             timeProvider: clock);
 
         await Assert.ThrowsAsync<BudgetExceededException>(async () =>
@@ -210,7 +222,8 @@ public sealed class BudgetEnforcementTests
         // admitted (ledger empty) and records spend; that pushes the rolling total
         // past the quota so the SECOND call is blocked.
         services.AddBudgetEnforcement(
-            BudgetPolicy.Default with { SpendQuotaUsd = 0.0000005, MaxRequests = 1000 });
+            BudgetPolicy.Default with { SpendQuotaUsd = 0.0000005, MaxRequests = 1000 },
+            pricing: TestPricing);
 
         using var provider = services.BuildServiceProvider();
         var pipeline = provider.GetRequiredService<IRagPipeline>();
@@ -219,6 +232,78 @@ public sealed class BudgetEnforcementTests
 
         await pipeline.AskAsync("first");
         await Assert.ThrowsAsync<BudgetExceededException>(() => pipeline.AskAsync("second"));
+    }
+
+    [Fact]
+    public void Pipeline_without_pricing_or_estimator_fails_fast()
+    {
+        // F17: with no price for the deployed model the governor cannot price an
+        // answer; it must refuse to start rather than meter at another model's rate.
+        var clock = new MutableTimeProvider(Start);
+        var ledger = new TenantSpendLedger(TimeSpan.FromHours(1), clock);
+
+        Assert.Throws<ArgumentException>(() => new BudgetEnforcingPipeline(
+            new CountingPipeline(_ => Answer()),
+            BudgetPolicy.Default,
+            ledger,
+            timeProvider: clock));
+    }
+
+    [Fact]
+    public void AddBudgetEnforcement_without_pricing_fails_fast()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IRagPipeline>(new CountingPipeline(_ => Answer()));
+
+        Assert.Throws<InvalidOperationException>(() => services.AddBudgetEnforcement(BudgetPolicy.Default));
+    }
+
+    [Fact]
+    public async Task AddBudgetEnforcement_meters_at_the_configured_price_of_the_deployment()
+    {
+        // 400-char answer ~ 100 output tokens. At $10/M output that is $0.001,
+        // which crosses a $0.0005 quota after one call. At the old hard-coded
+        // $0.60/M it would be $0.00006 and eight more calls would be admitted.
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SmartDocs:Pricing:Version"] = "test",
+                ["SmartDocs:Pricing:Deployments:chat-big:InputPerMillionTokens"] = "2",
+                ["SmartDocs:Pricing:Deployments:chat-big:OutputPerMillionTokens"] = "10",
+                ["SmartDocs:Pricing:Deployments:chat-big:PriceDate"] = "2026-11-05",
+                ["SmartDocs:Pricing:Deployments:chat-big:Source"] = "unit-test",
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IRagPipeline>(new CountingPipeline(_ => Answer(new string('x', 400))));
+        services.AddSingleton<TimeProvider>(new MutableTimeProvider(Start));
+        services.AddTokenPricing(config);
+        services.AddBudgetEnforcement(
+            BudgetPolicy.Default with { SpendQuotaUsd = 0.0005, MaxRequests = 1000 },
+            deployment: "chat-big");
+
+        using var provider = services.BuildServiceProvider();
+        var pipeline = provider.GetRequiredService<IRagPipeline>();
+        var ledger = provider.GetRequiredService<TenantSpendLedger>();
+
+        await pipeline.AskAsync("first");
+
+        Assert.Equal(0.001, ledger.RollingSpend("default"), precision: 9);
+        await Assert.ThrowsAsync<BudgetExceededException>(() => pipeline.AskAsync("second"));
+    }
+
+    [Fact]
+    public void AddBudgetEnforcement_for_an_unpriced_deployment_fails_on_resolution()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IRagPipeline>(new CountingPipeline(_ => Answer()));
+        services.AddBudgetEnforcement(BudgetPolicy.Default, deployment: "gpt-unpriced");
+
+        using var provider = services.BuildServiceProvider();
+
+        // No TokenPriceTable registered: refuse rather than guess.
+        Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IRagPipeline>());
     }
 
     private sealed class CountingPipeline : IRagPipeline

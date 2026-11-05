@@ -68,9 +68,11 @@ public sealed class BudgetEnforcingPipeline : IRagPipeline
     /// production). Defaults to a single <c>"default"</c> tenant when omitted.
     /// </param>
     /// <param name="pricing">
-    /// Token pricing used by the default cost estimator. Ignored when
-    /// <paramref name="costEstimator"/> is supplied. Defaults to
-    /// <see cref="TokenPricing.Default"/>.
+    /// The price of the deployed generation model, used by the default cost
+    /// estimator. Ignored when <paramref name="costEstimator"/> is supplied. One of
+    /// the two is required: there is no default price, because a constant that
+    /// matches one model under- or over-counts every other one and turns the
+    /// quota into a wrong number.
     /// </param>
     /// <param name="costEstimator">
     /// Prices a completed <see cref="RagResponse"/> in USD. Defaults to a length-based
@@ -104,8 +106,14 @@ public sealed class BudgetEnforcingPipeline : IRagPipeline
         _tenantAccessor = tenantAccessor ?? (static () => "default");
         _timeProvider = timeProvider ?? TimeProvider.System;
 
-        var effectivePricing = pricing ?? TokenPricing.Default;
-        _costEstimator = costEstimator ?? (response => EstimateCost(response, effectivePricing));
+        if (costEstimator is null && pricing is null)
+        {
+            throw new ArgumentException(
+                "BudgetEnforcingPipeline needs the price of the deployed model (pricing) or an exact costEstimator; no default price is assumed.",
+                nameof(pricing));
+        }
+
+        _costEstimator = costEstimator ?? (response => EstimateCost(response, pricing!));
 
         _userAccessor = userAccessor ?? (static () => "all");
         _rateLimiter = new RateLimiter(policy.MaxRequests, policy.RateWindow, _timeProvider);

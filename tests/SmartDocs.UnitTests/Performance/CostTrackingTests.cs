@@ -82,6 +82,24 @@ public sealed class CostTrackingTests
         Assert.Equal("fabrikam", tenant);
     }
 
+    [Fact]
+    public void ChatClient_refuses_to_run_without_an_explicit_price()
+    {
+        // F17: a missing price must never fall back to a hard-coded default that
+        // belongs to a different model.
+        var inner = new UsageChatClient(inputTokens: 1, outputTokens: 1);
+
+        Assert.Throws<ArgumentNullException>(() => new CostTrackingChatClient(inner, "contoso", pricing: null!));
+    }
+
+    [Fact]
+    public void EmbeddingGenerator_refuses_to_run_without_an_explicit_price()
+    {
+        var inner = new UsageEmbeddingGenerator(inputTokens: 1);
+
+        Assert.Throws<ArgumentNullException>(() => new CostTrackingEmbeddingGenerator(inner, "fabrikam", pricing: null!));
+    }
+
     private sealed class UsageChatClient : IChatClient
     {
         private readonly long _input;
