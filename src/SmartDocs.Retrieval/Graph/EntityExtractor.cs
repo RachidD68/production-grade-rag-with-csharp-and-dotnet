@@ -10,8 +10,9 @@ namespace SmartDocs.Retrieval.Graph;
 /// Microsoft.Extensions.AI structured output
 /// (<c>GetResponseAsync&lt;T&gt;</c>); if that yields nothing usable — or the
 /// model lacks reliable structured-output support — we fall back to a manual
-/// prompt + lenient JSON parse. Used by <see cref="DocumentToGraphPipeline"/>
-/// in Ch 13 and the LazyGraphRAG indexer in Ch 17.
+/// prompt + lenient JSON parse. Used at index time by <see cref="DocumentToGraphPipeline"/>
+/// (Ch 13) and <see cref="GraphRagPipeline"/>, and at query time by
+/// <see cref="GraphRetriever"/> and <see cref="LazyGraphRagRetriever"/> (Ch 17).
 /// </summary>
 public sealed class EntityExtractor
 {
