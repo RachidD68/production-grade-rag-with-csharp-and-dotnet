@@ -16,11 +16,13 @@
 
 ## What's in this book
 
-**Retrieval-Augmented Generation** is how you make a language model answer from *your* documents instead of improvising from its training data. This book builds one production system — **Contoso SmartDocs** — across twenty-five chapters, entirely in **C# 14 / .NET 10**, on the **Microsoft Agent Framework 1.20.0** and **Microsoft.Extensions.AI**.
+**Retrieval-Augmented Generation** is how you make a language model answer from *your* documents instead of improvising from its training data. This book builds one production system — **Contoso SmartDocs** — across twenty-five chapters, entirely in **C# 14 / .NET 10**, on the **Microsoft Agent Framework** and **Microsoft.Extensions.AI**.
 
 Across seven parts you go from a ten-minute Hello-World RAG through the whole pipeline — embeddings, chunking with Anthropic's Contextual Retrieval, multimodal content, vector databases, indexing, retrieval, reranking, and first-class SSE streaming — into query intelligence, graph and hybrid storage, and the modern design patterns: HyDE, RAPTOR, RAG-Fusion, Self-RAG, CRAG, Vectorless, GraphRAG, LazyGraphRAG, MCP-served retrieval, and multi-agent orchestration. The last third is the part most RAG books skip: evaluation, latency and cost, freshness and drift, security, trust and compliance, and a capstone that ships to Azure with Bicep, runbooks, and an eval gate in CI.
 
-Every code listing is anchored in a runnable project in this repository, every package is pinned centrally, and the whole solution builds warnings-as-errors with **458 passing tests**.
+Every code listing is anchored in a runnable project in this repository, every package is pinned centrally, and the whole solution builds warnings-as-errors with its full test suite green.
+
+> **Editions.** First-edition readers (MAF 1.20.0): use the [`edition-1`](../../tree/edition-1) branch, which also carries the [first-edition errata](../../blob/edition-1/ERRATA.md). This branch tracks the second edition, now in preparation, on **MAF 1.27.0**.
 
 ## Table of Contents
 
@@ -61,8 +63,9 @@ Nine appendices follow: worked exercise solutions, a design-pattern quick refere
 ### Target stack
 
 - **.NET 10** (LTS) / **C# 14**
-- **Microsoft Agent Framework 1.20.0**
-- **Microsoft.Extensions.AI 10.9.0**
+- **Microsoft Agent Framework 1.27.0**
+- **Microsoft.Extensions.AI 10.11.0**, **ModelContextProtocol 2.3.1**
+- .NET runtime **10.0.14** or later (October 2026 security servicing)
 - Visual Studio 2026, or VS Code with the C# Dev Kit
 
 Every package version is pinned centrally in `Directory.Packages.props` (Central Package Management); individual `.csproj` files reference packages without version numbers.
@@ -92,7 +95,7 @@ dotnet build RAG-in-DotNet.slnx
 dotnet test
 ```
 
-Open `RAG-in-DotNet.slnx` once and every project loads together. `dotnet test` should report **458 passing tests** on a clean clone.
+Open `RAG-in-DotNet.slnx` once and every project loads together. On a clean clone with no local services, `dotnet test` reports **464 passed and 5 skipped**: the ONNX real-model test and four live-service tests (two Ollama, one Qdrant, one Azure AI Search). Each skipped test names the `RUN_*_INTEGRATION=1` gate and the service it needs; see `docs/local-setup.md`.
 
 ### Run a sample
 
@@ -142,7 +145,7 @@ Embedding dimensions differ between providers (`nomic-embed-text` is 768, `text-
 | `src/SmartDocs.Api/` | 10, 25 | ASP.NET Core Minimal API with first-class SSE streaming |
 | `src/SmartDocs.Dashboard/` | 20 | Blazor evaluation dashboard |
 | `samples/` | 1–22 | One runnable micro-project per chapter that has one |
-| `tests/` | — | 458 xUnit tests: unit, security (25-case red team), integration, eval |
+| `tests/` | — | 469 xUnit tests: unit, security (25-case red team), integration (live-service tests skip without their service) |
 | `tools/` | 20, 22, 25 | Dataset generator, eval-runner (`--gate`), smoke/load test, reindex |
 | `deploy/` | 25 | Bicep templates, prod deployment and NuGet publish workflows |
 | `docs/` | — | Local setup, architecture, ADRs, runbooks, preflight checklist |
