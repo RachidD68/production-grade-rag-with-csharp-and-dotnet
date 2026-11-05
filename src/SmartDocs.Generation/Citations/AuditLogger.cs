@@ -3,7 +3,35 @@ using SmartDocs.Core.Documents;
 
 namespace SmartDocs.Generation.Citations;
 
-/// <summary>One row of the EU AI Act / GDPR audit log.</summary>
+/// <summary>
+/// One row of the EU AI Act / GDPR audit log. The first seven fields are the
+/// first-edition shape; everything after <paramref name="UserId"/> is optional
+/// and null when the writer could not provide it.
+/// </summary>
+/// <param name="TimestampUtc">When the row was written.</param>
+/// <param name="Query">The user's question, verbatim.</param>
+/// <param name="RetrievedChunkIds">Ids of the sources placed in the prompt context, in <c>[Source N]</c> order.</param>
+/// <param name="Response">The answer text, verbatim.</param>
+/// <param name="Citations">The parsed citations with their status and evidence pins.</param>
+/// <param name="FaithfulnessScore">Faithfulness score; see <paramref name="FaithfulnessMethod"/> for how it was obtained.</param>
+/// <param name="UserId">The caller's user id, when known.</param>
+/// <param name="QueryId">Key of this row (what <c>IAuditRecordStore.GetAsync</c> looks up).</param>
+/// <param name="TenantId">The caller's tenant, when known.</param>
+/// <param name="SubjectId">The data subject the request concerns, when known.</param>
+/// <param name="ModelId">The generation model id reported by the provider (or the requested one).</param>
+/// <param name="GenerationOptions">Summary of the generation parameters (<see cref="GenerationOptionsSummary"/>).</param>
+/// <param name="Strategy">The retrieval strategy that produced the context.</param>
+/// <param name="StartedUtc">When the request started.</param>
+/// <param name="LatencyMs">End-to-end wall-clock time of the request, verification included.</param>
+/// <param name="QuerySha256">SHA-256 of <paramref name="Query"/>.</param>
+/// <param name="ResponseSha256">SHA-256 of <paramref name="Response"/>.</param>
+/// <param name="PromptSha256">SHA-256 of the exact prompt sent to the model.</param>
+/// <param name="RetrievedChunkSha256">SHA-256 of each context chunk's text, parallel to <paramref name="RetrievedChunkIds"/>.</param>
+/// <param name="FaithfulnessMethod">
+/// How <paramref name="FaithfulnessScore"/> was obtained: null when the caller
+/// supplied it, otherwise e.g. <see cref="CitationGroundingPipeline.VerifierFaithfulnessMethod"/>
+/// or <see cref="CitationGroundingPipeline.NotScoredFaithfulnessMethod"/> (score is 0 and means nothing).
+/// </param>
 public sealed record AuditEntry(
     DateTimeOffset TimestampUtc,
     string Query,
@@ -11,14 +39,29 @@ public sealed record AuditEntry(
     string Response,
     IReadOnlyList<Citation> Citations,
     double FaithfulnessScore,
-    string? UserId);
+    string? UserId,
+    string? QueryId = null,
+    string? TenantId = null,
+    string? SubjectId = null,
+    string? ModelId = null,
+    string? GenerationOptions = null,
+    string? Strategy = null,
+    DateTimeOffset? StartedUtc = null,
+    long? LatencyMs = null,
+    string? QuerySha256 = null,
+    string? ResponseSha256 = null,
+    string? PromptSha256 = null,
+    IReadOnlyList<string>? RetrievedChunkSha256 = null,
+    string? FaithfulnessMethod = null);
 
 /// <summary>
-/// EU AI Act-aware audit logger. Captures the full request shape — query,
-/// retrieved chunks, response, citations, faithfulness score, timestamp,
-/// optional user id — for every grounded answer the system produces. The
-/// retention sink is injected (file, Azure Monitor, Cosmos DB, etc.) so
-/// the same logger can run in dev and in regulated production.
+/// EU AI Act-aware audit logger. Captures the request shape — query,
+/// sources in context, response, citations with their evidence pins,
+/// faithfulness score, timestamp, optional user id, and content hashes — for
+/// every grounded answer the system produces. The retention sink is injected
+/// (file, Azure Monitor, Cosmos DB, etc.) so the same logger can run in dev
+/// and in regulated production. To log every answer automatically, wrap the
+/// pipeline with <see cref="CitationGroundingPipeline"/>.
 /// </summary>
 public sealed class AuditLogger
 {
@@ -31,6 +74,10 @@ public sealed class AuditLogger
         _sink = sink;
     }
 
+    /// <summary>
+    /// Build and write an entry from the raw request parts. The query, response
+    /// and context-chunk hashes are computed here.
+    /// </summary>
     public Task LogAsync(
         string query,
         IReadOnlyList<RetrievalResult> retrievedSources,
@@ -52,7 +99,18 @@ public sealed class AuditLogger
             Response: response,
             Citations: citations,
             FaithfulnessScore: faithfulnessScore,
-            UserId: userId);
+            UserId: userId,
+            QuerySha256: CitationEvidence.Sha256(query),
+            ResponseSha256: CitationEvidence.Sha256(response),
+            RetrievedChunkSha256: [.. retrievedSources.Select(s => CitationEvidence.Sha256(s.Chunk.Text))]);
+        return LogAsync(entry, cancellationToken);
+    }
+
+    /// <summary>Write a fully built <paramref name="entry"/> to the sink.</summary>
+    public Task LogAsync(AuditEntry entry, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        cancellationToken.ThrowIfCancellationRequested();
         return _sink(entry);
     }
 

@@ -3,23 +3,90 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
+using SmartDocs.Generation.Citations;
 
 namespace SmartDocs.Generation;
 
-/// <summary>The grounded answer plus its citations + telemetry.</summary>
+/// <summary>The grounded answer plus its sources, citations and telemetry.</summary>
+/// <param name="Answer">The generated answer text.</param>
+/// <param name="Sources">
+/// The sources <em>in context</em>: every chunk placed in the prompt, in
+/// <c>[Source N]</c> order — whether or not the answer cited it. The sources the
+/// answer actually <em>cited</em> are in <see cref="Citations"/>.
+/// </param>
+/// <param name="LatencyMs">Wall-clock time of the retrieve → augment → generate run.</param>
+/// <param name="Strategy">The retriever's strategy name.</param>
 public sealed record RagResponse(
     string Answer,
     IReadOnlyList<RetrievalResult> Sources,
     long LatencyMs,
-    string Strategy);
+    string Strategy)
+{
+    /// <summary>
+    /// The sources <em>cited</em>: the parsed <c>[Source N]</c> markers with their
+    /// status and evidence pins. Empty unless the pipeline is wrapped with
+    /// <see cref="CitationGroundingPipeline"/> (<c>WithCitationGrounding</c>).
+    /// </summary>
+    public IReadOnlyList<Citation> Citations { get; init; } = [];
+
+    /// <summary>Model id the provider reported for the response (or the requested one); null when unknown.</summary>
+    public string? ModelId { get; init; }
+
+    /// <summary>The generation parameters, as <see cref="GenerationOptionsSummary.Describe"/> renders them.</summary>
+    public string? GenerationOptions { get; init; }
+
+    /// <summary>SHA-256 (lowercase hex) of the exact prompt sent to the model.</summary>
+    public string? PromptSha256 { get; init; }
+
+    /// <summary>The audit-log key of this answer, set by <see cref="CitationGroundingPipeline"/>.</summary>
+    public string? QueryId { get; init; }
+}
 
 /// <summary>A streaming-event variant of <see cref="RagResponse"/>.</summary>
 public sealed record RagStreamEvent(
     RagStreamEventKind Kind,
     string? Token = null,
-    IReadOnlyList<RetrievalResult>? Sources = null);
+    IReadOnlyList<RetrievalResult>? Sources = null)
+{
+    /// <summary>On a <see cref="RagStreamEventKind.Citations"/> event: the parsed citations.</summary>
+    public IReadOnlyList<Citation>? Citations { get; init; }
 
-public enum RagStreamEventKind { Sources, Token, Done, Error }
+    /// <summary>On <see cref="RagStreamEventKind.Done"/>: the model id the provider reported, when known.</summary>
+    public string? ModelId { get; init; }
+
+    /// <summary>On <see cref="RagStreamEventKind.Done"/>: the generation-parameter summary.</summary>
+    public string? GenerationOptions { get; init; }
+
+    /// <summary>On <see cref="RagStreamEventKind.Done"/>: SHA-256 of the prompt sent to the model.</summary>
+    public string? PromptSha256 { get; init; }
+
+    /// <summary>On <see cref="RagStreamEventKind.Done"/>: the audit-log key, set by <see cref="CitationGroundingPipeline"/>.</summary>
+    public string? QueryId { get; init; }
+}
+
+/// <summary>
+/// Kinds of <see cref="RagStreamEvent"/>. The base contract is <c>Sources</c>,
+/// then 0..n <c>Token</c>, then <c>Done</c> (or a terminal <c>Error</c>);
+/// <see cref="CitationGroundingPipeline"/> adds one <c>Citations</c> event just
+/// before <c>Done</c>.
+/// </summary>
+public enum RagStreamEventKind
+{
+    /// <summary>The sources in context, sent before the first token.</summary>
+    Sources,
+
+    /// <summary>A chunk of answer text.</summary>
+    Token,
+
+    /// <summary>The answer completed.</summary>
+    Done,
+
+    /// <summary>A terminal failure; nothing follows.</summary>
+    Error,
+
+    /// <summary>The parsed citations (only from <see cref="CitationGroundingPipeline"/>), just before <see cref="Done"/>.</summary>
+    Citations,
+}
 
 /// <summary>
 /// End-to-end retrieval-augmented-generation orchestrator.
@@ -40,6 +107,14 @@ public sealed partial class RagPipeline : IRagPipeline
     private readonly IChatClient _chat;
     private readonly ILogger? _logger;
     public int TopK { get; set; } = 5;
+
+    /// <summary>
+    /// Optional generation parameters sent with every chat request (model id,
+    /// temperature, max output tokens, seed, ...). Null — the default — sends
+    /// none, so the provider's defaults apply. Reported on each response as
+    /// <see cref="RagResponse.GenerationOptions"/>.
+    /// </summary>
+    public ChatOptions? ChatOptions { get; set; }
 
     public RagPipeline(
         IRetriever retriever,
@@ -62,14 +137,23 @@ public sealed partial class RagPipeline : IRagPipeline
         var sw = Stopwatch.StartNew();
         var retrieved = await _retriever.RetrieveAsync(question, TopK, ct).ConfigureAwait(false);
         var (prompt, used) = _promptEngine.Build(question, retrieved);
-        var response = await _chat.GetResponseAsync(prompt, cancellationToken: ct).ConfigureAwait(false);
+        var options = ChatOptions;
+        var response = await _chat.GetResponseAsync(prompt, options, ct).ConfigureAwait(false);
         sw.Stop();
         return new RagResponse(
             Answer: response.Text ?? string.Empty,
             Sources: used,
             LatencyMs: sw.ElapsedMilliseconds,
-            Strategy: _retriever.Strategy);
+            Strategy: _retriever.Strategy)
+        {
+            ModelId = response.ModelId ?? RequestedModelId(options),
+            GenerationOptions = GenerationOptionsSummary.Describe(options),
+            PromptSha256 = CitationEvidence.Sha256(prompt),
+        };
     }
+
+    private string? RequestedModelId(ChatOptions? options) =>
+        options?.ModelId ?? _chat.GetService<ChatClientMetadata>()?.DefaultModelId;
 
     public async IAsyncEnumerable<RagStreamEvent> AskStreamingAsync(
         string question,
@@ -117,7 +201,9 @@ public sealed partial class RagPipeline : IRagPipeline
         // mid-stream fault becomes a clean Error event rather than a raw
         // exception torn through the SSE writer. (You cannot `yield` inside a
         // `catch`, hence the try/catch around MoveNextAsync with the yield outside.)
-        var stream = _chat.GetStreamingResponseAsync(prompt, cancellationToken: ct);
+        var options = ChatOptions;
+        string? modelId = null;
+        var stream = _chat.GetStreamingResponseAsync(prompt, options, ct);
         var enumerator = stream.GetAsyncEnumerator(ct);
         await using (enumerator.ConfigureAwait(false))
         {
@@ -132,6 +218,7 @@ public sealed partial class RagPipeline : IRagPipeline
                         break;
                     }
                     ct.ThrowIfCancellationRequested();
+                    modelId = enumerator.Current.ModelId ?? modelId;
                     var text = enumerator.Current.Text;
                     tokenEvent = string.IsNullOrEmpty(text)
                         ? null
@@ -165,7 +252,12 @@ public sealed partial class RagPipeline : IRagPipeline
             }
         }
 
-        yield return new RagStreamEvent(RagStreamEventKind.Done);
+        yield return new RagStreamEvent(RagStreamEventKind.Done)
+        {
+            ModelId = modelId ?? RequestedModelId(options),
+            GenerationOptions = GenerationOptionsSummary.Describe(options),
+            PromptSha256 = CitationEvidence.Sha256(prompt),
+        };
     }
 
     private static partial class Log
