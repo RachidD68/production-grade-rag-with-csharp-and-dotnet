@@ -21,9 +21,9 @@ the book the single required install is **Ollama**.
 |---|---|---|---|
 | **.NET 10 SDK** | — | **Yes** | everything |
 | **Ollama** | 11434 | **Yes** (default LLM + embeddings) | Ch 1, 3, 9, 21 + every sample's default provider |
-| **PostgreSQL + pgvector** | 5432 | Optional (recommended persistent store) | Ch 14 hybrid retrieval (`PostgresHybridRetriever`) |
-| **Qdrant** | 6333 (REST), 6334 (gRPC) | Optional (alternate vector store) | Ch 6, 8, 14, 17, 24 |
-| **Neo4j** | 7474 (HTTP), 7687 (Bolt) | Optional (graph chapters) | Ch 13, 14, 17, 24 |
+| **PostgreSQL + pgvector** (pgvector 0.8.7+) | 5432 | Optional (recommended persistent store) | Ch 14 hybrid retrieval (`PostgresHybridRetriever`) |
+| **Qdrant** 1.20.x | 6333 (REST), 6334 (gRPC) | Optional (alternate vector store) | Ch 6, 8, 14, 17, 24 |
+| **Neo4j** 5.26 LTS | 7474 (HTTP), 7687 (Bolt) | Optional (graph chapters) | Ch 13, 14, 17, 24 |
 | **Redis** | 6379 | Optional (distributed cache) | Ch 21, 24 |
 
 **By default nothing but Ollama is needed.** The API (`SmartDocs.Api`), the
@@ -94,13 +94,14 @@ want persistence without a cloud account.
    <https://www.postgresql.org/download/windows/> (`winget install
    PostgreSQL.PostgreSQL.17`). It runs as a Windows service on **5432**.
    `tsvector` full-text search is built in — nothing extra for the sparse leg.
-2. **pgvector** — the vector extension isn't bundled. On Windows, build it once
+2. **pgvector 0.8.7 or later** — the vector extension isn't bundled. On Windows, build it once
    against your PostgreSQL install with the MSVC toolchain (per the official
    instructions at <https://github.com/pgvector/pgvector#windows>), or skip the
    build by pointing the connection string at a **managed Postgres** that ships
    pgvector as a click-to-enable extension (Azure Database for PostgreSQL
    Flexible Server, Supabase, Neon). On macOS/Linux, `brew install pgvector` or
-   your package manager.
+   your package manager. Check the installed version after step 3 with
+   `SELECT extversion FROM pg_extension WHERE extname = 'vector';`.
 3. Create the database and enable the extension:
 
    ```sql
@@ -118,9 +119,11 @@ want persistence without a cloud account.
 
 An alternate to pgvector, used by the Ch 6/8/17/24 samples.
 
-1. Download the Windows release binary from
+1. Download the **Qdrant 1.20.x** Windows release binary from
    <https://github.com/qdrant/qdrant/releases> (or the platform build for
-   macOS/Linux) and run `qdrant.exe`. It listens on **6333** (REST) and **6334**
+   macOS/Linux) and run `qdrant.exe`. Keep the server on the same minor as the
+   `Qdrant.Client` package (1.20.0, see ADR 0018); `GET /` returns the server
+   version. It listens on **6333** (REST) and **6334**
    (gRPC) with an on-disk `./storage` folder.
 2. Verify: `curl http://localhost:6333/healthz` and open the dashboard at
    <http://localhost:6333/dashboard>.
@@ -135,7 +138,8 @@ Or use **Qdrant Cloud** and point the connection string at the managed endpoint.
 
 Used by the Ch 13/17 graph and GraphRAG retrievers.
 
-1. Install **Neo4j Community 5.26** from <https://neo4j.com/download-center/>
+1. Install **Neo4j Community 5.26** (the LTS line; the Azure template pins
+   `neo4j:5.26.32-community`) from <https://neo4j.com/download-center/>
    (needs a JDK 17/21). Unzip, then drop the **APOC** plugin jar into `plugins/`
    and allow `apoc.*` in `conf/neo4j.conf`
    (`dbms.security.procedures.unrestricted=apoc.*`).
