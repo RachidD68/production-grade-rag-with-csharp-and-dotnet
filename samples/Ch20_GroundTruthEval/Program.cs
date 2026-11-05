@@ -1,6 +1,6 @@
-// Ch 20 — Ground-truth evaluation, the framework-native way (MAF 1.20).
+// Ch 20 — Ground-truth evaluation, the framework-native way (MAF 1.27).
 //
-// The Microsoft Agent Framework (available in MAF 1.20, introduced earlier in
+// The Microsoft Agent Framework (available in MAF 1.27, introduced earlier in
 // the 1.x line) ships a real evaluation framework in the Microsoft.Agents.AI
 // namespace: EvalItem (a query + the agent's response + an optional
 // ExpectedOutput), reusable EvalChecks, FunctionEvaluator.Create(...) for your
@@ -14,13 +14,16 @@
 //   • a custom FunctionEvaluator "expected_substring" check, and
 //   • a built-in EvalChecks.NonEmpty() check.
 // LocalEvaluator returns an AgentEvaluationResults with Passed / Failed / Total
-// and AllPassed — the aggregate the CI gate reads.
+// and AllPassed — the aggregate a gate would read. No CI job runs this sample:
+// the pull-request eval gate is tools/eval-runner (see .github/workflows/ci.yml),
+// which grades answers generated through the SmartDocs RagPipeline.
 //
 // Everything is offline and deterministic: the agent is backed by a
-// CannedAnswersClient stub (no model, no key), and LocalEvaluator never calls a
-// model. The bare foreach further down is kept only as a labeled teaching aside
-// that shows what LocalEvaluator does under the hood — it is NOT the recommended
-// path.
+// CannedAnswersClient stub (no model, no key, no retrieval — the answers are
+// fixed strings, so this demonstrates the evaluator API, not answer quality),
+// and LocalEvaluator never calls a model. The bare foreach further down is kept
+// only as a labeled teaching aside that shows what LocalEvaluator does under the
+// hood — it is NOT the recommended path.
 //
 // Run: dotnet run --project samples/Ch20_GroundTruthEval
 
