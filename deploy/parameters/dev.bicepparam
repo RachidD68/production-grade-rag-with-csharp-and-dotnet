@@ -2,7 +2,14 @@
 using '../main.bicep'
 
 param environment = 'dev'
+// Vector backend: the dev-only Qdrant-on-ACI module, kept here for a cheap inner loop.
+// Its Azure Files (SMB) volume is not supported storage for Qdrant: the index is
+// disposable and is rebuilt from the source documents when it breaks (no backup).
+// The explicit acknowledgement below is required, or main.bicep fails the deployment.
+// To run dev on the supported path instead, set hybridBackend = 'azure-search' (and
+// searchSku = 'basic' to keep the bill small) and delete qdrantOnAciDevOnly.
 param hybridBackend = 'qdrant'
+param qdrantOnAciDevOnly = true
 
 // App Service: P0V3 (smallest Premium v3).
 param appServicePlanSku = 'P0V3'

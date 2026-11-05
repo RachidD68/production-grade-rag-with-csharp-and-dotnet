@@ -1,0 +1,2 @@
+# `bicep snapshot` output (deploy/tests/Test-DeployGuards.ps1 deletes it; this covers aborts).
+*.snapshot.json

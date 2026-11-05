@@ -1,7 +1,7 @@
 // deploy/main.bicep — SmartDocs Ch 25 production capstone.
 //
 // One VNet, three subnets (frontend/backend/data), eleven resources:
-//   network, keyVault, storage, cosmos, openai, qdrant|azureSearch,
+//   network, keyVault, storage, cosmos, openai, azureSearch (default) | qdrant (dev-only),
 //   redis, neo4j, appInsights, appService, mcp, ingestWorker.
 //
 // Modules are independent; dependencies thread through outputs. Bicep derives
@@ -47,12 +47,46 @@ param dataPlaneLocation string = location
 // otherwise the same as the control-plane `location`.
 var dataLocation = dataResidency == 'none' ? location : dataPlaneLocation
 
-@description('Hybrid retrieval backend. qdrant = self-hosted on ACI; azure-search = managed HA.')
+// --- Vector / hybrid retrieval backend ------------------------------------------------
+// 'azure-search' (managed Azure AI Search) is the default and the only backend this
+// template supports outside a disposable dev environment.
+//
+// 'qdrant' deploys modules/qdrant.bicep: a single Qdrant node on Azure Container Instances
+// whose storage is an Azure Files share. ACI mounts Azure Files over SMB and offers no
+// block-storage volume, while Qdrant requires block-level storage with a POSIX-compatible
+// filesystem and does not support network filesystems (Qdrant installation docs). That
+// module is therefore DEV-ONLY: the index can be corrupted or lost, and it must be treated
+// as disposable and rebuilt from the source documents. Selecting it requires the explicit
+// `qdrantOnAciDevOnly = true` acknowledgement below; without it the deployment fails.
+// Supported self-hosted Qdrant targets (not in this template): AKS with Qdrant's official
+// Helm chart on an Azure Disk CSI volume, a VM with a managed data disk, or Qdrant Cloud.
+@description('Hybrid retrieval backend. azure-search = managed Azure AI Search (default, supported); qdrant = single Qdrant node on ACI + Azure Files, DEV-ONLY (requires qdrantOnAciDevOnly = true).')
 @allowed([
   'qdrant'
   'azure-search'
 ])
-param hybridBackend string = 'qdrant'
+param hybridBackend string = 'azure-search'
+
+@description('Explicit acknowledgement that hybridBackend = qdrant deploys the DEV-ONLY ACI module (Azure Files storage, unsupported by Qdrant, no backup). Without it a qdrant deployment fails.')
+param qdrantOnAciDevOnly bool = false
+
+@description('Azure AI Search SKU when hybridBackend = azure-search.')
+param searchSku string = 'standard'
+
+@description('Azure AI Search replica count (query throughput and availability).')
+@minValue(1)
+param searchReplicaCount int = 1
+
+@description('Azure AI Search partition count (index size and write throughput).')
+@minValue(1)
+param searchPartitionCount int = 1
+
+// Deployment guard. fail() stops the deployment when the dev-only Qdrant module is selected
+// without the acknowledgement. It is evaluated in the qdrant module's condition, which only
+// reads parameters, so ARM resolves it before any resource is created.
+var qdrantAciAllowed = hybridBackend != 'qdrant' || qdrantOnAciDevOnly
+  ? true
+  : fail('hybridBackend = \'qdrant\' deploys modules/qdrant.bicep: Qdrant on Azure Container Instances with an Azure Files (SMB) volume, which Qdrant does not support. It is dev-only. Use hybridBackend = \'azure-search\' (environment = \'${environment}\'), or set qdrantOnAciDevOnly = true for a disposable dev environment.')
 
 // --- SKU / capacity knobs, defaulted for dev and overridden per environment ---
 @description('App Service Plan SKU.')
@@ -94,6 +128,9 @@ param keyVaultPrivateEndpoint bool = false
 var keyVaultSecretsUserRoleId = '4633458b-17de-408a-b874-0445c86b69e6'
 // Built-in role definition id: App Configuration Data Reader (read keys + feature flags).
 var appConfigDataReaderRoleId = '516239f1-63e1-4d78-a4de-a74fb236a071'
+// Built-in role definition ids: Search Index Data Reader / Search Index Data Contributor.
+var searchIndexDataReaderRoleId = '1407120a-92aa-4202-b7e9-c0e197c71c8f'
+var searchIndexDataContributorRoleId = '8ebe5a00-799e-43f5-93ac-243d3dce84a7'
 
 // 1. Network — must exist before any VNet-injected / private-endpoint resource.
 module network 'modules/network.bicep' = {
@@ -150,9 +187,9 @@ module openai 'modules/openai.bicep' = {
   }
 }
 
-// 6a. Qdrant (self-hosted) — only when hybridBackend == 'qdrant'.
-//     Scheduled snapshots land in the storage account's qdrant-snapshots container (DR).
-module qdrant 'modules/qdrant.bicep' = if (hybridBackend == 'qdrant') {
+// 6a. Qdrant (self-hosted, DEV-ONLY) — only when hybridBackend == 'qdrant' and the
+//     dev-only acknowledgement is set (see qdrantAciAllowed above).
+module qdrant 'modules/qdrant.bicep' = if (hybridBackend == 'qdrant' && qdrantAciAllowed) {
   name: 'qdrant'
   params: {
     environment: environment
@@ -167,13 +204,16 @@ module qdrant 'modules/qdrant.bicep' = if (hybridBackend == 'qdrant') {
   }
 }
 
-// 6b. Azure AI Search (managed HA) — the alternative when hybridBackend == 'azure-search'.
+// 6b. Azure AI Search (managed) — the default backend (hybridBackend == 'azure-search').
 module azureSearch 'modules/azureSearch.bicep' = if (hybridBackend == 'azure-search') {
   name: 'azureSearch'
   params: {
     environment: environment
     // Data-plane: the managed vector/search index stays in-boundary.
     location: dataLocation
+    skuName: searchSku
+    replicaCount: searchReplicaCount
+    partitionCount: searchPartitionCount
   }
 }
 
@@ -234,6 +274,7 @@ module neo4j 'modules/neo4j.bicep' = {
 // Guard the conditional qdrant output: empty host when running the managed search backend.
 var qdrantHost = hybridBackend == 'qdrant' ? qdrant!.outputs.host : ''
 var searchHost = hybridBackend == 'azure-search' ? azureSearch!.outputs.host : ''
+var searchEndpoint = hybridBackend == 'azure-search' ? azureSearch!.outputs.endpoint : ''
 
 // 11. App Service — SmartDocs.Api. Every dependency (Key Vault, Qdrant or Search, Redis,
 // Cosmos, OpenAI, App Insights, App Configuration) is reached through an output reference,
@@ -251,6 +292,7 @@ module appService 'modules/appService.bicep' = {
     cosmosEndpoint: cosmos.outputs.endpoint
     redisHost: redis.outputs.host
     qdrantHost: qdrantHost
+    searchEndpoint: searchEndpoint
     neo4jHost: neo4j.outputs.host
     appInsightsConnectionString: appInsights.outputs.connectionString
     blobEndpoint: storage.outputs.blobEndpoint
@@ -335,6 +377,36 @@ module slotAppConfigDataReader 'modules/appConfigRoleAssignment.bicep' = {
   }
 }
 
+// Azure AI Search runs with local (key) auth disabled, so its callers need Entra ID roles:
+// Search Index Data Reader for the API and its staging slot (queries), Search Index Data
+// Contributor for the ingest worker (writes chunks into the index).
+module appSearchReader 'modules/searchRoleAssignment.bicep' = if (hybridBackend == 'azure-search') {
+  name: 'rbac-search-app'
+  params: {
+    searchServiceName: azureSearch!.outputs.name
+    principalId: appService.outputs.principalId
+    roleDefinitionId: searchIndexDataReaderRoleId
+  }
+}
+
+module slotSearchReader 'modules/searchRoleAssignment.bicep' = if (hybridBackend == 'azure-search') {
+  name: 'rbac-search-slot'
+  params: {
+    searchServiceName: azureSearch!.outputs.name
+    principalId: appService.outputs.slotPrincipalId
+    roleDefinitionId: searchIndexDataReaderRoleId
+  }
+}
+
+module ingestSearchContributor 'modules/searchRoleAssignment.bicep' = if (hybridBackend == 'azure-search') {
+  name: 'rbac-search-ingest'
+  params: {
+    searchServiceName: azureSearch!.outputs.name
+    principalId: ingestWorker.outputs.principalId
+    roleDefinitionId: searchIndexDataContributorRoleId
+  }
+}
+
 // --- Outputs ---
 output apiUrl string = 'https://${appService.outputs.defaultHostName}'
 output mcpFqdn string = mcp.outputs.fqdn
@@ -347,3 +419,4 @@ output appConfigEndpoint string = appConfig.outputs.endpoint
 output vectorBackend string = hybridBackend
 output qdrantHost string = qdrantHost
 output searchHost string = searchHost
+output searchEndpoint string = searchEndpoint

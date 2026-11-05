@@ -2,7 +2,15 @@
 using '../main.bicep'
 
 param environment = 'prod'
-param hybridBackend = 'qdrant'
+// Vector backend: managed Azure AI Search. The dev-only Qdrant-on-ACI module is refused
+// here: main.bicep fails a qdrant deployment unless qdrantOnAciDevOnly = true, and that
+// flag must never be set for prod. Two replicas spread queries over two copies of the
+// index; size replicas/partitions from measured load and index size, and check the
+// current Azure AI Search SLA for the replica count your availability target needs.
+param hybridBackend = 'azure-search'
+param searchSku = 'standard'
+param searchReplicaCount = 2
+param searchPartitionCount = 1
 
 // App Service: P2V3 (vs P0V3 in dev).
 param appServicePlanSku = 'P2V3'

@@ -41,6 +41,9 @@ param redisHost string
 @description('Qdrant host (private IP / gRPC host). Empty when running the managed search backend.')
 param qdrantHost string = ''
 
+@description('Azure AI Search endpoint (https://<name>.search.windows.net). Empty when running the qdrant backend.')
+param searchEndpoint string = ''
+
 @description('Neo4j bolt host.')
 param neo4jHost string = ''
 
@@ -50,8 +53,8 @@ param appInsightsConnectionString string
 @description('Storage blob endpoint.')
 param blobEndpoint string = ''
 
-@description('Hybrid retrieval backend: qdrant | azure-search.')
-param hybridBackend string = 'qdrant'
+@description('Hybrid retrieval backend: azure-search (default) | qdrant (dev-only).')
+param hybridBackend string = 'azure-search'
 
 @description('Azure App Configuration endpoint. The app reads feature flags at request scope via its managed identity (granted App Configuration Data Reader in main.bicep).')
 param appConfigEndpoint string = ''
@@ -118,6 +121,10 @@ var appSettings = [
   {
     name: 'SmartDocs__Retrieval__Qdrant__Host'
     value: qdrantHost
+  }
+  {
+    name: 'SmartDocs__Retrieval__AzureSearch__Endpoint'
+    value: searchEndpoint
   }
   {
     name: 'SmartDocs__Graph__Neo4j__Uri'

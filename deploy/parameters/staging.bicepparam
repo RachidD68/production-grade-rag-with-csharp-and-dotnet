@@ -2,7 +2,11 @@
 using '../main.bicep'
 
 param environment = 'staging'
-param hybridBackend = 'qdrant'
+// Vector backend: managed Azure AI Search, the same backend as prod.
+param hybridBackend = 'azure-search'
+param searchSku = 'standard'
+param searchReplicaCount = 1
+param searchPartitionCount = 1
 
 // App Service: P1V3 — one step up from dev.
 param appServicePlanSku = 'P1V3'
