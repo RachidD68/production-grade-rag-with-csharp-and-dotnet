@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace SmartDocs.Core.Numerics;
 
@@ -9,7 +10,9 @@ namespace SmartDocs.Core.Numerics;
 /// chunker, the anomaly detector). This kernel is that shared primitive: a
 /// hardware-accelerated <see cref="Vector{T}"/> fast path with a scalar
 /// fallback, so the hot retrieval loop is SIMD-wide on every machine that
-/// supports it and still correct on those that do not.
+/// supports it and still correct on those that do not. Both paths accumulate
+/// in <see cref="double"/>, so they agree to summation-order rounding
+/// (~1e-14) and tie-breaking does not depend on the CPU's SIMD support.
 /// </summary>
 public static class CosineKernel
 {
@@ -28,52 +31,61 @@ public static class CosineKernel
             return 0.0;
         }
 
-        double dot, magA, magB;
+        double dot = 0, magA = 0, magB = 0;
+        int i = 0;
 
-        // SIMD fast path: accumulate dot product and both squared magnitudes a
-        // full Vector<float> width at a time, then reduce the lanes once at the
-        // end. Vector<float>.Count is 8 on AVX2, 16 on AVX-512 — the JIT picks
-        // the widest the CPU supports.
+        // SIMD fast path. Each Vector<float> load is widened into two
+        // Vector<double> halves and the dot product and both squared
+        // magnitudes are accumulated in double lanes, then reduced once at the
+        // end. Accumulating in float32 would drift by ~1e-6 on long vectors —
+        // exactly the low digits where ranking ties get broken — so the fast
+        // path keeps the same double accumulators as the scalar path. A
+        // float×float product is exact in double (24 + 24 mantissa bits < 53),
+        // so the two paths differ only by summation order (~1e-14).
+        // Vector<float>.Count is 8 on AVX2, 16 on AVX-512 — the JIT picks the
+        // widest the CPU supports.
         var width = Vector<float>.Count;
         if (Vector.IsHardwareAccelerated && a.Length >= width)
         {
-            var dotAcc = Vector<float>.Zero;
-            var magAAcc = Vector<float>.Zero;
-            var magBAcc = Vector<float>.Zero;
+            // Two independent accumulator sets (low and high halves of each
+            // widened load) keep the add chains short so the CPU can overlap
+            // them; they are combined once after the loop.
+            var dotLo = Vector<double>.Zero;
+            var dotHi = Vector<double>.Zero;
+            var magALo = Vector<double>.Zero;
+            var magAHi = Vector<double>.Zero;
+            var magBLo = Vector<double>.Zero;
+            var magBHi = Vector<double>.Zero;
 
-            int i = 0;
+            ref var aRef = ref MemoryMarshal.GetReference(a);
+            ref var bRef = ref MemoryMarshal.GetReference(b);
             for (; i <= a.Length - width; i += width)
             {
-                var va = new Vector<float>(a.Slice(i, width));
-                var vb = new Vector<float>(b.Slice(i, width));
-                dotAcc += va * vb;
-                magAAcc += va * va;
-                magBAcc += vb * vb;
+                Vector.Widen(Vector.LoadUnsafe(ref aRef, (nuint)i), out var aLo, out var aHi);
+                Vector.Widen(Vector.LoadUnsafe(ref bRef, (nuint)i), out var bLo, out var bHi);
+                dotLo += aLo * bLo;
+                dotHi += aHi * bHi;
+                magALo += aLo * aLo;
+                magAHi += aHi * aHi;
+                magBLo += bLo * bLo;
+                magBHi += bHi * bHi;
             }
 
-            dot = Vector.Dot(dotAcc, Vector<float>.One);
-            magA = Vector.Dot(magAAcc, Vector<float>.One);
-            magB = Vector.Dot(magBAcc, Vector<float>.One);
-
-            // Scalar tail for the elements that did not fill a full vector.
-            for (; i < a.Length; i++)
-            {
-                dot += a[i] * b[i];
-                magA += a[i] * a[i];
-                magB += b[i] * b[i];
-            }
+            dot = Vector.Sum(dotLo + dotHi);
+            magA = Vector.Sum(magALo + magAHi);
+            magB = Vector.Sum(magBLo + magBHi);
         }
-        else
+
+        // Scalar path (no SIMD, or a vector shorter than one SIMD width) and
+        // the scalar tail of the SIMD path: widen before multiplying so every
+        // product and sum is double.
+        for (; i < a.Length; i++)
         {
-            dot = 0;
-            magA = 0;
-            magB = 0;
-            for (int i = 0; i < a.Length; i++)
-            {
-                dot += a[i] * b[i];
-                magA += a[i] * a[i];
-                magB += b[i] * b[i];
-            }
+            double x = a[i];
+            double y = b[i];
+            dot += x * y;
+            magA += x * x;
+            magB += y * y;
         }
 
         return magA <= 0 || magB <= 0 ? 0.0 : dot / (Math.Sqrt(magA) * Math.Sqrt(magB));
