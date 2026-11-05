@@ -9,8 +9,16 @@ namespace SmartDocs.Reindex;
 /// vector, then unit-normalizes — the same text always yields the same vector with
 /// no model and no API key, so the whole migration runs in CI. A per-instance
 /// <c>salt</c> lets the tool stand up two <em>different</em> embedding "models"
-/// (old vs new) whose vector spaces differ, which is exactly what a real
-/// embedding-model migration faces.
+/// (old vs new) whose vectors are not comparable, so mixing them in one search
+/// breaks retrieval as a real embedding-model migration would.
+/// <para>
+/// The difference is shallow: because <see cref="Dimensions"/> is a power of two,
+/// <c>(hash ^ salt) % 64</c> equals <c>(hash % 64) ^ (salt % 64)</c>, so two salts
+/// only permute buckets and the two spaces are exact isometries of each other.
+/// That is fine for exercising the migration plumbing, but these stubs say nothing
+/// about how well a cross-model adapter would work; see the Ch 22 sample for a
+/// held-out evaluation against a non-isometric model.
+/// </para>
 /// </summary>
 internal sealed partial class StubEmbeddingGenerator : IEmbeddingGenerator<string, Embedding<float>>
 {

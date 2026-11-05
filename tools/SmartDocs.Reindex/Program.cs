@@ -14,7 +14,7 @@
 //   5. Atomic cutover — flip reads to the shadow in one step.
 //   6. Keep one cycle — retain the old index for one cycle as an instant rollback.
 //
-// It reuses the real Ch 22 operational types — BackfillScheduler, DriftAdapter,
+// It reuses the real Ch 22 operational types — BackfillScheduler and
 // DocumentReingestService — rather than re-implementing them, so this is a wiring
 // sketch over production code, not a toy. Everything is deterministic and needs no
 // key; the process exits 0 when the migration completes (and the eval gate passes).
@@ -87,22 +87,14 @@ var progress = await backfill.RunAsync(
     new BackfillOptions(OldModel, BackfillSchedule.ParallelShadowThenCutover, BatchSize: 16));
 Console.WriteLine($"[stage 3] backfill complete: {progress.Processed}/{progress.Total} chunks re-embedded into the shadow.");
 
-// --- DriftAdapter — the query-time bridge while both spaces coexist. -----------
-// Train a rotation old->new on a handful of paired vectors so a query embedded by
-// the new model can still probe any not-yet-migrated old vectors. This is the
-// "adapt instead of re-embed" lever from Ch 22; here it proves the spaces are
-// reconcilable before we trust the cutover.
-var drift = new DriftAdapter();
-var sample = corpus.Take(8).ToList();
-var oldVecs = new ReadOnlyMemory<float>[sample.Count];
-var newVecs = new ReadOnlyMemory<float>[sample.Count];
-for (int i = 0; i < sample.Count; i++)
-{
-    oldVecs[i] = (await oldEmbedder.EmbedAsync(sample[i])).Vector;
-    newVecs[i] = (await newEmbedder.EmbedAsync(sample[i])).Vector;
-}
-drift.Train(oldVecs, newVecs);
-Console.WriteLine("[stage 3] drift adapter trained (old->new rotation) as the transitional query bridge.");
+// No query bridge is needed here. Until the stage-5 cutover every read still
+// embeds the query with the OLD model and searches the OLD (live) index, so the
+// two vector spaces never meet in one search. The Ch 22 DriftAdapter is the
+// alternative to this whole re-embed (map vectors or queries across models
+// instead); it is evaluated on held-out data in samples/Ch22_DriftAdapterMigration,
+// and is deliberately not used in this runbook: a full re-embed into a shadow
+// index, gated on retrieval quality, is the reference path.
+Console.WriteLine("[stage 3] reads stay on the old model + live index until cutover; no cross-model query bridge is used.");
 
 // === Stage 4 — eval-gate the shadow ============================================
 // Retrieval-quality gate: run the gold queries against BOTH indexes and require
