@@ -1,4 +1,4 @@
-// Microsoft.App/containerApps — Neo4j (neo4j:5.26-community) on Container Apps: the graph store for the GraphRAG retrieval path.
+// Microsoft.App/containerApps — Neo4j (neo4j:5.26.32-community) on Container Apps: the graph store for the GraphRAG retrieval path.
 
 @description('Logical environment name (dev, staging, prod). Used as a name suffix.')
 param environment string
@@ -9,8 +9,10 @@ param location string = resourceGroup().location
 @description('Container Apps managed environment id.')
 param managedEnvironmentId string
 
-@description('Neo4j container image.')
-param image string = 'neo4j:5.26-community'
+// Exact patch tag of the 5.26 LTS line (checked on Docker Hub, 2026-11-05). The floating
+// `5.26-community` tag moved under every redeploy; bump this pin deliberately.
+@description('Neo4j container image (exact tag).')
+param image string = 'neo4j:5.26.32-community'
 
 @description('Key Vault name holding the neo4j-password secret.')
 param keyVaultName string
