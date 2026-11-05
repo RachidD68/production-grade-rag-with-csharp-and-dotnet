@@ -1,0 +1,241 @@
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
+using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Documents;
+using SmartDocs.Core.Tokens;
+using SmartDocs.Evaluation;
+using SmartDocs.Generation;
+using SmartDocs.Ingestion.Embeddings;
+using SmartDocs.Retrieval;
+using SmartDocs.Retrieval.VectorStores;
+
+namespace RagInDotNet.Tools.EvalRunner;
+
+/// <summary>What happened when the pipeline was asked one gold question.</summary>
+internal enum AnswerStatus
+{
+    /// <summary>The pipeline returned a non-empty answer that is not the refusal sentence.</summary>
+    Answered,
+
+    /// <summary>The pipeline returned the template's refusal sentence.</summary>
+    Abstained,
+
+    /// <summary>The pipeline returned an empty or whitespace answer.</summary>
+    Empty,
+
+    /// <summary>The pipeline threw; the message is kept in <see cref="CaseResult.Error"/>.</summary>
+    Failed,
+}
+
+/// <summary>The chat clients a run uses, with the names recorded in its baseline.</summary>
+/// <param name="Generator">Answers the RAG prompt (the pipeline's <see cref="IChatClient"/>).</param>
+/// <param name="GeneratorName">Recorded name, e.g. <c>offline-extractive</c>.</param>
+/// <param name="Judge">Grades the generated answer's claims for faithfulness.</param>
+/// <param name="JudgeName">Recorded name, e.g. <c>offline-word-overlap</c>.</param>
+internal sealed record EvalClients(IChatClient Generator, string GeneratorName, IChatClient Judge, string JudgeName)
+{
+    /// <summary>The deterministic offline pair used in CI.</summary>
+    public static EvalClients Offline() => new(
+        new OfflineExtractiveGenerator(), OfflineExtractiveGenerator.Name,
+        new DeterministicFaithfulnessJudge(), DeterministicFaithfulnessJudge.Name);
+}
+
+/// <summary>Per-case outcome of one run.</summary>
+/// <param name="CaseId">The stable case id.</param>
+/// <param name="Query">The gold question.</param>
+/// <param name="Hit">Whether the top-K retrieved chunks contain a gold document.</param>
+/// <param name="ReferenceSupport">
+/// Harness check: how well the retrieved passages support the hand-written
+/// reference answer (word-overlap judge). Tracks retrieval coverage, not generation.
+/// </param>
+/// <param name="Status">What the pipeline returned.</param>
+/// <param name="Answer">The generated answer text.</param>
+/// <param name="SourceChunkIds">Chunk ids of the sources the pipeline put in the prompt, in order.</param>
+/// <param name="Faithfulness">
+/// Faithfulness of the generated answer to its sources; 0 unless <paramref name="Status"/> is Answered.
+/// </param>
+/// <param name="SupportedClaims">Judge verdicts for the generated answer.</param>
+/// <param name="PartiallySupportedClaims">Judge verdicts for the generated answer.</param>
+/// <param name="NotSupportedClaims">Judge verdicts for the generated answer.</param>
+/// <param name="CitesGold">Whether the answer cites at least one source from a gold document.</param>
+/// <param name="Error">The exception message when <paramref name="Status"/> is Failed.</param>
+internal sealed record CaseResult(
+    string CaseId,
+    string Query,
+    bool Hit,
+    double ReferenceSupport,
+    AnswerStatus Status,
+    string Answer,
+    IReadOnlyList<string> SourceChunkIds,
+    double Faithfulness,
+    int SupportedClaims,
+    int PartiallySupportedClaims,
+    int NotSupportedClaims,
+    bool CitesGold,
+    string? Error = null)
+{
+    /// <summary><see langword="true"/> when <see cref="Status"/> is <see cref="AnswerStatus.Answered"/>.</summary>
+    public bool Answered => Status == AnswerStatus.Answered;
+}
+
+/// <summary>The outcome of one eval run, with its identity (data, K, clients).</summary>
+internal sealed record EvalRunReport(
+    string Generator,
+    string Judge,
+    int K,
+    string CorpusFingerprint,
+    int ChunkCount,
+    RetrievalMetrics Retrieval,
+    IReadOnlyList<CaseResult> Cases)
+{
+    public int HitCount => Cases.Count(c => c.Hit);
+
+    public int AnsweredCount => Cases.Count(c => c.Answered);
+
+    public double HitRate => Rate(HitCount);
+
+    /// <summary>Share of cases that got a real answer (not empty, not a refusal, no error).</summary>
+    public double AnswerRate => Rate(AnsweredCount);
+
+    public double CitesGoldRate => Rate(Cases.Count(c => c.CitesGold));
+
+    public double MeanReferenceSupport => Cases.Count == 0 ? 0 : Cases.Average(c => c.ReferenceSupport);
+
+    /// <summary>Mean faithfulness over all cases, an unanswered case counting 0 — the gated signal.</summary>
+    public double MeanFaithfulness => Cases.Count == 0 ? 0 : Cases.Average(c => c.Faithfulness);
+
+    /// <summary>Mean faithfulness over answered cases only (0 when none were answered).</summary>
+    public double MeanFaithfulnessAnswered =>
+        AnsweredCount == 0 ? 0 : Cases.Where(c => c.Answered).Average(c => c.Faithfulness);
+
+    private double Rate(int count) => Cases.Count == 0 ? 0 : (double)count / Cases.Count;
+}
+
+/// <summary>
+/// Runs the fixed SmartDocs HR gold set through two paths:
+/// <list type="number">
+///   <item><b>Reference-answer support (harness check)</b>: retrieve, then grade
+///   the hand-written reference answer against the retrieved passages. This
+///   checks the eval harness and retrieval coverage; no generation happens.</item>
+///   <item><b>Real answers</b>: question → retrieval → prompt → generation through
+///   <see cref="RagPipeline"/>, then grade the generated answer against the sources
+///   the pipeline used.</item>
+/// </list>
+/// Retrieval is the offline bag-of-words dense retriever over an in-memory store,
+/// so the retrieval half is deterministic whatever generator is used.
+/// </summary>
+internal static class EvalHarness
+{
+    /// <summary>
+    /// The refusal sentence <see cref="PromptTemplateEngine"/> tells the model to
+    /// reply with when the context does not contain the answer.
+    /// </summary>
+    public const string AbstentionMarker = "I don't know based on the available sources.";
+
+    public static async Task<EvalRunReport> RunAsync(EvalClients clients, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(clients);
+        var chunks = EvalCorpus.BuildChunks();
+        var cases = EvalCorpus.BuildCases();
+        const int k = EvalCorpus.K;
+
+        var embeddingService = new EmbeddingService(
+            new BagOfWordsEmbeddingGenerator(),
+            embeddingModel: "bag-of-words-256",
+            dimensions: BagOfWordsEmbeddingGenerator.Dimensions,
+            NullLogger<EmbeddingService>.Instance,
+            EmbeddingPrompt.None);
+
+        var store = new InMemoryVectorStore("eval-runner");
+        await store.EnsureCollectionExistsAsync(cancellationToken).ConfigureAwait(false);
+        foreach (var chunk in chunks)
+        {
+            var embedded = await embeddingService.EmbedAsync(chunk, cancellationToken).ConfigureAwait(false);
+            await store.UpsertAsync([embedded], cancellationToken).ConfigureAwait(false);
+        }
+        var retriever = new DenseRetriever(embeddingService, store);
+
+        var pipeline = new RagPipeline(retriever, new PromptTemplateEngine(new TokenCounter()), clients.Generator)
+        {
+            TopK = k,
+        };
+        var referenceSupport = new GenerationEvaluator(new DeterministicFaithfulnessJudge());
+        var answerJudge = new GenerationEvaluator(clients.Judge);
+
+        var retrievalSamples = new List<(GoldenItem Gold, IReadOnlyList<RetrievalResult> Hits)>(cases.Count);
+        var results = new List<CaseResult>(cases.Count);
+        foreach (var c in cases)
+        {
+            var hits = await retriever.RetrieveAsync(c.Gold.Query, k, cancellationToken).ConfigureAwait(false);
+            retrievalSamples.Add((c.Gold, hits));
+            var hit = hits.Take(k).Any(h => c.Gold.ExpectedDocumentIds.Contains(h.Chunk.DocumentId));
+
+            var reference = await referenceSupport
+                .AssessAsync(c.Gold.Query, c.ReferenceAnswer, hits, cancellationToken).ConfigureAwait(false);
+
+            results.Add(await AnswerAsync(c, hit, reference.FaithfulnessScore, pipeline, answerJudge, cancellationToken)
+                .ConfigureAwait(false));
+        }
+
+        return new EvalRunReport(
+            clients.GeneratorName,
+            clients.JudgeName,
+            k,
+            EvalCorpus.Fingerprint(chunks, cases),
+            chunks.Count,
+            RetrievalEvaluator.Evaluate(retrievalSamples, k),
+            results);
+    }
+
+    private static async Task<CaseResult> AnswerAsync(
+        EvalCase c,
+        bool hit,
+        double referenceSupport,
+        RagPipeline pipeline,
+        GenerationEvaluator judge,
+        CancellationToken cancellationToken)
+    {
+        RagResponse response;
+        try
+        {
+            response = await pipeline.AskAsync(c.Gold.Query, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new CaseResult(c.Id, c.Gold.Query, hit, referenceSupport, AnswerStatus.Failed,
+                string.Empty, [], 0, 0, 0, 0, CitesGold: false, Error: ex.GetType().Name + ": " + ex.Message);
+        }
+
+        var sourceIds = response.Sources.Select(s => s.Chunk.ChunkId).ToList();
+        var status = Classify(response.Answer);
+        if (status != AnswerStatus.Answered)
+        {
+            return new CaseResult(c.Id, c.Gold.Query, hit, referenceSupport, status,
+                response.Answer, sourceIds, 0, 0, 0, 0, CitesGold: false);
+        }
+
+        var assessment = await judge
+            .AssessAsync(c.Gold.Query, response.Answer, response.Sources, cancellationToken).ConfigureAwait(false);
+        var citesGold = TextTokens.CitedSources(response.Answer)
+            .Where(n => n >= 1 && n <= response.Sources.Count)
+            .Any(n => c.Gold.ExpectedDocumentIds.Contains(response.Sources[n - 1].Chunk.DocumentId));
+
+        return new CaseResult(c.Id, c.Gold.Query, hit, referenceSupport, status,
+            response.Answer, sourceIds, assessment.FaithfulnessScore,
+            assessment.SupportedClaims, assessment.PartiallySupportedClaims, assessment.NotSupportedClaims,
+            citesGold);
+    }
+
+    /// <summary>Classify a pipeline answer as answered, abstained or empty.</summary>
+    public static AnswerStatus Classify(string answer)
+    {
+        if (string.IsNullOrWhiteSpace(answer))
+        {
+            return AnswerStatus.Empty;
+        }
+        var trimmed = answer.Trim().Trim('"', '\'', ' ');
+        return trimmed.StartsWith(AbstentionMarker.TrimEnd('.'), StringComparison.OrdinalIgnoreCase)
+            ? AnswerStatus.Abstained
+            : AnswerStatus.Answered;
+    }
+}

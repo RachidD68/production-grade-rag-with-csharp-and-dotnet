@@ -9,6 +9,10 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.AI" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
   </ItemGroup>
 
@@ -16,11 +20,12 @@
     <ProjectReference Include="..\..\src\SmartDocs.Core\SmartDocs.Core.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Ingestion\SmartDocs.Ingestion.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Retrieval\SmartDocs.Retrieval.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Generation\SmartDocs.Generation.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Evaluation\SmartDocs.Evaluation.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="SmartDocs.UnitTests" />
+    <InternalsVisibleTo Include="SmartDocs.EvalTests" />
   </ItemGroup>
 
 </Project>

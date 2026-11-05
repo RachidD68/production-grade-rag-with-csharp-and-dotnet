@@ -1,17 +1,22 @@
-using Microsoft.Extensions.AI;
+using System.Security.Cryptography;
+using System.Text;
 using SmartDocs.Core.Documents;
 using SmartDocs.Evaluation;
 
 namespace RagInDotNet.Tools.EvalRunner;
 
-/// <summary>One labeled eval case: a query, the documents that answer it, and a reference answer.</summary>
-internal sealed record EvalCase(GoldenItem Gold, string ReferenceAnswer);
+/// <summary>One labeled eval case: a stable id, a query, the documents that answer it, and a reference answer.</summary>
+/// <param name="Id">Stable case id. Baselines are matched by this id, never by list position.</param>
+/// <param name="Gold">The query and the ids of the documents that answer it.</param>
+/// <param name="ReferenceAnswer">A hand-written answer, used only by the reference-support harness check.</param>
+internal sealed record EvalCase(string Id, GoldenItem Gold, string ReferenceAnswer);
 
 /// <summary>
 /// A small, fixed SmartDocs HR corpus and gold set for the offline eval gate.
-/// Twelve single-chunk documents; twelve gold queries, each mapped to the one
-/// document that answers it plus a reference answer the faithfulness judge can
-/// grade against. Deterministic and self-contained — no dataset files, no model.
+/// Twelve single-chunk documents; twelve gold queries, each with a stable case id,
+/// the one document that answers it, and a reference answer. Deterministic and
+/// self-contained — no dataset files, no model. <see cref="Fingerprint"/> hashes
+/// the whole set so a baseline recorded on different data is rejected.
 /// </summary>
 internal static class EvalCorpus
 {
@@ -75,95 +80,69 @@ internal static class EvalCorpus
 
     public static IReadOnlyList<EvalCase> BuildCases()
     {
-        (string Query, string DocId, string Reference)[] pairs =
+        (string Id, string Query, string DocId, string Reference)[] cases =
         [
-            ("How many days a week can I work from home?", "hr-remote",
+            ("remote-days-per-week", "How many days a week can I work from home?", "hr-remote",
                 "You can work remotely up to three days a week with manager approval."),
-            ("How many paid vacation days do I get each year?", "hr-vacation",
+            ("vacation-days-per-year", "How many paid vacation days do I get each year?", "hr-vacation",
                 "Employees get twenty paid vacation days per fiscal year."),
-            ("When do I need a doctor's note for being out sick?", "hr-sick",
+            ("sick-note-threshold", "When do I need a doctor's note for being out sick?", "hr-sick",
                 "A medical certificate is required after ten consecutive sick days."),
-            ("How much parental leave do new parents get?", "hr-parental",
+            ("parental-leave-length", "How much parental leave do new parents get?", "hr-parental",
                 "New parents get sixteen weeks of fully paid parental leave."),
-            ("What is the budget for a desk and chair at home?", "hr-stipend",
+            ("home-office-stipend", "What is the budget for a desk and chair at home?", "hr-stipend",
                 "The home office stipend is fifteen hundred dollars per year."),
-            ("Can the company pay for a certification exam?", "hr-training",
+            ("certification-exam-budget", "Can the company pay for a certification exam?", "hr-training",
                 "The professional development budget of two thousand dollars covers certification exams."),
-            ("What is the bonus for referring someone we hire?", "hr-referral",
+            ("referral-bonus", "What is the bonus for referring someone we hire?", "hr-referral",
                 "The referral bonus is three thousand dollars per successful hire."),
-            ("Where do I report harassment anonymously?", "hr-conduct",
+            ("report-harassment", "Where do I report harassment anonymously?", "hr-conduct",
                 "Harassment can be reported anonymously through the ethics hotline."),
-            ("What is the daily meal limit when I travel for work?", "hr-expenses",
+            ("travel-meal-limit", "What is the daily meal limit when I travel for work?", "hr-expenses",
                 "The daily meal allowance is capped at seventy-five dollars while traveling."),
-            ("When are salaries paid each month?", "hr-payroll",
+            ("payroll-date", "When are salaries paid each month?", "hr-payroll",
                 "Salaries are paid on the last business day of each month."),
-            ("How do I connect to internal services securely?", "hr-security",
+            ("internal-service-access", "How do I connect to internal services securely?", "hr-security",
                 "Connect to the corporate VPN before reaching any internal service."),
-            ("How long are employment records kept?", "hr-records",
+            ("records-retention", "How long are employment records kept?", "hr-records",
                 "Employment records are kept for the duration of employment plus three years."),
         ];
 
-        return pairs
-            .Select(p => new EvalCase(
+        return cases
+            .Select(c => new EvalCase(
+                c.Id,
                 new GoldenItem(
-                    Query: p.Query,
-                    ExpectedDocumentIds: new HashSet<string>(StringComparer.Ordinal) { p.DocId },
-                    ReferenceAnswer: p.Reference),
-                p.Reference))
+                    Query: c.Query,
+                    ExpectedDocumentIds: new HashSet<string>(StringComparer.Ordinal) { c.DocId },
+                    ReferenceAnswer: c.Reference),
+                c.Reference))
             .ToList();
     }
-}
 
-/// <summary>
-/// A deterministic faithfulness judge for the offline gate. The
-/// <see cref="GenerationEvaluator"/> grades each answer sentence against the
-/// retrieved context as SUPPORTED / PARTIALLY_SUPPORTED / NOT_SUPPORTED; this
-/// stub returns SUPPORTED when the claim's salient noun appears in the context
-/// the judge was given, so faithfulness scores are stable run to run.
-/// </summary>
-internal sealed class DeterministicFaithfulnessJudge : IChatClient
-{
-    public Task<ChatResponse> GetResponseAsync(
-        IEnumerable<ChatMessage> messages,
-        ChatOptions? options = null,
-        CancellationToken cancellationToken = default)
+    /// <summary>
+    /// A SHA-256 over everything that determines a run's numbers: every chunk
+    /// (id, document id, text), every case (id, query, gold ids, reference
+    /// answer) and <see cref="K"/>. A baseline whose fingerprint differs was
+    /// recorded on different data and cannot be compared case by case.
+    /// </summary>
+    public static string Fingerprint(IReadOnlyList<DocumentChunk> chunks, IReadOnlyList<EvalCase> cases)
     {
-        var prompt = messages.LastOrDefault(m => m.Role == ChatRole.User)?.Text ?? string.Empty;
-        var split = prompt.IndexOf("Claim:", StringComparison.Ordinal);
-        var context = split < 0 ? prompt : prompt[..split];
-        var claim = split < 0 ? string.Empty : prompt[(split + "Claim:".Length)..];
-
-        // Treat a claim as supported when most of its content words appear in the
-        // context block — a deterministic proxy for "grounded in the sources".
-        var contextWords = Tokenize(context);
-        var claimWords = Tokenize(claim).ToList();
-        var verdict = "PARTIALLY_SUPPORTED";
-        if (claimWords.Count > 0)
+        ArgumentNullException.ThrowIfNull(chunks);
+        ArgumentNullException.ThrowIfNull(cases);
+        var canonical = new StringBuilder();
+        canonical.Append("k|").Append(K).Append('\n');
+        foreach (var chunk in chunks)
         {
-            var overlap = claimWords.Count(w => contextWords.Contains(w));
-            var ratio = (double)overlap / claimWords.Count;
-            verdict = ratio >= 0.6 ? "SUPPORTED" : ratio <= 0.2 ? "NOT_SUPPORTED" : "PARTIALLY_SUPPORTED";
+            canonical.Append("chunk|").Append(chunk.ChunkId).Append('|').Append(chunk.DocumentId)
+                .Append('|').Append(chunk.Text).Append('\n');
         }
-        return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, verdict)));
+        foreach (var c in cases)
+        {
+            canonical.Append("case|").Append(c.Id).Append('|').Append(c.Gold.Query).Append('|')
+                .AppendJoin(',', c.Gold.ExpectedDocumentIds.Order(StringComparer.Ordinal))
+                .Append('|').Append(c.ReferenceAnswer).Append('\n');
+        }
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString()));
+        return "sha256:" + Convert.ToHexStringLower(hash);
     }
-
-    private static HashSet<string> Tokenize(string text)
-    {
-        var stop = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        { "the", "a", "an", "of", "to", "and", "or", "for", "in", "on", "is", "are", "you", "your", "per", "up", "at", "i", "do" };
-        return new HashSet<string>(
-            text.ToLowerInvariant()
-                .Split([' ', '.', ',', '\n', '\r', '[', ']', '\'', '"'], StringSplitOptions.RemoveEmptyEntries)
-                .Where(w => w.Length > 2 && !stop.Contains(w)),
-            StringComparer.OrdinalIgnoreCase);
-    }
-
-    public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
-        IEnumerable<ChatMessage> messages,
-        ChatOptions? options = null,
-        CancellationToken cancellationToken = default)
-        => throw new NotSupportedException();
-
-    public object? GetService(Type serviceType, object? serviceKey = null) => null;
-    public void Dispose() { }
 }

@@ -1,30 +1,105 @@
 {
-  "PerQueryFaithfulness": [
-    1,
-    1,
-    1,
-    1,
-    1,
-    0.5,
-    1,
-    1,
-    1,
-    1,
-    1,
-    1
-  ],
-  "PerQueryHit": [
-    true,
-    true,
-    true,
-    true,
-    true,
-    false,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true
+  "SchemaVersion": 2,
+  "Generator": "offline-extractive",
+  "Judge": "offline-word-overlap",
+  "K": 5,
+  "CorpusFingerprint": "sha256:46c3c1de51ac193a6119b3c5e9d9434cd35bb7e1b1d180af0c99698ed714597a",
+  "Cases": [
+    {
+      "CaseId": "remote-days-per-week",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true
+    },
+    {
+      "CaseId": "vacation-days-per-year",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true
+    },
+    {
+      "CaseId": "sick-note-threshold",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true
+    },
+    {
+      "CaseId": "parental-leave-length",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true
+    },
+    {
+      "CaseId": "home-office-stipend",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true
+    },
+    {
+      "CaseId": "certification-exam-budget",
+      "Hit": false,
+      "ReferenceSupport": 0.5,
+      "Status": "Abstained",
+      "Faithfulness": 0,
+      "CitesGold": false
+    },
+    {
+      "CaseId": "referral-bonus",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true
+    },
+    {
+      "CaseId": "report-harassment",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true
+    },
+    {
+      "CaseId": "travel-meal-limit",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true
+    },
+    {
+      "CaseId": "payroll-date",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true
+    },
+    {
+      "CaseId": "internal-service-access",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true
+    },
+    {
+      "CaseId": "records-retention",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true
+    }
   ]
 }

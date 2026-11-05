@@ -1,5 +1,12 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
+  <!--
+    Tests for the offline eval gate (tools/eval-runner): the gate rules, the
+    baseline contract (keyed by case id, fails closed), the offline extractive
+    generator, and end-to-end runs against the committed eval-baseline.json.
+    The evaluator metrics themselves are tested in SmartDocs.UnitTests/Evaluation.
+  -->
+
   <PropertyGroup>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
@@ -13,6 +20,12 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\tools\eval-runner\EvalRunner.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Evaluation\SmartDocs.Evaluation.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Generation\SmartDocs.Generation.csproj" />
   </ItemGroup>
 
 </Project>
