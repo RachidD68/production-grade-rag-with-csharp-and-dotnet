@@ -112,6 +112,136 @@ public sealed class OperationsTests
     }
 
     [Fact]
+    public void DriftAdapter_rejects_fewer_pairs_than_dimensions()
+    {
+        // Two pairs in 3-D leave the rotation unidentified on the third axis: any
+        // spin about it fits the training data perfectly. Train must refuse rather
+        // than return one arbitrary solution among infinitely many.
+        var adapter = new DriftAdapter();
+        float[][] pairs = [[1f, 0f, 0f], [0f, 1f, 0f]];
+        var vectors = pairs.Select(v => new ReadOnlyMemory<float>(v)).ToArray();
+
+        var ex = Assert.Throws<ArgumentException>(() => adapter.Train(vectors, vectors));
+        Assert.Contains("pairs", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void DriftAdapter_rejects_rank_deficient_pairs()
+    {
+        // Enough pairs (4 >= 3) but all in the z = 0 plane: rank(AᵀB) = 2 < 3, so the
+        // map is still unidentified out of that plane. Counting pairs is not enough;
+        // the guard must check the effective rank.
+        var adapter = new DriftAdapter();
+        float[][] pairs = [[1f, 0f, 0f], [0f, 1f, 0f], [0.6f, 0.8f, 0f], [-0.8f, 0.6f, 0f]];
+        var vectors = pairs.Select(v => new ReadOnlyMemory<float>(v)).ToArray();
+
+        var ex = Assert.Throws<ArgumentException>(() => adapter.Train(vectors, vectors));
+        Assert.Contains("rank", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void DriftAdapter_enforces_minimum_pairs_per_dimension()
+    {
+        // 4 independent pairs in 3-D satisfy the mathematical floor (d) but not a
+        // practical floor of 2·d = 6 pairs.
+        var adapter = new DriftAdapter(minimumPairsPerDimension: 2);
+        float[][] pairs = [[1f, 0f, 0f], [0f, 1f, 0f], [0f, 0f, 1f], [0.6f, -0.3f, 0.74f]];
+        var vectors = pairs.Select(v => new ReadOnlyMemory<float>(v)).ToArray();
+
+        var ex = Assert.Throws<ArgumentException>(() => adapter.Train(vectors, vectors));
+        Assert.Contains("6", ex.Message, StringComparison.Ordinal);
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DriftAdapter(minimumPairsPerDimension: 0));
+    }
+
+    [Fact]
+    public void DriftAdapter_fit_report_is_exact_for_a_pure_rotation()
+    {
+        var rotate = Rotation3D(35.0);
+        float[][] basis = [[1f, 0f, 0f], [0f, 1f, 0f], [0f, 0f, 1f], [0.6f, -0.3f, 0.74f]];
+        var adapter = new DriftAdapter();
+
+        var fit = adapter.Train(
+            basis.Select(v => new ReadOnlyMemory<float>(v)).ToArray(),
+            basis.Select(v => new ReadOnlyMemory<float>(rotate(v))).ToArray());
+
+        Assert.Same(fit, adapter.TrainingFit);
+        Assert.Equal(4, fit.PairCount);
+        Assert.Equal(3, fit.Dimension);
+        Assert.Equal(3, fit.EffectiveRank);
+        Assert.True(fit.RelativeResidual < 1e-5, $"residual {fit.RelativeResidual}");
+        Assert.True(fit.MeanCosine > 0.99999, $"mean cosine {fit.MeanCosine}");
+        Assert.True(fit.MinCosine > 0.99999, $"min cosine {fit.MinCosine}");
+    }
+
+    [Fact]
+    public void DriftAdapter_evaluate_exposes_a_poor_held_out_fit()
+    {
+        // Train on a pure 35° rotation, then measure on held-out pairs produced by a
+        // DIFFERENT map (a reflection of the z axis). The training fit is perfect; the
+        // held-out report must show the mismatch instead of inheriting that perfection.
+        var rotate = Rotation3D(35.0);
+        float[][] train = [[1f, 0f, 0f], [0f, 1f, 0f], [0f, 0f, 1f], [0.6f, -0.3f, 0.74f]];
+        var adapter = new DriftAdapter();
+        var trainingFit = adapter.Train(
+            train.Select(v => new ReadOnlyMemory<float>(v)).ToArray(),
+            train.Select(v => new ReadOnlyMemory<float>(rotate(v))).ToArray());
+
+        float[][] heldOut = [[0.2f, 0.5f, 0.84f], [0.7f, 0.1f, 0.7f]];
+        float[] Other(float[] v)
+        {
+            var r = rotate(v);
+            return [r[0], r[1], -r[2]];
+        }
+
+        var heldOutFit = adapter.Evaluate(
+            heldOut.Select(v => new ReadOnlyMemory<float>(v)).ToArray(),
+            heldOut.Select(v => new ReadOnlyMemory<float>(Other(v))).ToArray());
+
+        Assert.Equal(2, heldOutFit.PairCount);
+        Assert.True(heldOutFit.RelativeResidual > 0.5, $"held-out residual {heldOutFit.RelativeResidual}");
+        Assert.True(heldOutFit.MeanCosine < trainingFit.MeanCosine - 0.3, $"held-out cosine {heldOutFit.MeanCosine}");
+    }
+
+    [Fact]
+    public void DriftAdapter_apply_inverse_maps_new_space_back_to_old()
+    {
+        // Query-side mode: a new-model vector mapped back must land on the old-model
+        // vector of the same text, and Apply/ApplyInverse must round-trip.
+        var rotate = Rotation3D(35.0);
+        float[][] basis = [[1f, 0f, 0f], [0f, 1f, 0f], [0f, 0f, 1f]];
+        var adapter = new DriftAdapter();
+        adapter.Train(
+            basis.Select(v => new ReadOnlyMemory<float>(v)).ToArray(),
+            basis.Select(v => new ReadOnlyMemory<float>(rotate(v))).ToArray());
+
+        var old = new float[] { 0.48f, 0.6f, 0.64f }; // unit length
+        var back = adapter.ApplyInverse(rotate(old));
+        var roundTrip = adapter.ApplyInverse(adapter.Apply(old));
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Equal(old[i], back[i], precision: 4);
+            Assert.Equal(old[i], roundTrip[i], precision: 4);
+        }
+    }
+
+    [Fact]
+    public void DriftAdapter_evaluate_before_train_throws()
+    {
+        var adapter = new DriftAdapter();
+        ReadOnlyMemory<float>[] v = [new([1f, 0f, 0f])];
+        Assert.Throws<InvalidOperationException>(() => adapter.Evaluate(v, v));
+        Assert.Throws<InvalidOperationException>(() => adapter.ApplyInverse(v[0]));
+    }
+
+    private static Func<float[], float[]> Rotation3D(double degrees)
+    {
+        double theta = degrees * Math.PI / 180.0;
+        var c = (float)Math.Cos(theta);
+        var s = (float)Math.Sin(theta);
+        return v => [c * v[0] - s * v[1], s * v[0] + c * v[1], v[2]];
+    }
+
+    [Fact]
     public async Task BackfillScheduler_reembeds_only_old_model_chunks()
     {
         var store = new InMemoryVectorStore();
