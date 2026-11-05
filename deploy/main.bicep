@@ -199,8 +199,6 @@ module qdrant 'modules/qdrant.bicep' = if (hybridBackend == 'qdrant' && qdrantAc
     // `dataPlaneLocation`; otherwise run the managed `azure-search` backend instead.
     location: dataLocation
     dataSubnetId: network.outputs.dataSubnetId
-    snapshotStorageAccountName: storage.outputs.name
-    snapshotContainerName: storage.outputs.qdrantSnapshotsContainer
   }
 }
 

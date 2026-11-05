@@ -9,6 +9,10 @@ param location string = resourceGroup().location
 @description('Storage SKU. Standard_LRS in dev, Standard_GZRS in prod.')
 param skuName string = 'Standard_LRS'
 
+@description('Days a Qdrant snapshot blob is kept in the qdrant-snapshots container before the lifecycle policy deletes it.')
+@minValue(1)
+param qdrantSnapshotRetentionDays int = 14
+
 var tags = {
   environment: environment
   app: 'smartdocs'
@@ -85,10 +89,11 @@ resource backupContainer 'Microsoft.Storage/storageAccounts/blobServices/contain
   }
 }
 
-// Vector-store DR (Ch 25 §3.8): the scheduled snapshot job (deploy/modules/qdrant.bicep)
-// calls the Qdrant snapshot API and syncs the resulting snapshot files here. Restore is
-// documented in docs/runbooks/qdrant-restore.md. The managed 'azure-search' backend is the
-// HA alternative and needs no manual snapshots (Microsoft replicates the index).
+// Qdrant snapshots (dev-only qdrant backend). Nothing writes here on a schedule:
+// deploy/scripts/Backup-QdrantSnapshots.ps1 uploads the snapshots it downloads from the
+// Qdrant REST API when an operator (or a job you schedule) runs it, and
+// docs/runbooks/qdrant-restore.md restores from them. The managed 'azure-search' backend
+// does not use this container.
 resource qdrantSnapshotsContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2024-01-01' = {
   parent: blobService
   name: 'qdrant-snapshots'
@@ -97,8 +102,44 @@ resource qdrantSnapshotsContainer 'Microsoft.Storage/storageAccounts/blobService
   }
 }
 
+// Retention for the snapshot copies: the lifecycle policy deletes blobs under
+// qdrant-snapshots/ once they are older than qdrantSnapshotRetentionDays, so repeated
+// backups do not grow the container without bound.
+resource lifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@2024-01-01' = {
+  parent: storage
+  name: 'default'
+  properties: {
+    policy: {
+      rules: [
+        {
+          name: 'expire-qdrant-snapshots'
+          enabled: true
+          type: 'Lifecycle'
+          definition: {
+            filters: {
+              blobTypes: [
+                'blockBlob'
+              ]
+              prefixMatch: [
+                '${qdrantSnapshotsContainer.name}/'
+              ]
+            }
+            actions: {
+              baseBlob: {
+                delete: {
+                  daysAfterModificationGreaterThan: qdrantSnapshotRetentionDays
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
+
 output id string = storage.id
 output name string = storage.name
 output blobEndpoint string = storage.properties.primaryEndpoints.blob
-// Dedicated container the Qdrant snapshot job writes to (and restore reads from).
+// Container Backup-QdrantSnapshots.ps1 uploads to (and the restore runbook reads from).
 output qdrantSnapshotsContainer string = qdrantSnapshotsContainer.name
