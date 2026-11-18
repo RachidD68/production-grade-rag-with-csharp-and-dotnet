@@ -60,16 +60,49 @@ public sealed class GraphSearchToolTests
         Assert.Single(await tool.GraphSearchAsync("Tell me about Acme"));
     }
 
+    [Fact]
+    public async Task GraphSearch_a_later_public_ingest_does_not_open_a_restricted_entity_to_an_internal_caller()
+    {
+        var graph = new ListGraph();
+        var extractor = new EntityExtractor(new StubChatClient(_ => AcmeExtraction));
+        var pipeline = new DocumentToGraphPipeline(extractor, graph);
+        await pipeline.IngestAsync([Chunk("acme-msa", "Acme master agreement", "Restricted")]);
+        await pipeline.IngestAsync([Chunk("acme-brochure", "Acme brochure", "Public")]);
+        var tool = new GraphSearchTool(
+            new LazyGraphRagRetriever(extractor, graph, new StubChatClient(_ => "Acme holds the MSA.")),
+            new FixedTenantContext(new SecurityContext("Internal")));
+
+        Assert.Empty(await tool.GraphSearchAsync("Tell me about Acme"));
+    }
+
+    private static DocumentChunk Chunk(string id, string text, string confidentiality)
+    {
+        var meta = new DocumentMetadata(id, "legal-contracts", "Legal", "Paris",
+            confidentiality, "Contract", 2026, "x", new DateOnly(2026, 3, 1), id);
+        return new DocumentChunk(id + "#0", id, 0, text, 0, text.Length, meta);
+    }
+
     private sealed class ListGraph : IGraphStore
     {
         private readonly List<GraphEntity> _entities = [];
 
         public Task EnsureSchemaExistsAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
+        // Neo4j's MERGE ... SET e += $props: keys absent from the write are kept.
         public Task UpsertEntityAsync(GraphEntity entity, CancellationToken cancellationToken = default)
         {
-            _entities.RemoveAll(e => e.Id == entity.Id);
-            _entities.Add(entity);
+            var index = _entities.FindIndex(e => e.Id == entity.Id);
+            if (index < 0)
+            {
+                _entities.Add(entity);
+                return Task.CompletedTask;
+            }
+            var merged = new Dictionary<string, string>(_entities[index].Properties, StringComparer.Ordinal);
+            foreach (var (key, value) in entity.Properties)
+            {
+                merged[key] = value;
+            }
+            _entities[index] = entity with { Properties = merged };
             return Task.CompletedTask;
         }
 

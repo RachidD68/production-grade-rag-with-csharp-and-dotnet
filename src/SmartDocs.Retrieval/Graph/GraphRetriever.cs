@@ -56,9 +56,12 @@ public sealed class GraphRetriever : IRetriever
                     .ToList();
                 var text = $"{e.Type}: {e.Name}" + (props.Count == 0 ? "" : " (" + string.Join("; ", props) + ")");
                 // Each node carries its own source classification (unknown => Confidential).
-                var meta = GraphProvenance.DeriveMetadata([e], $"graph/{e.Id}", "GraphNode", "graph",
+                // One synthetic document per node, so chunk and metadata agree on
+                // the id that citation and cache invalidation key on.
+                var documentId = $"graph/{e.Id}";
+                var meta = GraphProvenance.DeriveMetadata([e], documentId, "GraphNode", "graph",
                     $"Knowledge graph node {e.Name}");
-                var chunk = new DocumentChunk($"graph#{e.Id}", "graph", i, text, 0, text.Length, meta);
+                var chunk = new DocumentChunk(documentId + "#0", documentId, 0, text, 0, text.Length, meta);
                 return new RetrievalResult(chunk, 1.0 / (i + 1));
             })];
     }

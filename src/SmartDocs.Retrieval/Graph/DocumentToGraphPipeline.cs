@@ -18,13 +18,21 @@ namespace SmartDocs.Retrieval.Graph;
 /// before its endpoint (or with a non-canonical id) is silently dropped.
 /// </para>
 /// <para>
+/// Incremental ingest is safe for classification: every write carries one
+/// <c>sd_src:{chunkId}</c> key per source chunk (see <see cref="GraphProvenance"/>).
+/// When a later run ingests a Public chunk about an entity first written from a
+/// Restricted chunk, the store's additive merge (<c>SET e += $props</c>) keeps
+/// the Restricted facts and the Restricted per-source key, so the derived label
+/// stays Restricted. Labels only ever tighten; dropping a source needs a rebuild.
+/// A graph written before per-source keys existed (no <c>sd_src:*</c> key on a
+/// node) has no record of where its old facts came from: rebuild it from its
+/// source chunks rather than ingesting into it incrementally.
+/// </para>
+/// <para>
 /// Limits, on purpose: the dedup is lowercase-exact on the name and is scoped
 /// to a single <see cref="IngestAsync"/> call. "Ada", "Ada Lovelace" and
 /// "A. Lovelace" stay three nodes, and an entity ingested again in a later run
-/// is merged by the store on its id only. Because the store merges properties
-/// (<c>SET e += $props</c>), a later run overwrites the provenance written by an
-/// earlier one; re-ingest every source of an entity in one call (or rebuild the
-/// graph) when its classification matters.
+/// is merged by the store on its id only.
 /// </para>
 /// </remarks>
 public sealed class DocumentToGraphPipeline

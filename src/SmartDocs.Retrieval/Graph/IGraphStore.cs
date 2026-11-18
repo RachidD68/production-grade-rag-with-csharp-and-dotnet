@@ -8,7 +8,24 @@ namespace SmartDocs.Retrieval.Graph;
 public interface IGraphStore
 {
     Task EnsureSchemaExistsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Create or update the entity with id <see cref="GraphEntity.Id"/>.
+    /// </summary>
+    /// <remarks>
+    /// An adapter must either merge the property map additively (keys absent
+    /// from the write are kept, as with Neo4j's <c>SET e += $props</c>) or
+    /// replace it entirely. Both keep <see cref="GraphProvenance"/> sound: an
+    /// additive merge keeps every <c>sd_src:*</c> key next to the facts it
+    /// labels; a replace drops them together. An adapter must never keep old
+    /// facts while dropping their <c>sd_*</c> keys.
+    /// </remarks>
     Task UpsertEntityAsync(GraphEntity entity, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Create or update the relation; same property-merge contract as
+    /// <see cref="UpsertEntityAsync"/>.
+    /// </summary>
     Task UpsertRelationAsync(GraphRelation relation, CancellationToken cancellationToken = default);
 
     /// <summary>Run an arbitrary Cypher (or equivalent) read query.</summary>

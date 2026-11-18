@@ -14,7 +14,7 @@ namespace SmartDocs.Retrieval.Graph;
 /// </summary>
 public sealed class CommunitySummaryIndexer
 {
-    private const string CommunityDocumentId = "graph-community";
+    private const string DocumentIdPrefix = "community/";
 
     private readonly IEmbeddingService _embeddings;
     private readonly IVectorStore _store;
@@ -33,7 +33,10 @@ public sealed class CommunitySummaryIndexer
     /// <summary>
     /// Embed and upsert each summary as a synthetic chunk
     /// (<c>ChunkId = community/{CommunityId}#0</c>,
-    /// <c>DocumentId = graph-community</c>, <c>DocumentType = "GraphSummary"</c>).
+    /// <c>DocumentId = community/{CommunityId}</c>, the same id as its metadata,
+    /// <c>DocumentType = "GraphSummary"</c>). One synthetic document per
+    /// community, so anything that keys citation or cache invalidation on the
+    /// document id sees each community separately.
     /// The summary text is augmented with the member entity types and names so
     /// the embedding — and any later citation — carries the community's roster.
     /// The chunk's metadata comes from <see cref="GraphProvenance.DeriveMetadata"/>
@@ -57,16 +60,17 @@ public sealed class CommunitySummaryIndexer
 
             // The summary inherits the most restrictive classification of its
             // members (unknown => Confidential) — never a fixed label.
+            var documentId = DocumentIdPrefix + summary.CommunityId;
             var meta = GraphProvenance.DeriveMetadata(
                 summary.Members,
-                id: summary.CommunityId,
+                id: documentId,
                 documentType: "GraphSummary",
                 author: "graph-rag",
                 title: $"Community {summary.CommunityId}");
 
             var chunk = new DocumentChunk(
-                ChunkId: $"community/{summary.CommunityId}#0",
-                DocumentId: CommunityDocumentId,
+                ChunkId: documentId + "#0",
+                DocumentId: documentId,
                 ChunkIndex: 0,
                 Text: text,
                 StartCharOffset: 0,

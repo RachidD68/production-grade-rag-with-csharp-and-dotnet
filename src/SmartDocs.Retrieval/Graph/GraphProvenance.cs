@@ -25,6 +25,20 @@ namespace SmartDocs.Retrieval.Graph;
 /// kept only when every source agrees; otherwise they become
 /// <see cref="MixedScope"/>, which no office- or silo-scoped filter matches.
 /// </para>
+/// <para>
+/// Provenance is monotonic across ingest runs. Besides the aggregate keys of
+/// the latest write, <see cref="Stamp"/> writes one
+/// <c>sd_src:{chunkId}</c> key per source chunk. A store that merges properties
+/// additively (Neo4j's <c>SET e += $props</c>) keeps the facts of an earlier
+/// run AND that run's per-source keys, while a later run overwrites the
+/// aggregate keys; <see cref="DeriveMetadata"/> and
+/// <see cref="SourceChunkIds"/> therefore read the union of both, so a later
+/// Public ingest can never relabel facts that came from a Restricted chunk. A
+/// store that replaces the property map on upsert drops the old facts together
+/// with their per-source keys, which is equally safe. The flip side: a label
+/// never goes down by re-ingesting; removing a source requires rebuilding the
+/// entity (or the graph).
+/// </para>
 /// </remarks>
 public static class GraphProvenance
 {
@@ -48,6 +62,14 @@ public static class GraphProvenance
 
     /// <summary>Ordinal-sorted, <c>|</c>-separated source chunk ids.</summary>
     public const string SourceChunksKey = "sd_sourceChunkIds";
+
+    /// <summary>
+    /// Prefix of the per-source keys (<c>sd_src:{chunkId}</c>), whose value is
+    /// <c>level|office|silo|fiscalYear|yyyy-MM-dd</c> for that one chunk. These
+    /// keys survive an additive property merge, which is what keeps the label
+    /// monotonic across ingest runs.
+    /// </summary>
+    public const string SourceKeyPrefix = "sd_src:";
 
     /// <summary>Scope value used when sources disagree, or when there is no source at all.</summary>
     public const string MixedScope = "Mixed";
@@ -115,22 +137,47 @@ public static class GraphProvenance
             .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         result[SourceChunksKey] = string.Join(ListSeparator,
             sources.Select(s => s.ChunkId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+        foreach (var source in sources)
+        {
+            var m = source.Metadata;
+            result[SourceKeyPrefix + source.ChunkId] = string.Join(ListSeparator,
+                m.ConfidentialityLevel, m.Office, m.Silo,
+                m.FiscalYear.ToString(CultureInfo.InvariantCulture),
+                m.LastModified.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        }
         return result;
     }
 
-    /// <summary>The source chunk ids recorded on <paramref name="entity"/> (empty when none).</summary>
+    /// <summary>
+    /// The source chunk ids recorded on <paramref name="entity"/> — the union of
+    /// <see cref="SourceChunksKey"/> and every <see cref="SourceKeyPrefix"/> key,
+    /// ordinal-sorted (empty when none).
+    /// </summary>
     public static IReadOnlyList<string> SourceChunkIds(GraphEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
-        return OrEmpty(entity.Properties).TryGetValue(SourceChunksKey, out var raw) && !string.IsNullOrEmpty(raw)
-            ? raw.Split(ListSeparator, StringSplitOptions.RemoveEmptyEntries)
-            : [];
+        var props = OrEmpty(entity.Properties);
+        var ids = new SortedSet<string>(StringComparer.Ordinal);
+        if (props.TryGetValue(SourceChunksKey, out var raw) && !string.IsNullOrEmpty(raw))
+        {
+            ids.UnionWith(raw.Split(ListSeparator, StringSplitOptions.RemoveEmptyEntries));
+        }
+        foreach (var key in props.Keys)
+        {
+            if (key.StartsWith(SourceKeyPrefix, StringComparison.Ordinal) && key.Length > SourceKeyPrefix.Length)
+            {
+                ids.Add(key[SourceKeyPrefix.Length..]);
+            }
+        }
+        return [.. ids];
     }
 
     /// <summary>
     /// Metadata for a synthetic result built from <paramref name="entities"/>:
     /// most restrictive confidentiality, agreed office / silo (else
-    /// <see cref="MixedScope"/>), latest fiscal year and last-modified date.
+    /// <see cref="MixedScope"/>), latest fiscal year and last-modified date,
+    /// taken over every provenance record of every entity (the aggregate keys
+    /// of the latest write and all per-source keys accumulated across runs).
     /// </summary>
     /// <param name="entities">The entities the result was built from.</param>
     /// <param name="id">The synthetic document id.</param>
@@ -145,22 +192,22 @@ public static class GraphProvenance
         string title)
     {
         ArgumentNullException.ThrowIfNull(entities);
-        static string? Get(GraphEntity e, string key) => OrEmpty(e.Properties).TryGetValue(key, out var v) ? v : null;
+        var records = entities.SelectMany(Records).ToList();
 
-        var fiscalYear = entities
-            .Select(e => int.TryParse(Get(e, FiscalYearKey), NumberStyles.Integer, CultureInfo.InvariantCulture, out var y) ? y : 0)
+        var fiscalYear = records
+            .Select(r => int.TryParse(r.FiscalYear, NumberStyles.Integer, CultureInfo.InvariantCulture, out var y) ? y : 0)
             .DefaultIfEmpty(0).Max();
-        var lastModified = entities
-            .Select(e => DateOnly.TryParseExact(Get(e, LastModifiedKey), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+        var lastModified = records
+            .Select(r => DateOnly.TryParseExact(r.LastModified, "yyyy-MM-dd", CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var d) ? d : DateOnly.MinValue)
             .DefaultIfEmpty(DateOnly.MinValue).Max();
 
         return new DocumentMetadata(
             Id: id,
-            Silo: Agreed(entities.Select(e => Get(e, SiloKey))),
+            Silo: Agreed(records.Select(r => r.Silo)),
             Department: "Graph",
-            Office: Agreed(entities.Select(e => Get(e, OfficeKey))),
-            ConfidentialityLevel: MostRestrictive(entities.Select(e => Get(e, ConfidentialityKey))),
+            Office: Agreed(records.Select(r => r.Office)),
+            ConfidentialityLevel: MostRestrictive(records.Select(r => r.Level)),
             DocumentType: documentType,
             FiscalYear: fiscalYear,
             Author: author,
@@ -178,6 +225,43 @@ public static class GraphProvenance
 
     private static readonly IReadOnlyDictionary<string, string> EmptyProperties =
         new Dictionary<string, string>(StringComparer.Ordinal);
+
+    // One provenance record per aggregate block and per sd_src:* key. An entity
+    // with neither yields a single all-null record, which MostRestrictive maps
+    // to Confidential and Agreed maps to MixedScope (fail-closed). A per-source
+    // value that does not parse also yields nulls, for the same reason.
+    private static IEnumerable<ProvenanceRecord> Records(GraphEntity entity)
+    {
+        var props = OrEmpty(entity.Properties);
+        string? Get(string key) => props.TryGetValue(key, out var v) ? v : null;
+
+        var any = false;
+        if (props.ContainsKey(ConfidentialityKey))
+        {
+            any = true;
+            yield return new ProvenanceRecord(Get(ConfidentialityKey), Get(OfficeKey), Get(SiloKey),
+                Get(FiscalYearKey), Get(LastModifiedKey));
+        }
+        foreach (var (key, value) in props)
+        {
+            if (!key.StartsWith(SourceKeyPrefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            any = true;
+            var parts = (value ?? string.Empty).Split(ListSeparator);
+            yield return parts.Length == 5
+                ? new ProvenanceRecord(parts[0], parts[1], parts[2], parts[3], parts[4])
+                : new ProvenanceRecord(null, null, null, null, null);
+        }
+        if (!any)
+        {
+            yield return new ProvenanceRecord(null, null, null, null, null);
+        }
+    }
+
+    private readonly record struct ProvenanceRecord(
+        string? Level, string? Office, string? Silo, string? FiscalYear, string? LastModified);
 
     // The single value every source agrees on; MixedScope when they differ,
     // when one is missing, or when there are no sources.

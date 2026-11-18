@@ -20,9 +20,10 @@ namespace SmartDocs.Retrieval.Graph;
 /// <para>
 /// At query time the consumer searches over the community summaries — see
 /// <see cref="CommunitySummaryIndexer"/>, which upserts them into a vector
-/// store. Members carry <see cref="GraphProvenance"/> from their source chunks,
-/// so a persisted summary inherits the most restrictive classification of its
-/// community.
+/// store. Members carry <see cref="GraphProvenance"/> from their source chunks
+/// (a chunk that yields a relation counts as a source of both endpoints), so a
+/// persisted summary inherits the most restrictive classification of every
+/// chunk whose entities, relations or excerpts reached its prompt.
 /// </para>
 /// <para>
 /// Connected components on a real corpus often produce one giant component.
@@ -121,6 +122,12 @@ public sealed class GraphRagPipeline
                 }
                 AddEdge(adjacency, r.FromId, r.ToId);
                 AddEdge(adjacency, r.ToId, r.FromId);
+                // The edge is a fact read from this chunk and is shown in the
+                // community prompt, so both endpoints count it as a source: the
+                // community label then covers it even when the chunk names no
+                // entity of its own (fail-closed).
+                AddSource(sourcesById, r.FromId, chunk);
+                AddSource(sourcesById, r.ToId, chunk);
             }
         }
 

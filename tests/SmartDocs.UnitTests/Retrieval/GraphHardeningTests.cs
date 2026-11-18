@@ -177,6 +177,49 @@ public sealed class GraphHardeningTests
         Assert.Equal("Confidential", acme.Properties["sd_confidentiality"]);
     }
 
+    [Fact]
+    public async Task DocumentToGraphPipeline_a_later_public_ingest_does_not_downgrade_an_entity_label()
+    {
+        // Incremental ingest, one document per call, over a store with Neo4j's
+        // SET += merge: the Restricted fact from call 1 stays on the node, so
+        // the label must stay Restricted after call 2 ingests a Public chunk.
+        var graph = new StrictInMemoryGraph();
+        var extractorChat = new StubChatClient(p =>
+            p.Contains("9.9M", StringComparison.Ordinal)
+                ? "{\"entities\":[{\"id\":\"acme\",\"type\":\"Client\",\"name\":\"Acme\",\"properties\":{\"contract_value\":\"9.9M\"}}]}"
+                : AcmeExtraction);
+        var pipeline = new DocumentToGraphPipeline(new EntityExtractor(extractorChat), graph);
+        await pipeline.IngestAsync([Chunk("acme-msa", "Acme contract worth 9.9M", confidentiality: "Restricted")]);
+        await pipeline.IngestAsync([Chunk("acme-brochure", "Acme brochure", confidentiality: "Public", office: "London")]);
+
+        var lazy = new LazyGraphRagRetriever(
+            new EntityExtractor(new StubChatClient(_ => AcmeExtraction)), graph, new RecordingChatClient("m"));
+        var summary = await lazy.SummarizeAsync("Tell me about Acme");
+
+        Assert.NotNull(summary);
+        Assert.Equal("9.9M", Assert.Single(graph.Entities).Properties["contract_value"]);
+        Assert.Equal("Restricted", summary.Chunk.Metadata.ConfidentialityLevel);
+        Assert.Equal(GraphProvenance.MixedScope, summary.Chunk.Metadata.Office);
+        Assert.False(new SecurityContext("Internal").ToFilter().Matches(summary.Chunk.Metadata));
+        Assert.Equal(["acme-brochure#0", "acme-msa#0"], summary.SourceChunkIds);
+    }
+
+    [Fact]
+    public async Task GraphRetriever_node_keeps_its_label_across_ingest_calls_and_has_its_own_document_id()
+    {
+        var graph = new StrictInMemoryGraph();
+        var pipeline = new DocumentToGraphPipeline(new EntityExtractor(new StubChatClient(_ => AcmeExtraction)), graph);
+        await pipeline.IngestAsync([Chunk("acme-msa", "Acme agreement", confidentiality: "Restricted")]);
+        await pipeline.IngestAsync([Chunk("acme-brochure", "Acme brochure", confidentiality: "Public")]);
+
+        var retriever = new GraphRetriever(new EntityExtractor(new StubChatClient(_ => AcmeExtraction)), graph);
+        var hit = Assert.Single(await retriever.RetrieveAsync("Tell me about Acme", topK: 5));
+
+        Assert.Equal("Restricted", hit.Chunk.Metadata.ConfidentialityLevel);
+        Assert.Equal("graph/acme", hit.Chunk.DocumentId);
+        Assert.Equal(hit.Chunk.Metadata.Id, hit.Chunk.DocumentId);
+    }
+
     // ------------------------------------------------- relation remapping ---
 
     [Fact]
@@ -241,6 +284,31 @@ public sealed class GraphHardeningTests
     }
 
     [Fact]
+    public async Task GraphRagPipeline_community_label_covers_the_chunk_a_relation_came_from()
+    {
+        // The entities come from a Public chunk; the edge between them (shown in
+        // the summary prompt) comes from a Restricted chunk that names no entity
+        // of its own. The community must still be labelled Restricted.
+        var extractorChat = new StubChatClient(p =>
+            p.Contains("secret", StringComparison.Ordinal)
+                ? "{\"entities\":[],\"relations\":[{\"from\":\"acme\",\"to\":\"globex\",\"type\":\"ACQUIRING\"}]}"
+                : "{\"entities\":[{\"id\":\"acme\",\"type\":\"Client\",\"name\":\"Acme\"},{\"id\":\"globex\",\"type\":\"Client\",\"name\":\"Globex\"}]}");
+        var summarizer = new RecordingChatClient("m", marker: "Members:");
+        var pipeline = new GraphRagPipeline(new EntityExtractor(extractorChat), summarizer);
+
+        var summaries = await pipeline.IndexAsync(
+        [
+            Chunk("brochure", "Acme and Globex brochure", confidentiality: "Public"),
+            Chunk("board-minutes", "secret board minutes", confidentiality: "Restricted"),
+        ]);
+
+        var community = Assert.Single(summaries);
+        Assert.Contains("ACQUIRING", Assert.Single(summarizer.SummarizePrompts), StringComparison.Ordinal);
+        var meta = GraphProvenance.DeriveMetadata(community.Members, "c", "GraphSummary", "graph-rag", "t");
+        Assert.Equal("Restricted", meta.ConfidentialityLevel);
+    }
+
+    [Fact]
     public async Task GraphRagPipeline_caps_a_giant_community_prompt_with_the_default_limit()
     {
         // One chunk that yields a 3,000-entity chain: a single giant component.
@@ -256,7 +324,8 @@ public sealed class GraphHardeningTests
 
         Assert.Single(summaries);
         var prompt = Assert.Single(summarizer.SummarizePrompts);
-        Assert.True(prompt.Length <= 12_000, $"prompt was {prompt.Length} chars");
+        Assert.True(prompt.Length <= GraphRagPipeline.DefaultMaxPromptChars, $"prompt was {prompt.Length} chars");
+        Assert.Contains("more members not shown", prompt, StringComparison.Ordinal);
         Assert.Equal(3000, summaries[0].Members.Count);
     }
 
@@ -298,9 +367,11 @@ public sealed class GraphHardeningTests
     }
 
     /// <summary>
-    /// In-memory graph with Neo4j's write semantics: entities are merged by id,
-    /// and a relation is stored only when BOTH endpoint ids already exist
-    /// (Neo4jGraphStore uses MATCH on both ids, so anything else is dropped).
+    /// In-memory graph with Neo4j's write semantics: entities are merged by id
+    /// with <c>SET e += $props</c> (new keys added, existing keys overwritten,
+    /// keys absent from the write KEPT), and a relation is stored only when BOTH
+    /// endpoint ids already exist (Neo4jGraphStore uses MATCH on both ids, so
+    /// anything else is dropped).
     /// </summary>
     private sealed class StrictInMemoryGraph : IGraphStore
     {
@@ -312,8 +383,13 @@ public sealed class GraphHardeningTests
 
         public Task UpsertEntityAsync(GraphEntity entity, CancellationToken cancellationToken = default)
         {
-            Entities.RemoveAll(e => e.Id == entity.Id);
-            Entities.Add(entity);
+            var index = Entities.FindIndex(e => e.Id == entity.Id);
+            if (index < 0)
+            {
+                Entities.Add(entity);
+                return Task.CompletedTask;
+            }
+            Entities[index] = entity with { Properties = SetPlus(Entities[index].Properties, entity.Properties) };
             return Task.CompletedTask;
         }
 
@@ -321,13 +397,34 @@ public sealed class GraphHardeningTests
         {
             if (Entities.Any(e => e.Id == relation.FromId) && Entities.Any(e => e.Id == relation.ToId))
             {
-                Relations.Add(relation);
+                var existing = Relations.FindIndex(r =>
+                    r.FromId == relation.FromId && r.ToId == relation.ToId && r.Type == relation.Type);
+                if (existing < 0)
+                {
+                    Relations.Add(relation);
+                }
+                else
+                {
+                    Relations[existing] = relation with { Properties = SetPlus(Relations[existing].Properties, relation.Properties) };
+                }
             }
             else
             {
                 DroppedRelations++;
             }
             return Task.CompletedTask;
+        }
+
+        // Cypher's SET x += $props over a property map.
+        private static Dictionary<string, string> SetPlus(
+            IReadOnlyDictionary<string, string> stored, IReadOnlyDictionary<string, string> incoming)
+        {
+            var merged = new Dictionary<string, string>(stored, StringComparer.Ordinal);
+            foreach (var (key, value) in incoming)
+            {
+                merged[key] = value;
+            }
+            return merged;
         }
 
         public Task<IReadOnlyList<IReadOnlyDictionary<string, object>>> QueryAsync(

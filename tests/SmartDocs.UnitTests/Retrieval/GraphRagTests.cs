@@ -162,6 +162,9 @@ public sealed class GraphRagTests
         // The HR-community summary is the top hit for an HR-flavored query.
         Assert.Equal("community/community-1#0", hits[0].Chunk.ChunkId);
         Assert.Equal("GraphSummary", hits[0].Chunk.Metadata.DocumentType);
+        // One synthetic document per community: chunk and metadata agree on the id.
+        Assert.Equal("community/community-1", hits[0].Chunk.DocumentId);
+        Assert.Equal(hits[0].Chunk.DocumentId, hits[0].Chunk.Metadata.Id);
         Assert.Contains(hits, h => h.Chunk.ChunkId == "community/community-0#0");
     }
 

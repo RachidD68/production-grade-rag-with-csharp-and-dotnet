@@ -210,9 +210,11 @@ public sealed class LazyGraphRagRetriever : IRetriever
 /// </param>
 /// <param name="EntityIds">The ordinal-sorted ids of the summarized entities.</param>
 /// <param name="SourceChunkIds">
-/// The source chunks the entities were extracted from (from
-/// <see cref="GraphProvenance.SourceChunksKey"/>); empty for entities written
-/// without provenance.
+/// The source chunks the entities were extracted from, accumulated across
+/// ingest runs (see <see cref="GraphProvenance.SourceChunkIds"/>); empty for
+/// entities written without provenance. Register the summary's
+/// <see cref="DocumentChunk.DocumentId"/> against these to invalidate cached
+/// answers when a source document changes.
 /// </param>
 /// <param name="FromCache">Whether the text came from the <see cref="ISummaryCache"/>.</param>
 public sealed record SubgraphSummary(
