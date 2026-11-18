@@ -33,11 +33,62 @@ public sealed class CitationGroundingPipelineTests
 
         var response = await pipeline.AskAsync("How many vacation days?");
 
-        Assert.Same(pipeline.ChatOptions, chat.LastOptions);
+        Assert.NotNull(chat.LastOptions);
+        Assert.Equal(0.2f, chat.LastOptions.Temperature);
         Assert.Equal("judge-free-model-1", response.ModelId);
         Assert.Equal("temperature=0.2;maxOutputTokens=300;seed=7", response.GenerationOptions);
         Assert.Equal(CitationEvidence.Sha256(chat.LastPrompt!), response.PromptSha256);
         Assert.Empty(response.Citations); // the bare pipeline does not parse citations
+    }
+
+    [Fact]
+    public async Task RagPipeline_sends_each_request_its_own_copy_of_the_chat_options()
+    {
+        // A middleware that writes to the options it receives must not leak into
+        // the shared RagPipeline.ChatOptions seen by every later request.
+        var chat = new RecordingChatClient("ok", modelId: "m") { MutateOptions = o => o.Temperature = 1.5f };
+        var pipeline = Pipeline(chat, Chunk("a", "alpha"));
+        pipeline.ChatOptions = new ChatOptions { Temperature = 0.2f };
+
+        await pipeline.AskAsync("q?");
+        await foreach (var _ in pipeline.AskStreamingAsync("q?"))
+        {
+        }
+
+        Assert.NotSame(pipeline.ChatOptions, chat.LastOptions);
+        Assert.Equal(0.2f, pipeline.ChatOptions.Temperature);
+    }
+
+    [Fact]
+    public async Task RagPipeline_reports_system_instructions_in_the_generation_options()
+    {
+        // PromptSha256 covers the user prompt only; the system instructions the
+        // model also receives must be accounted for in the replay summary.
+        var chat = new RecordingChatClient("ok", modelId: "m");
+        var pipeline = Pipeline(chat, Chunk("a", "alpha"));
+        pipeline.ChatOptions = new ChatOptions { Instructions = "Answer in French." };
+
+        var response = await pipeline.AskAsync("q?");
+
+        Assert.Equal("instructionsSha256=" + CitationEvidence.Sha256("Answer in French."), response.GenerationOptions);
+    }
+
+    [Fact]
+    public async Task Streaming_grounding_records_the_retrieval_strategy()
+    {
+        var inner = Pipeline(new RecordingChatClient("x [Source 1].", "m"), Chunk("a", "x"));
+        AuditEntry? logged = null;
+        var options = new CitationGroundingOptions
+        {
+            AuditLogger = new AuditLogger(e => { logged = e; return Task.CompletedTask; }),
+        };
+
+        await foreach (var _ in inner.WithCitationGrounding(options).AskStreamingAsync("q?"))
+        {
+        }
+
+        Assert.NotNull(logged);
+        Assert.Equal("stub", logged.Strategy);
     }
 
     [Fact]
@@ -253,6 +304,9 @@ public sealed class CitationGroundingPipelineTests
 
         public ChatOptions? LastOptions { get; private set; }
 
+        /// <summary>Optional write to the received options, as a misbehaving middleware would.</summary>
+        public Action<ChatOptions>? MutateOptions { get; init; }
+
         public Task<ChatResponse> GetResponseAsync(
             IEnumerable<ChatMessage> messages,
             ChatOptions? options = null,
@@ -260,6 +314,10 @@ public sealed class CitationGroundingPipelineTests
         {
             LastPrompt = string.Join("\n", messages.Select(m => m.Text));
             LastOptions = options;
+            if (options is not null)
+            {
+                MutateOptions?.Invoke(options);
+            }
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, reply)) { ModelId = modelId });
         }
 
@@ -270,6 +328,10 @@ public sealed class CitationGroundingPipelineTests
         {
             LastPrompt = string.Join("\n", messages.Select(m => m.Text));
             LastOptions = options;
+            if (options is not null)
+            {
+                MutateOptions?.Invoke(options);
+            }
             await Task.Yield();
             var half = reply.Length / 2;
             yield return new ChatResponseUpdate(ChatRole.Assistant, reply[..half]) { ModelId = modelId };

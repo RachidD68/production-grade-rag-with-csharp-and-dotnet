@@ -9,8 +9,12 @@ namespace SmartDocs.Generation;
 /// sampling parameters that change the output are listed, in a fixed order:
 /// <c>modelId</c>, <c>temperature</c>, <c>topP</c>, <c>topK</c>,
 /// <c>maxOutputTokens</c>, <c>frequencyPenalty</c>, <c>presencePenalty</c>,
-/// <c>seed</c>, separated by <c>;</c>. When none is set the request ran on the
-/// provider's defaults, reported as <see cref="ProviderDefaults"/>.
+/// <c>seed</c>, then <c>instructionsSha256</c> (the SHA-256 of
+/// <see cref="ChatOptions.Instructions"/>, which the model receives in addition
+/// to the hashed user prompt), separated by <c>;</c>. Tools, response format and
+/// provider-specific additional properties are not summarized. When none is set
+/// the request ran on the provider's defaults, reported as
+/// <see cref="ProviderDefaults"/>.
 /// </summary>
 public static class GenerationOptionsSummary
 {
@@ -25,7 +29,7 @@ public static class GenerationOptionsSummary
             return ProviderDefaults;
         }
 
-        var parts = new List<string>(8);
+        var parts = new List<string>(9);
         Add(parts, "modelId", options.ModelId);
         Add(parts, "temperature", options.Temperature);
         Add(parts, "topP", options.TopP);
@@ -34,6 +38,10 @@ public static class GenerationOptionsSummary
         Add(parts, "frequencyPenalty", options.FrequencyPenalty);
         Add(parts, "presencePenalty", options.PresencePenalty);
         Add(parts, "seed", options.Seed);
+        if (!string.IsNullOrEmpty(options.Instructions))
+        {
+            parts.Add("instructionsSha256=" + Citations.CitationEvidence.Sha256(options.Instructions));
+        }
         return parts.Count == 0 ? ProviderDefaults : string.Join(';', parts);
     }
 

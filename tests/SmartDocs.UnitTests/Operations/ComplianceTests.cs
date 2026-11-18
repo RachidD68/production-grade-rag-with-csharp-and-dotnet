@@ -117,6 +117,92 @@ public sealed class ComplianceTests
         Assert.False(step.SignatureValid);
         Assert.Equal("gone#0", step.ChunkId);
         Assert.Equal(string.Empty, step.ChunkText);
+        Assert.Equal(CitationStatus.ChangedSinceAnswer, step.Status);
+    }
+
+    /// <summary>An inner pipeline that answers with a fixed text over fixed sources in context.</summary>
+    private sealed class FixedAnswerPipeline(string answer, params DocumentChunk[] context) : SmartDocs.Generation.IRagPipeline
+    {
+        public Task<SmartDocs.Generation.RagResponse> AskAsync(string question, CancellationToken ct = default) =>
+            Task.FromResult(new SmartDocs.Generation.RagResponse(
+                answer, [.. context.Select(c => new RetrievalResult(c, 0.9))], 1, "fixed"));
+
+        public IAsyncEnumerable<SmartDocs.Generation.RagStreamEvent> AskStreamingAsync(string question, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+    }
+
+    // Answer through the opt-in grounding decorator and return the audit store holding its row.
+    private static async Task<(InMemoryAuditRecordStore Audit, string QueryId)> GroundedAnswerAsync(
+        string answer, params DocumentChunk[] context)
+    {
+        var audit = new InMemoryAuditRecordStore();
+        var grounded = SmartDocs.Generation.Citations.CitationGroundingExtensions.WithCitationGrounding(
+            new FixedAnswerPipeline(answer, context),
+            new CitationGroundingOptions
+            {
+                AuditLogger = new AuditLogger(e => { audit.Put(e.QueryId!, e); return Task.CompletedTask; }),
+                QueryIdFactory = () => "q-grounded",
+            });
+        var response = await grounded.AskAsync("question?");
+        return (audit, response.QueryId!);
+    }
+
+    [Fact]
+    public async Task CitationAuditor_traces_a_grounded_answer_with_an_out_of_range_marker()
+    {
+        var signer = new HmacProvenanceSigner(Key);
+        var chunk = Chunk("doc-1", 0, "Alpha is true.", signer);
+        var (audit, queryId) = await GroundedAnswerAsync("Alpha [Source 1]. Odd [Source 9].", chunk);
+
+        var auditor = new CitationAuditor(audit, new InMemoryChunkLookup([chunk]), new InMemoryDocumentMetadataStore(), signer);
+        var trace = await auditor.TraceAsync(queryId);
+
+        Assert.Equal(2, trace.Chain.Count);
+        Assert.Equal(CitationStatus.Unverified, trace.Chain[0].Status);
+        Assert.True(trace.Chain[0].SignatureValid);
+        var invalid = trace.Chain[1];
+        Assert.Equal(9, invalid.CitationN);
+        Assert.Equal(CitationStatus.InvalidMarker, invalid.Status);
+        Assert.False(invalid.SignatureValid);
+        Assert.Equal(string.Empty, invalid.ChunkText);
+    }
+
+    [Fact]
+    public async Task CitationAuditor_flags_a_reingested_chunk_as_changed_since_answer()
+    {
+        // The register's acceptance scenario: answer over doc-1#1, re-ingest
+        // doc-1#1 with new text under the same positional id (re-signed by the
+        // trusted ingest path, so its HMAC is valid), then trace.
+        var signer = new HmacProvenanceSigner(Key);
+        var asAnswered = Chunk("doc-1", 1, "b", signer);
+        var (audit, queryId) = await GroundedAnswerAsync("It is b [Source 1].", asAnswered);
+
+        var reingested = Chunk("doc-1", 1, "b2", signer);
+        var lookup = new InMemoryChunkLookup([reingested]);
+        var auditor = new CitationAuditor(audit, lookup, new InMemoryDocumentMetadataStore(), signer);
+        var trace = await auditor.TraceAsync(queryId);
+
+        var step = Assert.Single(trace.Chain);
+        Assert.Equal("doc-1#1", step.ChunkId);
+        Assert.Equal(CitationStatus.ChangedSinceAnswer, step.Status);
+        Assert.False(step.SignatureValid);
+        Assert.Equal(CitationEvidence.Sha256("b"), step.PinnedContentSha256);
+        Assert.Equal(CitationEvidence.Sha256("b2"), step.CurrentContentSha256);
+    }
+
+    [Fact]
+    public async Task CitationAuditor_keeps_an_unchanged_pinned_chunk_valid()
+    {
+        var signer = new HmacProvenanceSigner(Key);
+        var chunk = Chunk("doc-1", 1, "b", signer);
+        var (audit, queryId) = await GroundedAnswerAsync("It is b [Source 1].", chunk);
+
+        var auditor = new CitationAuditor(audit, new InMemoryChunkLookup([chunk]), new InMemoryDocumentMetadataStore(), signer);
+        var step = Assert.Single((await auditor.TraceAsync(queryId)).Chain);
+
+        Assert.True(step.SignatureValid);
+        Assert.Equal(CitationStatus.Unverified, step.Status); // unchanged, but nobody verified support
+        Assert.Equal(step.PinnedContentSha256, step.CurrentContentSha256);
     }
 
     // --- ModelCardGenerator ---

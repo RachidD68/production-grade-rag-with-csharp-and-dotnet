@@ -25,7 +25,11 @@ namespace SmartDocs.Generation.Citations;
 /// <param name="LatencyMs">End-to-end wall-clock time of the request, verification included.</param>
 /// <param name="QuerySha256">SHA-256 of <paramref name="Query"/>.</param>
 /// <param name="ResponseSha256">SHA-256 of <paramref name="Response"/>.</param>
-/// <param name="PromptSha256">SHA-256 of the exact prompt sent to the model.</param>
+/// <param name="PromptSha256">
+/// SHA-256 of the user-message prompt sent to the model (see
+/// <see cref="RagResponse.PromptSha256"/>); system instructions are hashed in
+/// <paramref name="GenerationOptions"/>.
+/// </param>
 /// <param name="RetrievedChunkSha256">SHA-256 of each context chunk's text, parallel to <paramref name="RetrievedChunkIds"/>.</param>
 /// <param name="FaithfulnessMethod">
 /// How <paramref name="FaithfulnessScore"/> was obtained: null when the caller

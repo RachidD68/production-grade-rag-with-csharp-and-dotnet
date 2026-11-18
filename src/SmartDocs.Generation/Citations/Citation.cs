@@ -116,9 +116,16 @@ public sealed record Citation
     /// <summary>
     /// First-edition shape: a citation labelled with a free-form confidence
     /// string. The label is parsed with <see cref="CitationStatusLabels.Parse"/>
-    /// (unknown labels become <see cref="CitationStatus.Unverified"/>); the
-    /// evidence pin is left empty. Prefer the <see cref="CitationStatus"/>
-    /// overload, or <see cref="CitationPipeline.ExtractCitations"/>.
+    /// (unknown labels become <see cref="CitationStatus.Unverified"/>), except
+    /// that the first-edition default <c>"SUPPORTED"</c> is read as
+    /// <see cref="CitationStatus.Unverified"/>: a label is not a verification,
+    /// and only an <see cref="ICitationVerifier"/> (via
+    /// <see cref="CitationPipeline.VerifyAsync"/>) may produce
+    /// <see cref="CitationStatus.Supported"/>. A first-edition JSON row (which
+    /// has a <c>Confidence</c> but no <c>Status</c>) likewise deserializes as
+    /// <see cref="CitationStatus.Unverified"/>, whatever its label. The evidence
+    /// pin is left empty. Prefer the <see cref="CitationStatus"/> overload, or
+    /// <see cref="CitationPipeline.ExtractCitations"/>.
     /// </summary>
     public Citation(
         string ClaimText,
@@ -127,9 +134,14 @@ public sealed record Citation
         string DocumentId,
         string Title,
         string Confidence)
-        : this(ClaimText, SourceIndex, ChunkId, DocumentId, Title, CitationStatusLabels.Parse(Confidence))
+        : this(ClaimText, SourceIndex, ChunkId, DocumentId, Title, FromLegacyLabel(Confidence))
     {
     }
+
+    private static CitationStatus FromLegacyLabel(string? label) =>
+        CitationStatusLabels.Parse(label) is var status && status == CitationStatus.Supported
+            ? CitationStatus.Unverified
+            : status;
 
     /// <summary>The sentence the marker annotates, with the markers stripped.</summary>
     public string ClaimText { get; init; }

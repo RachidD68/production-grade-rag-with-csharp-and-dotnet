@@ -35,7 +35,12 @@ public sealed record RagResponse(
     /// <summary>The generation parameters, as <see cref="GenerationOptionsSummary.Describe"/> renders them.</summary>
     public string? GenerationOptions { get; init; }
 
-    /// <summary>SHA-256 (lowercase hex) of the exact prompt sent to the model.</summary>
+    /// <summary>
+    /// SHA-256 (lowercase hex) of the user-message prompt text sent to the model
+    /// (question plus numbered sources). System instructions set through
+    /// <see cref="RagPipeline.ChatOptions"/> are not part of it; they are hashed
+    /// in <see cref="GenerationOptions"/> (<c>instructionsSha256=</c>).
+    /// </summary>
     public string? PromptSha256 { get; init; }
 
     /// <summary>The audit-log key of this answer, set by <see cref="CitationGroundingPipeline"/>.</summary>
@@ -57,8 +62,11 @@ public sealed record RagStreamEvent(
     /// <summary>On <see cref="RagStreamEventKind.Done"/>: the generation-parameter summary.</summary>
     public string? GenerationOptions { get; init; }
 
-    /// <summary>On <see cref="RagStreamEventKind.Done"/>: SHA-256 of the prompt sent to the model.</summary>
+    /// <summary>On <see cref="RagStreamEventKind.Done"/>: SHA-256 of the user-message prompt (see <see cref="RagResponse.PromptSha256"/>).</summary>
     public string? PromptSha256 { get; init; }
+
+    /// <summary>On <see cref="RagStreamEventKind.Sources"/> and <see cref="RagStreamEventKind.Done"/>: the retriever's strategy name, when known.</summary>
+    public string? Strategy { get; init; }
 
     /// <summary>On <see cref="RagStreamEventKind.Done"/>: the audit-log key, set by <see cref="CitationGroundingPipeline"/>.</summary>
     public string? QueryId { get; init; }
@@ -109,10 +117,13 @@ public sealed partial class RagPipeline : IRagPipeline
     public int TopK { get; set; } = 5;
 
     /// <summary>
-    /// Optional generation parameters sent with every chat request (model id,
-    /// temperature, max output tokens, seed, ...). Null — the default — sends
-    /// none, so the provider's defaults apply. Reported on each response as
-    /// <see cref="RagResponse.GenerationOptions"/>.
+    /// Optional generation parameters for every chat request (model id,
+    /// temperature, max output tokens, seed, system instructions, ...). Null —
+    /// the default — sends none, so the provider's defaults apply. Each request
+    /// gets its own <see cref="ChatOptions.Clone"/>, so a middleware that writes
+    /// to the options it receives cannot leak into later or concurrent
+    /// requests. Reported on each response as <see cref="RagResponse.GenerationOptions"/>
+    /// (summarized before the request is sent).
     /// </summary>
     public ChatOptions? ChatOptions { get; set; }
 
@@ -137,7 +148,8 @@ public sealed partial class RagPipeline : IRagPipeline
         var sw = Stopwatch.StartNew();
         var retrieved = await _retriever.RetrieveAsync(question, TopK, ct).ConfigureAwait(false);
         var (prompt, used) = _promptEngine.Build(question, retrieved);
-        var options = ChatOptions;
+        var options = ChatOptions?.Clone();
+        var optionsSummary = GenerationOptionsSummary.Describe(options);
         var response = await _chat.GetResponseAsync(prompt, options, ct).ConfigureAwait(false);
         sw.Stop();
         return new RagResponse(
@@ -147,7 +159,7 @@ public sealed partial class RagPipeline : IRagPipeline
             Strategy: _retriever.Strategy)
         {
             ModelId = response.ModelId ?? RequestedModelId(options),
-            GenerationOptions = GenerationOptionsSummary.Describe(options),
+            GenerationOptions = optionsSummary,
             PromptSha256 = CitationEvidence.Sha256(prompt),
         };
     }
@@ -195,13 +207,14 @@ public sealed partial class RagPipeline : IRagPipeline
         }
 
         // 1) Sources first so the UI can render citations before the first token.
-        yield return new RagStreamEvent(RagStreamEventKind.Sources, Sources: used);
+        yield return new RagStreamEvent(RagStreamEventKind.Sources, Sources: used) { Strategy = _retriever.Strategy };
 
         // Stage 3 — generate. Drive the stream through a manual enumerator so a
         // mid-stream fault becomes a clean Error event rather than a raw
         // exception torn through the SSE writer. (You cannot `yield` inside a
         // `catch`, hence the try/catch around MoveNextAsync with the yield outside.)
-        var options = ChatOptions;
+        var options = ChatOptions?.Clone();
+        var optionsSummary = GenerationOptionsSummary.Describe(options);
         string? modelId = null;
         var stream = _chat.GetStreamingResponseAsync(prompt, options, ct);
         var enumerator = stream.GetAsyncEnumerator(ct);
@@ -255,8 +268,9 @@ public sealed partial class RagPipeline : IRagPipeline
         yield return new RagStreamEvent(RagStreamEventKind.Done)
         {
             ModelId = modelId ?? RequestedModelId(options),
-            GenerationOptions = GenerationOptionsSummary.Describe(options),
+            GenerationOptions = optionsSummary,
             PromptSha256 = CitationEvidence.Sha256(prompt),
+            Strategy = _retriever.Strategy,
         };
     }
 

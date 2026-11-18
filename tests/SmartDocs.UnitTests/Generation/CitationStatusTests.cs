@@ -102,8 +102,21 @@ public sealed class CitationStatusTests
     {
         var legacy = new Citation("claim", 1, "doc-1#0", "doc-1", "T", "SUPPORTED");
 
-        Assert.Equal(CitationStatus.Supported, legacy.Status);
         Assert.Equal(CitationStatus.Unverified, CitationEvidence.Check(legacy, Source("doc-1", "b").Chunk));
+    }
+
+    [Fact]
+    public void Legacy_SUPPORTED_label_is_not_read_as_verified_support()
+    {
+        // The first-edition constructor and a first-edition JSON row carry the
+        // same datum; both must land on Unverified, since no verifier ran.
+        var viaConstructor = new Citation("claim", 1, "doc-1#0", "doc-1", "T", "SUPPORTED");
+        var viaJson = System.Text.Json.JsonSerializer.Deserialize<Citation>(
+            """{"ClaimText":"claim","SourceIndex":1,"ChunkId":"doc-1#0","DocumentId":"doc-1","Title":"T","Confidence":"SUPPORTED"}""")!;
+
+        Assert.Equal(CitationStatus.Unverified, viaConstructor.Status);
+        Assert.Equal(viaJson.Status, viaConstructor.Status);
+        Assert.Equal(CitationStatus.Unsupported, new Citation("c", 1, "d#0", "d", "T", "UNSUPPORTED").Status);
     }
 
     [Fact]

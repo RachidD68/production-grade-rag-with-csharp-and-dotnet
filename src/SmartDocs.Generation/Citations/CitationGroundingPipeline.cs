@@ -52,10 +52,24 @@ public sealed class CitationGroundingOptions
 /// <see cref="RagStreamEventKind.Citations"/> event just before
 /// <see cref="RagStreamEventKind.Done"/>), and writes one <see cref="AuditEntry"/>.
 /// <para>
-/// The audit write is awaited and its failure propagates (fail closed): an
-/// answer that the regulated log could not record is not returned as if it
-/// were. A streamed answer that ends in <see cref="RagStreamEventKind.Error"/>
-/// is not audited and gets no citations.
+/// The audit write is awaited and its failure propagates. For
+/// <see cref="AskAsync"/> that is fail closed: an answer the audit log could not
+/// record is never returned. Streaming cannot be fail closed: every
+/// <see cref="RagStreamEventKind.Token"/> has already reached the client when
+/// the row is written on <see cref="RagStreamEventKind.Done"/>, so an audit
+/// failure only withholds the <see cref="RagStreamEventKind.Citations"/> and
+/// <see cref="RagStreamEventKind.Done"/> events (the exception ends the stream).
+/// A streamed answer that ends in <see cref="RagStreamEventKind.Error"/>, or that
+/// is cancelled or abandoned by the client before <c>Done</c>, is not audited
+/// and gets no citations, although part of it may have been delivered. Where
+/// every delivered answer must be logged, use <see cref="AskAsync"/>.
+/// </para>
+/// <para>
+/// Composition: put this decorator <em>outermost</em>, outside any response
+/// cache. A cache inside it is fine (each cached replay is parsed and audited
+/// under its own query id); a cache outside it would replay the first
+/// caller's <see cref="RagResponse.QueryId"/> and citations to later callers
+/// with no audit row of their own.
 /// </para>
 /// </summary>
 public sealed class CitationGroundingPipeline : IRagPipeline
@@ -107,6 +121,7 @@ public sealed class CitationGroundingPipeline : IRagPipeline
         var started = clock.GetTimestamp();
 
         IReadOnlyList<RetrievalResult> sources = [];
+        string? strategy = null;
         var answer = new StringBuilder();
         await foreach (var ev in _inner.AskStreamingAsync(question, ct).ConfigureAwait(false))
         {
@@ -114,6 +129,7 @@ public sealed class CitationGroundingPipeline : IRagPipeline
             {
                 case RagStreamEventKind.Sources when ev.Sources is not null:
                     sources = ev.Sources;
+                    strategy = ev.Strategy ?? strategy;
                     break;
                 case RagStreamEventKind.Token when ev.Token is not null:
                     answer.Append(ev.Token);
@@ -126,7 +142,7 @@ public sealed class CitationGroundingPipeline : IRagPipeline
                     var citations = await GroundAsync(text, sources, ct).ConfigureAwait(false);
                     var queryId = _options.QueryIdFactory();
                     await AuditAsync(new AnswerFacts(
-                        queryId, question, text, sources, citations, Strategy: null,
+                        queryId, question, text, sources, citations, ev.Strategy ?? strategy,
                         ev.ModelId, ev.GenerationOptions, ev.PromptSha256,
                         startedUtc, (long)clock.GetElapsedTime(started).TotalMilliseconds), ct).ConfigureAwait(false);
                     yield return new RagStreamEvent(RagStreamEventKind.Citations) { Citations = citations };
