@@ -64,6 +64,12 @@ public sealed partial class SubChunkIndexingStrategy : IIndexingStrategy
 public sealed class QueryIndexingStrategy : IIndexingStrategy
 {
     private readonly IChatClient _chat;
+
+    /// <summary>
+    /// Questions requested per chunk, and the hard upper bound on the rows
+    /// written per chunk: extra or duplicate lines in the model's answer are
+    /// dropped.
+    /// </summary>
     public int QuestionsPerChunk { get; }
 
     public QueryIndexingStrategy(IChatClient chat, int questionsPerChunk = 3)
@@ -87,10 +93,26 @@ public sealed class QueryIndexingStrategy : IIndexingStrategy
             $"Passage:\n{chunk.Text}";
         var response = await _chat.GetResponseAsync(prompt, cancellationToken: cancellationToken).ConfigureAwait(false);
         var text = response.Text ?? string.Empty;
+        // The model does not always obey "one question per line, no preamble":
+        // it may add an intro line, repeat a question or write more than were
+        // asked for. Duplicates (case-insensitive) are skipped without using an
+        // ordinal, and the fan-out stops at QuestionsPerChunk, so ordinals are
+        // always 0..QuestionsPerChunk-1 and
+        // IndexedRepresentation.CandidateIdsFor(chunkId, "query", QuestionsPerChunk)
+        // names every row this strategy can have written for the chunk.
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ordinal = 0;
         foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (ordinal >= QuestionsPerChunk)
+            {
+                yield break;
+            }
+            if (!seen.Add(line))
+            {
+                continue;
+            }
             yield return new IndexedItem(line, IndexedRepresentation.For(chunk, Strategy, ordinal++));
         }
     }

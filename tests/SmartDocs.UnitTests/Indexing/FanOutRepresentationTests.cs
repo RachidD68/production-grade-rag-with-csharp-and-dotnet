@@ -157,6 +157,47 @@ public sealed class FanOutRepresentationTests
     }
 
     [Fact]
+    public async Task Fan_out_is_capped_at_QuestionsPerChunk_so_the_candidate_delete_is_complete()
+    {
+        // The model ignores "no preamble" and writes five lines for three
+        // requested questions. Only QuestionsPerChunk rows may be written, or
+        // CandidateIdsFor(..., QuestionsPerChunk) would orphan the extras.
+        var parent = Chunk("d#0", "d", "Employees receive 20 vacation days per fiscal year.");
+        var chat = new StubChatClient(_ => "Here are the questions:\nQ1?\nQ2?\nQ3?\nQ4?");
+        var store = new InMemoryVectorStore("capped");
+        var strategy = new QueryIndexingStrategy(chat, 3);
+
+        var ordinal = 0;
+        await foreach (var item in strategy.IndexAsync(parent))
+        {
+            await store.UpsertAsync([new EmbeddedChunk(item.Payload, OneHot(ordinal++), "one-hot")]);
+        }
+
+        Assert.Equal(strategy.QuestionsPerChunk, ordinal);
+        Assert.Equal(3, (await store.SearchAsync(OneHot(0), topK: 10)).Count);
+
+        await store.DeleteAsync(IndexedRepresentation.CandidateIdsFor(parent.ChunkId, strategy.Strategy, strategy.QuestionsPerChunk));
+
+        Assert.Empty(await store.SearchAsync(OneHot(0), topK: 10));
+    }
+
+    [Fact]
+    public async Task Duplicate_generated_lines_do_not_consume_extra_ordinals()
+    {
+        var parent = Chunk("d#0", "d", "Employees receive 20 vacation days per fiscal year.");
+        var chat = new StubChatClient(_ => "How many days?\nhow many days?\nWho approves?");
+
+        var items = new List<IndexedItem>();
+        await foreach (var item in new QueryIndexingStrategy(chat, 3).IndexAsync(parent))
+        {
+            items.Add(item);
+        }
+
+        Assert.Equal(["How many days?", "Who approves?"], items.Select(i => i.EmbedText));
+        Assert.Equal(["d#0::query:0", "d#0::query:1"], items.Select(i => i.Payload.ChunkId));
+    }
+
+    [Fact]
     public async Task Deleting_the_candidate_ids_removes_the_whole_fan_out()
     {
         var (store, parent) = await IndexThreeQuestionsAsync();

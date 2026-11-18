@@ -160,6 +160,9 @@ static async Task<StrategyReport> EvaluateAsync(
 
     // Rows actually stored, read back from the raw store rather than counted
     // from upsert calls, so an id collision shows up here as a shortfall.
+    // The all-zero query relies on InMemoryVectorStore returning every row
+    // (an undefined cosine scores 0 and is not filtered out); a store that
+    // drops zero-score hits would need a real row count instead.
     var rowsStored = vectorsIndexed == 0
         ? 0
         : (await rows.SearchAsync(new float[dimensions], vectorsIndexed + 1).ConfigureAwait(false)).Count;
