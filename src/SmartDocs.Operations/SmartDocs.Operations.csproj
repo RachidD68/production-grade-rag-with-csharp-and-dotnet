@@ -26,6 +26,10 @@
          (TokenPricing) and the IRagPipeline seam. Performance references Core +
          Generation only, so this stays acyclic — Operations remains the leaf. -->
     <ProjectReference Include="..\SmartDocs.Performance\SmartDocs.Performance.csproj" />
+    <!-- Ch 25 Generations/* (ReindexCommands, the generation backfill) drive the
+         Ingestion lifecycle: IndexGenerationLifecycle and DocumentPublicationService.
+         Ingestion references only Core, so this adds no cycle. -->
+    <ProjectReference Include="..\SmartDocs.Ingestion\SmartDocs.Ingestion.csproj" />
   </ItemGroup>
 
 </Project>

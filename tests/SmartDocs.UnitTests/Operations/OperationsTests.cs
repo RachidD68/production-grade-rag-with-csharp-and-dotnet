@@ -1,5 +1,7 @@
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
+using SmartDocs.Core.Registry;
+using SmartDocs.Ingestion.Publication;
 using SmartDocs.Operations;
 using SmartDocs.Operations.Compliance;
 using SmartDocs.Retrieval.VectorStores;
@@ -291,6 +293,103 @@ public sealed class OperationsTests
         Assert.Equal(["b#0"], embedder.Embedded); // a#0 skipped; only b#0 re-embedded
     }
 
+    // --- BackfillScheduler on generations: the backfill builds a NEW generation through
+    // the document lifecycle (prepare -> validate -> publish inside that generation). The
+    // cutover is the generation pointer swap, never an in-place overwrite of live rows.
+
+    private static BackfillDocument SourceDocument(string tenant, string id, string text, long sequence = 1)
+    {
+        var parser = new ParserIdentity("markdown-frontmatter", "2.0.0");
+        var sha = ContentHash.Sha256Hex(text);
+        var revision = new DocumentRevision(
+            tenant, id, sequence, RevisionFingerprint.VersionOf(sha, parser, tenant, null, "Internal"),
+            sha, $"file:///{id}.md", parser, null, "Internal", new DateTimeOffset(2026, 11, 19, 8, 0, 0, TimeSpan.Zero));
+        var meta = new DocumentMetadata(id, "hr", "HR", "Paris", "Internal", "Policy", 2026, "author", new DateOnly(2026, 1, 1), "Title " + id);
+        return new BackfillDocument(revision, [new DocumentChunk(id + "#0", id, 0, text, 0, text.Length, meta)]);
+    }
+
+    private static async IAsyncEnumerable<BackfillDocument> ToAsync(IEnumerable<BackfillDocument> items)
+    {
+        foreach (var item in items)
+        {
+            await Task.Yield();
+            yield return item;
+        }
+    }
+
+    [Fact]
+    public async Task BackfillScheduler_on_a_generation_publishes_every_document_into_that_generation_only()
+    {
+        var store = new InMemoryVectorStore("docs__g2");
+        var registry = new InMemoryDocumentRegistry();
+        var target = new DocumentPublicationService(new StubEmbeddingService("v2"), store, registry, "g2");
+        var scheduler = new BackfillScheduler(target, backoff: _ => TimeSpan.Zero);
+
+        var report = await scheduler.RunAsync(
+            ToAsync([SourceDocument("tenant-a", "doc-1", "alpha"), SourceDocument("tenant-a", "doc-2", "bravo")]),
+            new GenerationBackfillOptions(BatchSize: 1));
+
+        Assert.Equal("g2", report.IndexGeneration);
+        Assert.Equal(2, report.Total);
+        Assert.Equal(2, report.Published);
+        Assert.Equal(0, report.Rejected);
+        var record = await registry.GetAsync(new DocumentKey("g2", "tenant-a", "doc-1"));
+        Assert.NotNull(record!.PublishedVersion);
+        var rows = await store.SearchAsync(new ReadOnlyMemory<float>([1f, 1f]), 10);
+        Assert.All(rows, r => Assert.Equal("g2", r.Chunk.Metadata.IndexGeneration));
+        Assert.Equal(2, rows.Count);
+    }
+
+    [Fact]
+    public async Task BackfillScheduler_on_a_generation_resumes_and_counts_an_unchanged_revision_as_a_no_op()
+    {
+        var store = new InMemoryVectorStore("docs__g2");
+        var registry = new InMemoryDocumentRegistry();
+        var embedder = new StubEmbeddingService("v2");
+        var target = new DocumentPublicationService(embedder, store, registry, "g2");
+        var scheduler = new BackfillScheduler(target, backoff: _ => TimeSpan.Zero);
+        BackfillDocument[] source = [SourceDocument("tenant-a", "doc-1", "alpha"), SourceDocument("tenant-a", "doc-2", "bravo")];
+
+        var progress = new BackfillProgress(["tenant-a/doc-1"]);
+        var first = await scheduler.RunAsync(ToAsync(source), new GenerationBackfillOptions(), progress);
+        Assert.Equal(1, first.Published);
+        Assert.Equal(["doc-2#0"], embedder.Embedded);   // doc-1 skipped by the cursor
+        Assert.True(progress.Done);
+
+        // A second run with a newer sequence and the same content: nothing is embedded again.
+        embedder.Embedded.Clear();
+        var again = await scheduler.RunAsync(ToAsync([SourceDocument("tenant-a", "doc-2", "bravo", sequence: 2)]), new GenerationBackfillOptions());
+        Assert.Equal(1, again.Unchanged);
+        Assert.Empty(embedder.Embedded);
+    }
+
+    [Fact]
+    public async Task BackfillScheduler_shadow_mode_on_a_generation_publishes_nothing_when_one_document_fails()
+    {
+        var store = new InMemoryVectorStore("docs__g2");
+        var registry = new InMemoryDocumentRegistry();
+        var embedder = new StubEmbeddingService("v2") { FailOn = "doc-2#0" };
+        var target = new DocumentPublicationService(embedder, store, registry, "g2");
+        var scheduler = new BackfillScheduler(target, backoff: _ => TimeSpan.Zero);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => scheduler.RunAsync(
+            ToAsync([SourceDocument("tenant-a", "doc-1", "alpha"), SourceDocument("tenant-a", "doc-2", "bravo")]),
+            new GenerationBackfillOptions(BackfillSchedule.ParallelShadowThenCutover, MaxRetries: 1)));
+
+        var record = await registry.GetAsync(new DocumentKey("g2", "tenant-a", "doc-1"));
+        Assert.Null(record!.PublishedVersion);   // prepared and validated, never published
+    }
+
+    [Fact]
+    public async Task BackfillScheduler_built_for_a_generation_refuses_the_in_place_run()
+    {
+        var target = new DocumentPublicationService(new StubEmbeddingService("v2"), new InMemoryVectorStore(), new InMemoryDocumentRegistry(), "g2");
+        var scheduler = new BackfillScheduler(target);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => scheduler.RunAsync(
+            ToAsync(Array.Empty<EmbeddedChunk>()), new BackfillOptions("v1")));
+    }
+
     private static async IAsyncEnumerable<EmbeddedChunk> ToAsync(IEnumerable<EmbeddedChunk> items)
     {
         foreach (var item in items)
@@ -309,8 +408,15 @@ public sealed class OperationsTests
         public string EmbeddingModel { get; }
         public int Dimensions => 2;
 
+        /// <summary>A chunk id whose embedding always fails (a provider outage for that input).</summary>
+        public string? FailOn { get; init; }
+
         public Task<EmbeddedChunk> EmbedAsync(DocumentChunk chunk, CancellationToken cancellationToken = default)
         {
+            if (string.Equals(chunk.ChunkId, FailOn, StringComparison.Ordinal))
+            {
+                throw new HttpRequestException("simulated embedding outage");
+            }
             Embedded.Add(chunk.ChunkId);
             return Task.FromResult(new EmbeddedChunk(chunk, new ReadOnlyMemory<float>([1f, 1f]), EmbeddingModel));
         }
