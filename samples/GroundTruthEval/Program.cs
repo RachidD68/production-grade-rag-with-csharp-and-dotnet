@@ -1,6 +1,6 @@
-// Ch 23 — Ground-truth evaluation, the framework-native way (MAF 1.27).
+// Ch 23 — Ground-truth evaluation, the framework-native way (MAF 1.28).
 //
-// The Microsoft Agent Framework (available in MAF 1.27, introduced earlier in
+// The Microsoft Agent Framework (available in MAF 1.28, introduced earlier in
 // the 1.x line) ships a real evaluation framework in the Microsoft.Agents.AI
 // namespace: EvalItem (a query + the agent's response + an optional
 // ExpectedOutput), reusable EvalChecks, FunctionEvaluator.Create(...) for your

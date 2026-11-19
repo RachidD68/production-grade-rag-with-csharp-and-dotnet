@@ -14,18 +14,18 @@
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
 
-  <ItemGroup Label="Microsoft Agent Framework (MAF) — 1.27.0 stable (October 2026)">
+  <ItemGroup Label="Microsoft Agent Framework (MAF) — 1.28.0 stable (November 2026)">
     <!--
       Stable release line. Pin to the exact patch version below; the project
       bumps deliberately, not by floating on a range. Verify against the
       release notes when upgrading.
-      Release notes: https://github.com/microsoft/agent-framework/releases/tag/dotnet-1.27.0
-      Bump rationale: docs/decisions/0018-maf-1.27.md (supersedes 0016)
+      Release notes: https://github.com/microsoft/agent-framework/releases/tag/dotnet-1.28.0
+      Bump rationale: docs/decisions/0019-maf-1.28-mcp-2.4.md (rehearsal; 0018 is the 1.27 record)
     -->
-    <PackageVersion Include="Microsoft.Agents.AI" Version="1.27.0" />
-    <PackageVersion Include="Microsoft.Agents.AI.Abstractions" Version="1.27.0" />
-    <PackageVersion Include="Microsoft.Agents.AI.OpenAI" Version="1.27.0" />
-    <PackageVersion Include="Microsoft.Agents.AI.Workflows" Version="1.27.0" />
+    <PackageVersion Include="Microsoft.Agents.AI" Version="1.28.0" />
+    <PackageVersion Include="Microsoft.Agents.AI.Abstractions" Version="1.28.0" />
+    <PackageVersion Include="Microsoft.Agents.AI.OpenAI" Version="1.28.0" />
+    <PackageVersion Include="Microsoft.Agents.AI.Workflows" Version="1.28.0" />
     <!-- Foundry, A2A and Hosting.* are not pinned: no project consumes them, and a
          pin nothing references is untested. Add one only beside a sample that
          uses it (see ADR-0018). -->
@@ -40,9 +40,9 @@
   </ItemGroup>
 
   <ItemGroup Label="Microsoft.Extensions.AI — unified IChatClient / IEmbeddingGenerator">
-    <!-- MAF 1.27.0 declares MEAI 10.10.0 / Abstractions + OpenAI 10.10.1 as floors;
-         ModelContextProtocol 2.3.x requires Abstractions >= 10.11.0, so the whole
-         family moves to 10.11.0 together. -->
+    <!-- MAF 1.28.0 and ModelContextProtocol 2.4.0 both declare MEAI (and
+         .Abstractions) >= 10.11.0 as their floor, and MAF.OpenAI 1.28.0 declares
+         MEAI.OpenAI >= 10.11.0; the whole family stays on 10.11.0 together. -->
     <PackageVersion Include="Microsoft.Extensions.AI" Version="10.11.0" />
     <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.0" />
     <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.0" />
@@ -64,7 +64,7 @@
   <ItemGroup Label="LLM provider SDKs">
     <!-- Azure.AI.OpenAI is not used: MAF dropped it in 1.21 and Azure OpenAI is reached
          through the OpenAI SDK on the resource's /openai/v1/ endpoint (ADR-0018). -->
-    <!-- OpenAI 2.14.0 is the floor of both MAF 1.27.0 and MEAI.OpenAI 10.11.0, and the
+    <!-- OpenAI 2.14.0 is the floor of both MAF 1.28.0 and MEAI.OpenAI 10.11.0, and the
          version they were built against. Never pair OpenAI 2.14+ with MEAI.OpenAI
          below 10.10.1: OpenAI 2.14 renamed a type MEAI.OpenAI 10.10.0 loads, which
          compiles but throws TypeLoadException on tool-carrying Responses calls. -->
@@ -88,7 +88,7 @@
   </ItemGroup>
 
   <ItemGroup Label="Microsoft.Extensions.VectorData — abstractions">
-    <!-- 10.10.0 is the floor MAF 1.27.0 declares; 10.11.0 matches the MEAI line. -->
+    <!-- 10.10.0 is the floor MAF 1.28.0 declares; 10.11.0 matches the MEAI line. -->
     <PackageVersion Include="Microsoft.Extensions.VectorData.Abstractions" Version="10.11.0" />
     <!-- SmartDocs implements its own IVectorStore adapters over the vendor SDKs. The one
          CommunityToolkit connector pinned here is the in-memory MEVD VectorStore: MAF's
@@ -190,12 +190,12 @@
 
   <ItemGroup Label="Model Context Protocol (MCP) — spec 2026-07-28, C# SDK 2.x">
     <!-- 2.x is stateless-by-default (no initialize handshake, no Mcp-Session-Id).
-         2.3.0 made McpClient.ServerInfo nullable; 2.3.1 hardens authenticated stateful
-         sessions (security fix). 2.3.x requires Microsoft.Extensions.AI.Abstractions
-         >= 10.11.0 and Microsoft.Extensions.* >= 10.0.13. See ADR-0018. -->
-    <PackageVersion Include="ModelContextProtocol" Version="2.3.1" />
-    <PackageVersion Include="ModelContextProtocol.Core" Version="2.3.1" />
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.3.1" />
+         2.3.0 made McpClient.ServerInfo nullable; 2.3.1 fixed GHSA-x863-g495-4cjc
+         (authenticated stateful sessions). 2.4.0 requires Microsoft.Extensions.AI.Abstractions
+         >= 10.11.0 and Microsoft.Extensions.* >= 10.0.14. See ADR-0019. -->
+    <PackageVersion Include="ModelContextProtocol" Version="2.4.0" />
+    <PackageVersion Include="ModelContextProtocol.Core" Version="2.4.0" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
   </ItemGroup>
 
   <ItemGroup Label="CLI tooling">

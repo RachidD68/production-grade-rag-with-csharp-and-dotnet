@@ -22,7 +22,7 @@ Across seven parts you go from a ten-minute Hello-World RAG through the whole pi
 
 Every code listing is anchored in a runnable project in this repository, every package is pinned centrally, and the whole solution builds warnings-as-errors with its full test suite green.
 
-> **Editions.** First-edition readers (MAF 1.20.0): use the [`edition-1`](../../tree/edition-1) branch, which also carries the [first-edition errata](../../blob/edition-1/ERRATA.md). This branch tracks the second edition, now in preparation, on **MAF 1.27.0**.
+> **Editions.** First-edition readers (MAF 1.20.0): use the [`edition-1`](../../tree/edition-1) branch, which also carries the [first-edition errata](../../blob/edition-1/ERRATA.md). This branch tracks the second edition, now in preparation, on **MAF 1.28.0**.
 
 ## Table of Contents
 
@@ -67,8 +67,8 @@ Nine appendices follow: worked exercise solutions, a design-pattern quick refere
 ### Target stack
 
 - **.NET 10** (LTS) / **C# 14**
-- **Microsoft Agent Framework 1.27.0**
-- **Microsoft.Extensions.AI 10.11.0**, **ModelContextProtocol 2.3.1**
+- **Microsoft Agent Framework 1.28.0**
+- **Microsoft.Extensions.AI 10.11.0**, **ModelContextProtocol 2.4.0**
 - .NET runtime **10.0.14** or later (October 2026 security servicing)
 - Visual Studio 2026, or VS Code with the C# Dev Kit
 
