@@ -1,0 +1,219 @@
+{
+  "$comment": [
+    "Companion samples of the second edition, one entry per folder under samples/.",
+    "Read by the book's Appendix F generator. topic = folder and project name; chapterSlug = Book/_shared/chapters.json slug.",
+    "Kept in step with samples/ by tests/SmartDocs.UnitTests/Samples/SampleMapTests.cs."
+  ],
+  "samples": [
+    {
+      "topic": "HelloWorldRag",
+      "path": "samples/HelloWorldRag",
+      "project": "samples/HelloWorldRag/HelloWorldRag.csproj",
+      "chapterSlug": "choosing-rag",
+      "label": "80-line single-file RAG: in-memory list, brute-force cosine, grounded answer"
+    },
+    {
+      "topic": "SkToMafMigration",
+      "path": "samples/SkToMafMigration",
+      "project": "samples/SkToMafMigration/SkToMafMigration.csproj",
+      "chapterSlug": "toolkit",
+      "label": "Semantic Kernel weather agent ported to a MAF ChatClientAgent with one tool"
+    },
+    {
+      "topic": "MeasuredBaseline",
+      "path": "samples/MeasuredBaseline",
+      "project": "samples/MeasuredBaseline/MeasuredBaseline.csproj",
+      "chapterSlug": "baseline",
+      "label": "Recorded HR gold-set run (schema 4 JSONL) and a paired K=3 / K=5 comparison"
+    },
+    {
+      "topic": "EmbeddingBenchmarks",
+      "path": "samples/EmbeddingBenchmarks",
+      "project": "samples/EmbeddingBenchmarks/EmbeddingBenchmarks.csproj",
+      "chapterSlug": "embeddings",
+      "label": "Latency and similarity-margin benchmark of local Ollama embedding models"
+    },
+    {
+      "topic": "ReliableIngestion",
+      "path": "samples/ReliableIngestion",
+      "project": "samples/ReliableIngestion/ReliableIngestion.csproj",
+      "chapterSlug": "document-contracts",
+      "label": "Document and index-generation lifecycles over durable file registries"
+    },
+    {
+      "topic": "ChunkingPlayground",
+      "path": "samples/ChunkingPlayground",
+      "project": "samples/ChunkingPlayground/ChunkingPlayground.csproj",
+      "chapterSlug": "chunking",
+      "label": "Every chunking strategy side by side over HR, legal and C# documents"
+    },
+    {
+      "topic": "ContextualRetrievalDemo",
+      "path": "samples/ContextualRetrievalDemo",
+      "project": "samples/ContextualRetrievalDemo/ContextualRetrievalDemo.csproj",
+      "chapterSlug": "chunking",
+      "label": "Four-rung contextual-retrieval ladder measured at passage level"
+    },
+    {
+      "topic": "VectorDbComparison",
+      "path": "samples/VectorDbComparison",
+      "project": "samples/VectorDbComparison/VectorDbComparison.csproj",
+      "chapterSlug": "vector-indexes",
+      "label": "One corpus through every IVectorStore backend: p50/p95 latency and recall@10"
+    },
+    {
+      "topic": "IndexingStrategies",
+      "path": "samples/IndexingStrategies",
+      "project": "samples/IndexingStrategies/IndexingStrategies.csproj",
+      "chapterSlug": "indexing",
+      "label": "Recall@k of the chunk, sub-chunk, summary and query indexing strategies"
+    },
+    {
+      "topic": "RetrieverEval",
+      "path": "samples/RetrieverEval",
+      "project": "samples/RetrieverEval/RetrieverEval.csproj",
+      "chapterSlug": "hybrid-retrieval",
+      "label": "Dense, BM25 and hybrid (RRF) recall@10 on a 50-query gold set"
+    },
+    {
+      "topic": "RerankingEval",
+      "path": "samples/RerankingEval",
+      "project": "samples/RerankingEval/RerankingEval.csproj",
+      "chapterSlug": "reranking",
+      "label": "Baseline, LLM and Cohere rerank arms over one gold set"
+    },
+    {
+      "topic": "AuthorizationBoundaries",
+      "path": "samples/AuthorizationBoundaries",
+      "project": "samples/AuthorizationBoundaries/AuthorizationBoundaries.csproj",
+      "chapterSlug": "authorization",
+      "label": "Two tenants, one DisclosureGuard at every trust crossing"
+    },
+    {
+      "topic": "AzureAiSearchAgent",
+      "path": "samples/AzureAiSearchAgent",
+      "project": "samples/AzureAiSearchAgent/AzureAiSearchAgent.csproj",
+      "chapterSlug": "hybrid-backends",
+      "label": "ChatClientAgent over an Azure AI Search hybrid store (offline stand-in retriever)"
+    },
+    {
+      "topic": "ChatMessageInjector",
+      "path": "samples/ChatMessageInjector",
+      "project": "samples/ChatMessageInjector/ChatMessageInjector.csproj",
+      "chapterSlug": "enhancements",
+      "label": "Two ways to load retrieved chunks into an agent before the first turn"
+    },
+    {
+      "topic": "VectorlessRetrieval",
+      "path": "samples/VectorlessRetrieval",
+      "project": "samples/VectorlessRetrieval/VectorlessRetrieval.csproj",
+      "chapterSlug": "vectorless",
+      "label": "Structural, vector and hybrid-routed recall over a GDPR-like corpus"
+    },
+    {
+      "topic": "LazyGraphRagDemo",
+      "path": "samples/LazyGraphRagDemo",
+      "project": "samples/LazyGraphRagDemo/LazyGraphRagDemo.csproj",
+      "chapterSlug": "graphrag",
+      "label": "Both GraphRAG modes over one in-memory graph, fully offline"
+    },
+    {
+      "topic": "McpHttpServer",
+      "path": "samples/McpHttpServer",
+      "project": "samples/McpHttpServer/McpHttpServer.csproj",
+      "chapterSlug": "mcp",
+      "label": "Streamable HTTP MCP server behind JWT bearer authentication (prod host)"
+    },
+    {
+      "topic": "McpServer",
+      "path": "samples/McpServer",
+      "project": "samples/McpServer/McpServer.csproj",
+      "chapterSlug": "mcp",
+      "label": "Offline stdio MCP server exposing SmartDocs retrieval as tools (dev host)"
+    },
+    {
+      "topic": "MultiAgentOrchestration",
+      "path": "samples/MultiAgentOrchestration",
+      "project": "samples/MultiAgentOrchestration/MultiAgentOrchestration.csproj",
+      "chapterSlug": "agents",
+      "label": "4-agent linear workflow (Researcher → Analyst → FactChecker → Writer)"
+    },
+    {
+      "topic": "GroundTruthEval",
+      "path": "samples/GroundTruthEval",
+      "project": "samples/GroundTruthEval/GroundTruthEval.csproj",
+      "chapterSlug": "evaluation",
+      "label": "MAF evaluation framework: EvalItem, EvalChecks and a function evaluator"
+    },
+    {
+      "topic": "MeaiEvaluation",
+      "path": "samples/MeaiEvaluation",
+      "project": "samples/MeaiEvaluation/MeaiEvaluation.csproj",
+      "chapterSlug": "evaluation",
+      "label": "Microsoft.Extensions.AI.Evaluation scoring of RAG answers, offline"
+    },
+    {
+      "topic": "SafetyEval",
+      "path": "samples/SafetyEval",
+      "project": "samples/SafetyEval/SafetyEval.csproj",
+      "chapterSlug": "evaluation",
+      "label": "Offline prompt-injection canary plus guarded Foundry safety evaluators"
+    },
+    {
+      "topic": "AotMcpServer",
+      "path": "samples/AotMcpServer",
+      "project": "samples/AotMcpServer/AotMcpServer.csproj",
+      "chapterSlug": "performance",
+      "label": "Minimal Native AOT MCP server over stdio"
+    },
+    {
+      "topic": "DriftAdapterMigration",
+      "path": "samples/DriftAdapterMigration",
+      "project": "samples/DriftAdapterMigration/DriftAdapterMigration.csproj",
+      "chapterSlug": "freshness",
+      "label": "Embedding-model upgrade with a fitted drift adapter, measured against a full re-embed"
+    },
+    {
+      "topic": "HumanInTheLoopApproval",
+      "path": "samples/HumanInTheLoopApproval",
+      "project": "samples/HumanInTheLoopApproval/HumanInTheLoopApproval.csproj",
+      "chapterSlug": "security",
+      "label": "Tool approvals as testable permissions with ToolApprovalAgent"
+    },
+    {
+      "topic": "SecureAzureRag",
+      "path": "samples/SecureAzureRag",
+      "project": "samples/SecureAzureRag/SecureAzureRag.csproj",
+      "chapterSlug": "security",
+      "label": "Keyless Entra auth and a secure Azure AI Search configuration"
+    },
+    {
+      "topic": "TrustByDesign",
+      "path": "samples/TrustByDesign",
+      "project": "samples/TrustByDesign/TrustByDesign.csproj",
+      "chapterSlug": "governance",
+      "label": "Audit log, GDPR erasure across generations, signed receipt and replay on the compliance types"
+    },
+    {
+      "topic": "FailureLabs",
+      "path": "samples/FailureLabs",
+      "project": "samples/FailureLabs/FailureLabs.csproj",
+      "chapterSlug": "failure-labs",
+      "label": "Four production failures, each runnable broken and fixed"
+    },
+    {
+      "topic": "FailureLabs.VersionPair",
+      "path": "samples/FailureLabs.VersionPair",
+      "project": "samples/FailureLabs.VersionPair/VersionPairLab.csproj",
+      "chapterSlug": "failure-labs",
+      "label": "OpenAI / MEAI version-pair lab built under two pin sets"
+    },
+    {
+      "topic": "VerticalSliceVariant",
+      "path": "samples/VerticalSliceVariant",
+      "project": "samples/VerticalSliceVariant/VerticalSliceVariant.csproj",
+      "chapterSlug": "capstone",
+      "label": "The SmartDocs pipeline organized by feature folder instead of by layer"
+    }
+  ]
+}

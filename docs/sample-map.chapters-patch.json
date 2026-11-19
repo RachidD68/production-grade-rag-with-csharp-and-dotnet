@@ -1,0 +1,740 @@
+[
+  {
+    "op": "test",
+    "path": "/samples/HelloWorldRag/path",
+    "value": "samples/Ch01_HelloWorldRag"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/HelloWorldRag/path",
+    "value": "samples/HelloWorldRag"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/HelloWorldRag/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/SkToMafMigration/path",
+    "value": "samples/Ch02_SkToMafMigration"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/SkToMafMigration/path",
+    "value": "samples/SkToMafMigration"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/SkToMafMigration/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/MeasuredBaseline/path",
+    "value": null
+  },
+  {
+    "op": "replace",
+    "path": "/samples/MeasuredBaseline/path",
+    "value": "samples/MeasuredBaseline"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/MeasuredBaseline/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/EmbeddingBenchmarks/path",
+    "value": "samples/Ch03_EmbeddingBenchmarks"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/EmbeddingBenchmarks/path",
+    "value": "samples/EmbeddingBenchmarks"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/EmbeddingBenchmarks/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/ReliableIngestion/path",
+    "value": null
+  },
+  {
+    "op": "replace",
+    "path": "/samples/ReliableIngestion/path",
+    "value": "samples/ReliableIngestion"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/ReliableIngestion/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/ChunkingPlayground/path",
+    "value": "samples/Ch04_ChunkingPlayground"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/ChunkingPlayground/path",
+    "value": "samples/ChunkingPlayground"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/ChunkingPlayground/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/ContextualRetrievalDemo/path",
+    "value": null
+  },
+  {
+    "op": "replace",
+    "path": "/samples/ContextualRetrievalDemo/path",
+    "value": "samples/ContextualRetrievalDemo"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/ContextualRetrievalDemo/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/VectorDbComparison/path",
+    "value": "samples/Ch06_VectorDbComparison"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/VectorDbComparison/path",
+    "value": "samples/VectorDbComparison"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/VectorDbComparison/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/IndexingStrategies/path",
+    "value": "samples/Ch07_IndexingStrategies"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/IndexingStrategies/path",
+    "value": "samples/IndexingStrategies"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/IndexingStrategies/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/RetrieverEval/path",
+    "value": "samples/Ch08_RetrieverEval"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/RetrieverEval/path",
+    "value": "samples/RetrieverEval"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/RetrieverEval/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/RerankingEval/path",
+    "value": "samples/Ch09_RerankingEval"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/RerankingEval/path",
+    "value": "samples/RerankingEval"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/RerankingEval/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/AuthorizationBoundaries/path",
+    "value": null
+  },
+  {
+    "op": "replace",
+    "path": "/samples/AuthorizationBoundaries/path",
+    "value": "samples/AuthorizationBoundaries"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/AuthorizationBoundaries/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/AzureAiSearchAgent/path",
+    "value": "samples/Ch14_AzureAiSearchAgent"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/AzureAiSearchAgent/path",
+    "value": "samples/AzureAiSearchAgent"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/AzureAiSearchAgent/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/ChatMessageInjector/path",
+    "value": "samples/Ch15_ChatMessageInjector"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/ChatMessageInjector/path",
+    "value": "samples/ChatMessageInjector"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/ChatMessageInjector/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/VectorlessRetrieval/path",
+    "value": "samples/Ch16_VectorlessRetrieval"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/VectorlessRetrieval/path",
+    "value": "samples/VectorlessRetrieval"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/VectorlessRetrieval/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/LazyGraphRagDemo/path",
+    "value": "samples/Ch17_LazyGraphRagDemo"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/LazyGraphRagDemo/path",
+    "value": "samples/LazyGraphRagDemo"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/LazyGraphRagDemo/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/McpHttpServer/path",
+    "value": "samples/Ch18_McpHttpServer"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/McpHttpServer/path",
+    "value": "samples/McpHttpServer"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/McpHttpServer/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/McpServer/path",
+    "value": "samples/Ch18_McpServer"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/McpServer/path",
+    "value": "samples/McpServer"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/McpServer/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/MultiAgentOrchestration/path",
+    "value": "samples/Ch19_MultiAgentOrchestration"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/MultiAgentOrchestration/path",
+    "value": "samples/MultiAgentOrchestration"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/MultiAgentOrchestration/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/GroundTruthEval/path",
+    "value": "samples/Ch20_GroundTruthEval"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/GroundTruthEval/path",
+    "value": "samples/GroundTruthEval"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/GroundTruthEval/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/MeaiEvaluation/path",
+    "value": "samples/Ch20_MeaiEvaluation"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/MeaiEvaluation/path",
+    "value": "samples/MeaiEvaluation"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/MeaiEvaluation/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/SafetyEval/path",
+    "value": "samples/Ch20_SafetyEval"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/SafetyEval/path",
+    "value": "samples/SafetyEval"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/SafetyEval/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/AotMcpServer/path",
+    "value": "samples/Ch21_AotMcpServer"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/AotMcpServer/path",
+    "value": "samples/AotMcpServer"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/AotMcpServer/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/DriftAdapterMigration/path",
+    "value": "samples/Ch22_DriftAdapterMigration"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/DriftAdapterMigration/path",
+    "value": "samples/DriftAdapterMigration"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/DriftAdapterMigration/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/HumanInTheLoopApproval/path",
+    "value": "samples/Ch23_HumanInTheLoopApproval"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/HumanInTheLoopApproval/path",
+    "value": "samples/HumanInTheLoopApproval"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/HumanInTheLoopApproval/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/SecureAzureRag/path",
+    "value": "samples/Ch23_SecureAzureRag"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/SecureAzureRag/path",
+    "value": "samples/SecureAzureRag"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/SecureAzureRag/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/TrustByDesign/path",
+    "value": "samples/Ch24_TrustByDesign"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/TrustByDesign/path",
+    "value": "samples/TrustByDesign"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/TrustByDesign/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/samples/FailureLabs/path",
+    "value": null
+  },
+  {
+    "op": "replace",
+    "path": "/samples/FailureLabs/path",
+    "value": "samples/FailureLabs"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/FailureLabs/exists",
+    "value": true
+  },
+  {
+    "op": "add",
+    "path": "/samples/FailureLabs.VersionPair",
+    "value": {
+      "path": "samples/FailureLabs.VersionPair",
+      "chapter": "failure-labs",
+      "exists": true
+    }
+  },
+  {
+    "op": "test",
+    "path": "/samples/VerticalSliceVariant/path",
+    "value": "samples/Ch25_VerticalSliceVariant"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/VerticalSliceVariant/path",
+    "value": "samples/VerticalSliceVariant"
+  },
+  {
+    "op": "replace",
+    "path": "/samples/VerticalSliceVariant/exists",
+    "value": true
+  },
+  {
+    "op": "test",
+    "path": "/chapters/0/slug",
+    "value": "choosing-rag"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/0/samples",
+    "value": [
+      "HelloWorldRag"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/1/slug",
+    "value": "toolkit"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/1/samples",
+    "value": [
+      "SkToMafMigration"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/2/slug",
+    "value": "baseline"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/2/samples",
+    "value": [
+      "MeasuredBaseline"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/3/slug",
+    "value": "embeddings"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/3/samples",
+    "value": [
+      "EmbeddingBenchmarks"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/4/slug",
+    "value": "document-contracts"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/4/samples",
+    "value": [
+      "ReliableIngestion"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/5/slug",
+    "value": "chunking"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/5/samples",
+    "value": [
+      "ChunkingPlayground",
+      "ContextualRetrievalDemo"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/7/slug",
+    "value": "vector-indexes"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/7/samples",
+    "value": [
+      "VectorDbComparison"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/8/slug",
+    "value": "indexing"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/8/samples",
+    "value": [
+      "IndexingStrategies"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/9/slug",
+    "value": "hybrid-retrieval"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/9/samples",
+    "value": [
+      "RetrieverEval"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/10/slug",
+    "value": "reranking"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/10/samples",
+    "value": [
+      "RerankingEval"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/12/slug",
+    "value": "authorization"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/12/samples",
+    "value": [
+      "AuthorizationBoundaries"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/16/slug",
+    "value": "hybrid-backends"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/16/samples",
+    "value": [
+      "AzureAiSearchAgent"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/17/slug",
+    "value": "enhancements"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/17/samples",
+    "value": [
+      "ChatMessageInjector"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/18/slug",
+    "value": "vectorless"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/18/samples",
+    "value": [
+      "VectorlessRetrieval"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/19/slug",
+    "value": "graphrag"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/19/samples",
+    "value": [
+      "LazyGraphRagDemo"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/20/slug",
+    "value": "mcp"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/20/samples",
+    "value": [
+      "McpHttpServer",
+      "McpServer"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/21/slug",
+    "value": "agents"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/21/samples",
+    "value": [
+      "MultiAgentOrchestration"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/22/slug",
+    "value": "evaluation"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/22/samples",
+    "value": [
+      "GroundTruthEval",
+      "MeaiEvaluation",
+      "SafetyEval"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/23/slug",
+    "value": "performance"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/23/samples",
+    "value": [
+      "AotMcpServer"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/24/slug",
+    "value": "freshness"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/24/samples",
+    "value": [
+      "DriftAdapterMigration"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/25/slug",
+    "value": "security"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/25/samples",
+    "value": [
+      "HumanInTheLoopApproval",
+      "SecureAzureRag"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/26/slug",
+    "value": "governance"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/26/samples",
+    "value": [
+      "TrustByDesign"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/27/slug",
+    "value": "failure-labs"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/27/samples",
+    "value": [
+      "FailureLabs",
+      "FailureLabs.VersionPair"
+    ]
+  },
+  {
+    "op": "test",
+    "path": "/chapters/28/slug",
+    "value": "capstone"
+  },
+  {
+    "op": "replace",
+    "path": "/chapters/28/samples",
+    "value": [
+      "VerticalSliceVariant"
+    ]
+  }
+]
