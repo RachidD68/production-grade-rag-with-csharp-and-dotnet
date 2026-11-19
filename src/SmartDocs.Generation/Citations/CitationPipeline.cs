@@ -15,7 +15,8 @@ public sealed record GroundedAnswer(
 /// that were actually placed in the prompt, in prompt order, so <c>N</c> is the
 /// 1-based position in that list. Extraction only <em>parses</em>: every
 /// in-range marker comes back <see cref="CitationStatus.Unverified"/> with its
-/// evidence pin (chunk text SHA-256, offsets, provenance signature), and an
+/// evidence pin (chunk text SHA-256, offsets, provenance signature, and the
+/// tenant, document version and generation stamps of the row), and an
 /// out-of-range marker comes back <see cref="CitationStatus.InvalidMarker"/>.
 /// Support is decided afterwards by <see cref="VerifyAsync"/> with an
 /// <see cref="ICitationVerifier"/>. Pairs with
@@ -75,8 +76,12 @@ public sealed partial class CitationPipeline
                 ContentSha256: CitationEvidence.Sha256(chunk.Text),
                 StartCharOffset: chunk.StartCharOffset,
                 EndCharOffset: chunk.EndCharOffset,
-                DocumentVersion: null,
-                ProvenanceSignature: chunk.Provenance));
+                DocumentVersion: chunk.Metadata.DocumentVersion,
+                ProvenanceSignature: chunk.Provenance)
+            {
+                TenantId = chunk.Metadata.TenantId,
+                IndexGeneration = chunk.Metadata.IndexGeneration,
+            });
         }
         return citations;
     }

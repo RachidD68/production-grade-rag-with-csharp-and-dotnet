@@ -68,7 +68,8 @@ public static class CitationStatusLabels
 /// A chunk id alone is not evidence — positional ids such as
 /// <c>{DocumentId}#{ChunkIndex}</c> survive a re-ingest even when the text
 /// under them changes — so an auditor compares the pin, not the id, against the
-/// current chunk (<see cref="CitationEvidence.Check"/>).
+/// current chunk (<see cref="CitationEvidence.Check"/>). <see cref="Evidence"/>
+/// projects the pin as an <see cref="EvidenceIdentity"/>.
 /// </summary>
 public sealed record Citation
 {
@@ -82,7 +83,7 @@ public sealed record Citation
     /// <param name="ContentSha256">Lowercase hex SHA-256 of the chunk text that was in the prompt; null when not pinned.</param>
     /// <param name="StartCharOffset">Inclusive offset of the chunk in the parent document's content, as retrieved.</param>
     /// <param name="EndCharOffset">Exclusive offset of the chunk in the parent document's content, as retrieved.</param>
-    /// <param name="DocumentVersion">Version of the parent document, when the store exposes one (null until it does).</param>
+    /// <param name="DocumentVersion">Version of the parent document (<see cref="DocumentMetadata.DocumentVersion"/>); null for an unstamped row.</param>
     /// <param name="ProvenanceSignature">The chunk's ingest-time provenance signature, as retrieved (null when unsigned).</param>
     [JsonConstructor]
     public Citation(
@@ -168,11 +169,40 @@ public sealed record Citation
     /// <summary>Exclusive offset of the chunk in the parent document's content, as retrieved.</summary>
     public int? EndCharOffset { get; init; }
 
-    /// <summary>Parent document version, when the store exposes one. Null for now.</summary>
+    /// <summary>The parent document version (<see cref="DocumentMetadata.DocumentVersion"/>) of the cited row, as retrieved; null for an unstamped row.</summary>
     public string? DocumentVersion { get; init; }
 
     /// <summary>The chunk's provenance signature as retrieved (null when unsigned).</summary>
     public string? ProvenanceSignature { get; init; }
+
+    /// <summary>The cited row's owning tenant (<see cref="DocumentMetadata.TenantId"/>) as retrieved; null for an unstamped row.</summary>
+    public string? TenantId { get; init; }
+
+    /// <summary>The generation the cited row was written into (<see cref="DocumentMetadata.IndexGeneration"/>) as retrieved.</summary>
+    public string? IndexGeneration { get; init; }
+
+    /// <summary>
+    /// The evidence this citation pins, as an <see cref="EvidenceIdentity"/>: a
+    /// <em>projection</em> over <see cref="TenantId"/>, <see cref="DocumentId"/>,
+    /// <see cref="DocumentVersion"/>, <see cref="ContentSha256"/>, the offsets,
+    /// <see cref="ChunkId"/> and <see cref="IndexGeneration"/>. It is computed on every
+    /// access and never serialized, so there is one stored copy of each field and the
+    /// projection cannot disagree with them. Null when the citation carries no pin
+    /// (<see cref="ContentSha256"/> is null: a first-edition row or an invalid marker).
+    /// The locator holds the offsets only (missing offsets read as 0); the page, region
+    /// and section of the chunk's own <see cref="DocumentChunk.Locator"/> are not pinned.
+    /// </summary>
+    [JsonIgnore]
+    public EvidenceIdentity? Evidence => ContentSha256 is { } sha
+        ? new EvidenceIdentity(
+            TenantId,
+            DocumentId,
+            DocumentVersion,
+            sha,
+            new EvidenceLocator(StartCharOffset ?? 0, EndCharOffset ?? 0),
+            ChunkId,
+            IndexGeneration)
+        : null;
 
     /// <summary>The legacy upper-case label of <see cref="Status"/>, e.g. <c>"UNVERIFIED"</c>.</summary>
     public string Confidence => Status.ToLabel();
