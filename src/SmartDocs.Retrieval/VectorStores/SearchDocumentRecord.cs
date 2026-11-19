@@ -10,6 +10,12 @@ namespace SmartDocs.Retrieval.VectorStores;
 /// index fields are defined explicitly (not via <c>FieldBuilder</c>), so no
 /// SDK field attributes are needed here.
 /// </summary>
+/// <remarks>
+/// The <c>id</c> key is the URL-safe encoding of
+/// <see cref="SmartDocs.Core.Documents.StorageKey.ToPointKey"/>, so two tenants, or two
+/// versions of one chunk, are two documents. The stamps are nullable: a row written
+/// before the second edition carries none and keeps its first-edition key.
+/// </remarks>
 public sealed class SearchDocumentRecord
 {
     [JsonPropertyName("id")]
@@ -62,4 +68,45 @@ public sealed class SearchDocumentRecord
 
     [JsonPropertyName("title")]
     public string Title { get; set; } = string.Empty;
+
+    // ----- Second edition: row stamps (DocumentMetadata init properties) -----
+
+    [JsonPropertyName("tenant_id")]
+    public string? TenantId { get; set; }
+
+    [JsonPropertyName("access_group")]
+    public string? AccessGroup { get; set; }
+
+    [JsonPropertyName("document_version")]
+    public string? DocumentVersion { get; set; }
+
+    [JsonPropertyName("index_generation")]
+    public string? IndexGeneration { get; set; }
+
+    // ----- Second edition: evidence locator (DocumentChunk.Locator) -----
+    // All null when the chunk has no locator; the offsets are then the record's own.
+
+    [JsonPropertyName("locator_start_offset")]
+    public int? LocatorStartOffset { get; set; }
+
+    [JsonPropertyName("locator_end_offset")]
+    public int? LocatorEndOffset { get; set; }
+
+    [JsonPropertyName("page_number")]
+    public int? PageNumber { get; set; }
+
+    [JsonPropertyName("region_x")]
+    public double? RegionX { get; set; }
+
+    [JsonPropertyName("region_y")]
+    public double? RegionY { get; set; }
+
+    [JsonPropertyName("region_width")]
+    public double? RegionWidth { get; set; }
+
+    [JsonPropertyName("region_height")]
+    public double? RegionHeight { get; set; }
+
+    [JsonPropertyName("section_path")]
+    public string? SectionPath { get; set; }
 }
