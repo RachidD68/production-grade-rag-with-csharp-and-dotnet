@@ -377,3 +377,74 @@ dotnet run --project tools/SmartDocs.Reindex -c Release
 - **Endpoints rebound to `IRagPipeline`.** `/api/ask` + `/api/ask/stream` previously
   injected the concrete `RagPipeline`, which bypassed the decorator seam; switched to
   `IRagPipeline` so the budget governor (and any cache decorator) actually applies.
+
+## Second edition — Lot 3 contracts (2026-11-19)
+
+Branch `edition-2` at `024c21a` (waves 1 to 4 of the Lot 3 contracts
+integrated), checked on `lot3/w5-docs-adrs`. Windows 11, .NET SDK 11.0.100
+(`global.json` rolls forward; `LangVersion` 14). The contracts are recorded in
+`docs/decisions/0020-second-edition-contracts.md` and
+`docs/decisions/0021-index-generations-pinning-and-pointers.md`.
+
+### Commands and results
+
+```
+# 1. Build (warnings-as-errors)
+dotnet build RAG-in-DotNet.slnx -c Release -warnaserror
+#   => Build succeeded. 0 Warning(s) / 0 Error(s).
+
+# 2. Tests (no local services)
+dotnet test RAG-in-DotNet.slnx -c Release --no-build
+#   => SmartDocs.UnitTests        : Passed 1419, Skipped 1 (ONNX real model), Total 1420.
+#   => SmartDocs.SecurityTests    : Passed 73,   Total 73.
+#   => SmartDocs.EvalTests        : Passed 87,   Total 87.
+#   => SmartDocs.IntegrationTests : Passed 112,  Skipped 21, Total 133.
+#      Skipped = the RUN_*_INTEGRATION gates: Qdrant (9), Azure AI Search (9),
+#      PostgreSQL (1), Ollama (2).
+#   => 1691 passed, 22 skipped, 0 failed (1713 tests).
+
+# 3. Format
+dotnet format RAG-in-DotNet.slnx --verify-no-changes --severity warn
+#   => exit 0.
+
+# 4. The API, offline (OfflineDemo, Development)
+dotnet run --project src/SmartDocs.Api
+curl http://localhost:5232/health/composition
+#   => "composition": "OfflineDemo", 14 checks, all passed (12 configuration
+#      checks + vector-store + retriever "DenseRetriever (dense)."),
+#      "revocationSla": "<= 30 s (entitlement cache TTL)", "isValid": true.
+curl -X POST http://localhost:5232/api/ask -H "Content-Type: application/json" \
+     -d '{"question":"How many paid vacation days do employees get?"}'
+#   => answer cites hr-vacation#0; the citation carries tenantId "contoso-demo",
+#      indexGeneration "g-20261119-001", documentVersion, contentSha256 and
+#      offsets; the response carries requestId and indexGeneration.
+
+# 5. The new samples, offline, exit 0
+dotnet run --project samples/AuthorizationBoundaries     # exit 0
+dotnet run --project samples/ReliableIngestion           # exit 0
+dotnet run --project samples/MeasuredBaseline            # exit 0
+dotnet run --project samples/ContextualRetrievalDemo     # exit 0
+```
+
+### Observations
+
+- **AuthorizationBoundaries** prints each boundary call. Two tenants publish
+  `doc-1#0`; each sees only its own. Before the hosted-reranker stand-in, bob's
+  candidates are denied `WrongTenant`, `GroupNotGranted` and
+  `ClearanceExceeded`, and only `contoso/doc-1#0` is sent. After alice loses
+  `finance`, the budget source is still served at t+20 s (inside the 30 s TTL)
+  and denied at t+36 s; replaying her t+0 answer withholds the citation. The run
+  ends with `security incidents raised: 3 (tenant-leak-prevented)` and
+  `guard calls by boundary: VectorSearch 5, RetrievalCache 7, ExternalReranker 1, Citation 2`.
+- **ReliableIngestion** shows a same-bytes re-ingest as a no-op, a stale
+  sequence refused, a second writer refused (`one writer holds registry.lock`),
+  a lock-free read while the writer holds the lock, a refused publish on a stale
+  pointer, erasure re-applied before a rollback (`watermark 1`), and collect
+  refused for the active generation and inside the 24 h retention.
+- **MeasuredBaseline**: K=3 33/40 pass, K=5 34/40; the gate refuses K=3 against
+  K=5 (exit 2, K is part of the run identity) and passes K=5 against its re-run.
+- **ContextualRetrievalDemo**: passage Recall@5 0.500 → 0.792 → 0.875 → 0.917
+  over the four rungs (48 cases, offline proxy).
+- Starting the API DLL from the repository root (no `appsettings.json` in the
+  content root) fails the composition check, as designed:
+  `llm-provider: SmartDocs:Llm:Provider = 'Ollama' is not allowed by OfflineDemo; expected 'Offline'.`
