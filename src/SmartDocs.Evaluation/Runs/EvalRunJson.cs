@@ -7,8 +7,8 @@ namespace SmartDocs.Evaluation.Runs;
 
 /// <summary>
 /// The JSON form of an <see cref="EvalRunRecord"/>: the shape of the committed
-/// <c>eval-baseline.json</c> (reference). camelCase, enums as names, LF line
-/// endings. A file whose schema version is not
+/// <c>eval-baseline.json</c> (reference). camelCase, enums as names, null
+/// members omitted, LF line endings. A file whose schema version is not
 /// <see cref="EvalRunRecord.CurrentSchemaVersion"/> is refused before it is read.
 /// </summary>
 public static class EvalRunJson
@@ -47,6 +47,7 @@ internal sealed record EvalRunHeader(int SchemaVersion, EvalRunIdentity? Identit
 
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     UseStringEnumConverter = true,
     NewLine = "\n")]
 [JsonSerializable(typeof(EvalRunRecord))]

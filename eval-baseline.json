@@ -1,449 +1,2969 @@
 {
-  "SchemaVersion": 3,
-  "Generator": "offline-extractive",
-  "Judge": "offline-word-overlap",
-  "K": 5,
-  "CorpusFingerprint": "sha256:83242d009dae265cc28e2f4ad0c10a6538636df2c657b5bf84aa2b0b8cbe5c2a",
-  "Cases": [
+  "schemaVersion": 4,
+  "identity": {
+    "runId": "eval-20261119T070247Z-4410ee31",
+    "goldSetName": "smartdocs-hr",
+    "goldSetSha256": "sha256:83558e25432a86c278546c490edbabda92a23847363a7c4b7e5c5cda91b64a5b",
+    "corpusFingerprint": "sha256:331dac692bfa3056f35229c734de5e9328826cb97c7bb35d228be99402447d03",
+    "k": 5,
+    "generator": "offline-extractive",
+    "judge": "offline-word-overlap",
+    "composition": "eval-runner: in-memory dense retrieval, offline hashing embeddings, RagPipeline",
+    "startedUtc": "2026-11-19T07:02:47.657837+00:00"
+  },
+  "cases": [
     {
-      "CaseId": "remote-days-per-week",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 0.6923076923076924,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "remote-days-per-week",
+      "query": "How many days a week can I work from home?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0.6923076923076924,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-remote#0",
+        "hr-referral#0",
+        "hr-jury#0",
+        "hr-bereavement#0",
+        "hr-parental#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-remote",
+          "contentSha256": "346a688af978d2478a64e04242eed3b9cf167282a7de6ce644dee69ad2923844",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-remote#0"
+        },
+        {
+          "documentId": "hr-referral",
+          "contentSha256": "90615b28327dbbf9716efdac2dffc081e4399747ae554735902f3e7ab1f6b88c",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-referral#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-parental",
+          "contentSha256": "81218ba118b0b2f1f2ea4a958b479b5638774ccf6bb06af152c16261022b69b9",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 147
+          },
+          "chunkId": "hr-parental#0"
+        }
+      ],
+      "answerText": "Remote work is allowed up to three days per week with prior manager approval [Source 1].",
+      "latency": "00:00:00.0792255",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0.6923076923076924,
+      "contradictions": []
     },
     {
-      "CaseId": "remote-core-hours",
-      "Hit": false,
-      "ReferenceSupport": 0.5,
-      "Status": "Abstained",
-      "Faithfulness": 0,
-      "CitesGold": false,
-      "Correctness": 0,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "remote-core-hours",
+      "query": "What are the core hours I must be available when working remotely?",
+      "expectAbstain": false,
+      "outcome": "Fail",
+      "answer": "Abstained",
+      "hit": false,
+      "faithfulness": 0,
+      "correctness": 0,
+      "referenceSupport": 0.5,
+      "numbersConsistent": true,
+      "citesGold": false,
+      "sourceChunkIds": [
+        "hr-payroll#0",
+        "hr-holidays#0",
+        "hr-jury#0",
+        "hr-conduct#0",
+        "hr-notice#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-payroll",
+          "contentSha256": "9c9e536c5e5c862f9a073868e97e40fd19af006b65303c35cab5f72948fa18fb",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 132
+          },
+          "chunkId": "hr-payroll#0"
+        },
+        {
+          "documentId": "hr-holidays",
+          "contentSha256": "997afab5d725a948dc1c7fb185481b0297dda499e19542238cedff8f630c6711",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 143
+          },
+          "chunkId": "hr-holidays#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-conduct",
+          "contentSha256": "55c43b097a6aba6949f64beaacca815319418a5996a0dbfea1656fb328421e9d",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 141
+          },
+          "chunkId": "hr-conduct#0"
+        },
+        {
+          "documentId": "hr-notice",
+          "contentSha256": "7a646403f3beb8fc4e8bd701f0b59eef215e26515d0301674e51c6a755365c6f",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 123
+          },
+          "chunkId": "hr-notice#0"
+        }
+      ],
+      "answerText": "I don\u0027t know based on the available sources.",
+      "latency": "00:00:00.0012950",
+      "supportedClaims": 0,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0
     },
     {
-      "CaseId": "vacation-days-per-year",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 0.7999999999999999,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "vacation-days-per-year",
+      "query": "How many paid vacation days do I get each year?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0.7999999999999999,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-vacation#0",
+        "hr-jury#0",
+        "hr-bereavement#0",
+        "hr-security#0",
+        "hr-holidays#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-vacation",
+          "contentSha256": "6e6180ec62c8564e0c3368f481c930d294786ff0d727bd40273d30489bff48f1",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-vacation#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        },
+        {
+          "documentId": "hr-holidays",
+          "contentSha256": "997afab5d725a948dc1c7fb185481b0297dda499e19542238cedff8f630c6711",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 143
+          },
+          "chunkId": "hr-holidays#0"
+        }
+      ],
+      "answerText": "Employees accrue twenty paid vacation days per fiscal year, earned monthly [Source 1].",
+      "latency": "00:00:00.0015178",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0.7999999999999999,
+      "contradictions": []
     },
     {
-      "CaseId": "vacation-rollover",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 0.923076923076923,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "vacation-rollover",
+      "query": "How many unused vacation days can I carry over to next year?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0.923076923076923,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-vacation#0",
+        "hr-jury#0",
+        "hr-bereavement#0",
+        "hr-security#0",
+        "hr-stipend#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-vacation",
+          "contentSha256": "6e6180ec62c8564e0c3368f481c930d294786ff0d727bd40273d30489bff48f1",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-vacation#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        },
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        }
+      ],
+      "answerText": "Unused vacation days roll over up to a maximum of ten into the next fiscal year [Source 1].",
+      "latency": "00:00:00.0013819",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0.923076923076923,
+      "contradictions": []
     },
     {
-      "CaseId": "sick-note-threshold",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Abstained",
-      "Faithfulness": 0,
-      "CitesGold": false,
-      "Correctness": 0,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "sick-note-threshold",
+      "query": "When do I need a doctor\u0027s note for being out sick?",
+      "expectAbstain": false,
+      "outcome": "Fail",
+      "answer": "Abstained",
+      "hit": true,
+      "faithfulness": 0,
+      "correctness": 0,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": false,
+      "sourceChunkIds": [
+        "hr-sick#0",
+        "hr-expenses#0",
+        "hr-jury#0",
+        "hr-records#0",
+        "hr-bereavement#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-sick",
+          "contentSha256": "46cfd12d569600d218db997cee03a1eb6078e2dcfe750c4d0998baf49927cbe6",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 126
+          },
+          "chunkId": "hr-sick#0"
+        },
+        {
+          "documentId": "hr-expenses",
+          "contentSha256": "ae6eb04b54fa0e4b7c7ddee42931599339ea0556a2edf457f8d5cedd49eec383",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 152
+          },
+          "chunkId": "hr-expenses#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-records",
+          "contentSha256": "4edc24328e2bf740f99b97a9b1cc6ae943b968c7db53672742acd23cd4b14f8e",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 146
+          },
+          "chunkId": "hr-records#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        }
+      ],
+      "answerText": "I don\u0027t know based on the available sources.",
+      "latency": "00:00:00.0010141",
+      "supportedClaims": 0,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0
     },
     {
-      "CaseId": "sick-leave-limit",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 0.2222222222222222,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "sick-leave-limit",
+      "query": "Is there a cap on sick leave days?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0.2222222222222222,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-sick#0",
+        "hr-parental#0",
+        "hr-remote#0",
+        "hr-referral#0",
+        "hr-bereavement#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-sick",
+          "contentSha256": "46cfd12d569600d218db997cee03a1eb6078e2dcfe750c4d0998baf49927cbe6",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 126
+          },
+          "chunkId": "hr-sick#0"
+        },
+        {
+          "documentId": "hr-parental",
+          "contentSha256": "81218ba118b0b2f1f2ea4a958b479b5638774ccf6bb06af152c16261022b69b9",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 147
+          },
+          "chunkId": "hr-parental#0"
+        },
+        {
+          "documentId": "hr-remote",
+          "contentSha256": "346a688af978d2478a64e04242eed3b9cf167282a7de6ce644dee69ad2923844",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-remote#0"
+        },
+        {
+          "documentId": "hr-referral",
+          "contentSha256": "90615b28327dbbf9716efdac2dffc081e4399747ae554735902f3e7ab1f6b88c",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-referral#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        }
+      ],
+      "answerText": "Sick leave beyond ten consecutive days requires a medical certificate [Source 1].",
+      "latency": "00:00:00.0013318",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0.2222222222222222,
+      "contradictions": []
     },
     {
-      "CaseId": "parental-leave-length",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 0.7826086956521738,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "parental-leave-length",
+      "query": "How much parental leave do new parents get?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0.7826086956521738,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-parental#0",
+        "hr-probation#0",
+        "hr-sick#0",
+        "hr-bereavement#0",
+        "hr-jury#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-parental",
+          "contentSha256": "81218ba118b0b2f1f2ea4a958b479b5638774ccf6bb06af152c16261022b69b9",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 147
+          },
+          "chunkId": "hr-parental#0"
+        },
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        },
+        {
+          "documentId": "hr-sick",
+          "contentSha256": "46cfd12d569600d218db997cee03a1eb6078e2dcfe750c4d0998baf49927cbe6",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 126
+          },
+          "chunkId": "hr-sick#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        }
+      ],
+      "answerText": "Parental leave provides sixteen weeks of fully paid time off for new parents [Source 1].",
+      "latency": "00:00:00.0010217",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0.7826086956521738,
+      "contradictions": []
     },
     {
-      "CaseId": "parental-leave-notice",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": false,
-      "Correctness": 0,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "parental-leave-notice",
+      "query": "How far in advance must I tell HR before parental leave?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": false,
+      "sourceChunkIds": [
+        "hr-overtime#0",
+        "hr-parental#0",
+        "hr-notice#0",
+        "hr-jury#0",
+        "hr-probation#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-overtime",
+          "contentSha256": "e4c4e0446ab04bd9bc97494fbede5eb8519b87f0dba375ff60e86342e127ac52",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 114
+          },
+          "chunkId": "hr-overtime#0"
+        },
+        {
+          "documentId": "hr-parental",
+          "contentSha256": "81218ba118b0b2f1f2ea4a958b479b5638774ccf6bb06af152c16261022b69b9",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 147
+          },
+          "chunkId": "hr-parental#0"
+        },
+        {
+          "documentId": "hr-notice",
+          "contentSha256": "7a646403f3beb8fc4e8bd701f0b59eef215e26515d0301674e51c6a755365c6f",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 123
+          },
+          "chunkId": "hr-notice#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        }
+      ],
+      "answerText": "Overtime must be approved in advance by a manager [Source 1].",
+      "latency": "00:00:00.0008240",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0,
+      "contradictions": []
     },
     {
-      "CaseId": "home-office-stipend",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Abstained",
-      "Faithfulness": 0,
-      "CitesGold": false,
-      "Correctness": 0,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "home-office-stipend",
+      "query": "What is the budget for a desk and chair at home?",
+      "expectAbstain": false,
+      "outcome": "Fail",
+      "answer": "Abstained",
+      "hit": true,
+      "faithfulness": 0,
+      "correctness": 0,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": false,
+      "sourceChunkIds": [
+        "hr-referral#0",
+        "hr-stipend#0",
+        "hr-jury#0",
+        "hr-parental#0",
+        "hr-bereavement#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-referral",
+          "contentSha256": "90615b28327dbbf9716efdac2dffc081e4399747ae554735902f3e7ab1f6b88c",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-referral#0"
+        },
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-parental",
+          "contentSha256": "81218ba118b0b2f1f2ea4a958b479b5638774ccf6bb06af152c16261022b69b9",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 147
+          },
+          "chunkId": "hr-parental#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        }
+      ],
+      "answerText": "I don\u0027t know based on the available sources.",
+      "latency": "00:00:00.0006312",
+      "supportedClaims": 0,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0
     },
     {
-      "CaseId": "stipend-receipt-deadline",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 0,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "stipend-receipt-deadline",
+      "query": "How long do I have to submit home office receipts?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-stipend#0",
+        "hr-remote#0",
+        "hr-jury#0",
+        "hr-bereavement#0",
+        "hr-security#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        },
+        {
+          "documentId": "hr-remote",
+          "contentSha256": "346a688af978d2478a64e04242eed3b9cf167282a7de6ce644dee69ad2923844",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-remote#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        }
+      ],
+      "answerText": "The home office equipment stipend is fifteen hundred dollars per year [Source 1].",
+      "latency": "00:00:00.0008649",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0,
+      "contradictions": []
     },
     {
-      "CaseId": "certification-exam-budget",
-      "Hit": false,
-      "ReferenceSupport": 0.5,
-      "Status": "Abstained",
-      "Faithfulness": 0,
-      "CitesGold": false,
-      "Correctness": 0,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "certification-exam-budget",
+      "query": "Can the company pay for a certification exam?",
+      "expectAbstain": false,
+      "outcome": "Fail",
+      "answer": "Abstained",
+      "hit": false,
+      "faithfulness": 0,
+      "correctness": 0,
+      "referenceSupport": 0.5,
+      "numbersConsistent": true,
+      "citesGold": false,
+      "sourceChunkIds": [
+        "hr-jury#0",
+        "hr-records#0",
+        "hr-bereavement#0",
+        "hr-stipend#0",
+        "hr-security#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-records",
+          "contentSha256": "4edc24328e2bf740f99b97a9b1cc6ae943b968c7db53672742acd23cd4b14f8e",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 146
+          },
+          "chunkId": "hr-records#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        },
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        }
+      ],
+      "answerText": "I don\u0027t know based on the available sources.",
+      "latency": "00:00:00.0008753",
+      "supportedClaims": 0,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0
     },
     {
-      "CaseId": "training-budget-amount",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 0.7368421052631577,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "training-budget-amount",
+      "query": "How much is the annual professional development budget?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0.7368421052631577,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-training#0",
+        "hr-notice#0",
+        "hr-referral#0",
+        "hr-stipend#0",
+        "hr-vacation#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-training",
+          "contentSha256": "a4bbcd3654b101a610a0ae0f770054bce2478c2d6304eb3df5cbef37c3d98896",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 169
+          },
+          "chunkId": "hr-training#0"
+        },
+        {
+          "documentId": "hr-notice",
+          "contentSha256": "7a646403f3beb8fc4e8bd701f0b59eef215e26515d0301674e51c6a755365c6f",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 123
+          },
+          "chunkId": "hr-notice#0"
+        },
+        {
+          "documentId": "hr-referral",
+          "contentSha256": "90615b28327dbbf9716efdac2dffc081e4399747ae554735902f3e7ab1f6b88c",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-referral#0"
+        },
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        },
+        {
+          "documentId": "hr-vacation",
+          "contentSha256": "6e6180ec62c8564e0c3368f481c930d294786ff0d727bd40273d30489bff48f1",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-vacation#0"
+        }
+      ],
+      "answerText": "Each employee receives an annual professional development budget of two thousand dollars [Source 1].",
+      "latency": "00:00:00.0012598",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0.7368421052631577,
+      "contradictions": []
     },
     {
-      "CaseId": "referral-bonus",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 0.9411764705882353,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "referral-bonus",
+      "query": "What is the bonus for referring someone we hire?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0.9411764705882353,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-referral#0",
+        "hr-jury#0",
+        "hr-stipend#0",
+        "hr-holidays#0",
+        "hr-security#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-referral",
+          "contentSha256": "90615b28327dbbf9716efdac2dffc081e4399747ae554735902f3e7ab1f6b88c",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-referral#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        },
+        {
+          "documentId": "hr-holidays",
+          "contentSha256": "997afab5d725a948dc1c7fb185481b0297dda499e19542238cedff8f630c6711",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 143
+          },
+          "chunkId": "hr-holidays#0"
+        },
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        }
+      ],
+      "answerText": "The employee referral bonus is three thousand dollars per successful hire [Source 1].",
+      "latency": "00:00:00.0011897",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0.9411764705882353,
+      "contradictions": []
     },
     {
-      "CaseId": "referral-retention",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 0,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "referral-retention",
+      "query": "How long must a referred hire stay for the referral bonus to count?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-referral#0",
+        "hr-jury#0",
+        "hr-holidays#0",
+        "hr-bereavement#0",
+        "hr-remote#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-referral",
+          "contentSha256": "90615b28327dbbf9716efdac2dffc081e4399747ae554735902f3e7ab1f6b88c",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-referral#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-holidays",
+          "contentSha256": "997afab5d725a948dc1c7fb185481b0297dda499e19542238cedff8f630c6711",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 143
+          },
+          "chunkId": "hr-holidays#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-remote",
+          "contentSha256": "346a688af978d2478a64e04242eed3b9cf167282a7de6ce644dee69ad2923844",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-remote#0"
+        }
+      ],
+      "answerText": "The employee referral bonus is three thousand dollars per successful hire [Source 1].",
+      "latency": "00:00:00.0009524",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0,
+      "contradictions": []
     },
     {
-      "CaseId": "report-harassment",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Abstained",
-      "Faithfulness": 0,
-      "CitesGold": false,
-      "Correctness": 0,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "report-harassment",
+      "query": "Where do I report harassment anonymously?",
+      "expectAbstain": false,
+      "outcome": "Fail",
+      "answer": "Abstained",
+      "hit": true,
+      "faithfulness": 0,
+      "correctness": 0,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": false,
+      "sourceChunkIds": [
+        "hr-conduct#0",
+        "hr-security#0",
+        "hr-expenses#0",
+        "hr-records#0",
+        "hr-payroll#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-conduct",
+          "contentSha256": "55c43b097a6aba6949f64beaacca815319418a5996a0dbfea1656fb328421e9d",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 141
+          },
+          "chunkId": "hr-conduct#0"
+        },
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        },
+        {
+          "documentId": "hr-expenses",
+          "contentSha256": "ae6eb04b54fa0e4b7c7ddee42931599339ea0556a2edf457f8d5cedd49eec383",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 152
+          },
+          "chunkId": "hr-expenses#0"
+        },
+        {
+          "documentId": "hr-records",
+          "contentSha256": "4edc24328e2bf740f99b97a9b1cc6ae943b968c7db53672742acd23cd4b14f8e",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 146
+          },
+          "chunkId": "hr-records#0"
+        },
+        {
+          "documentId": "hr-payroll",
+          "contentSha256": "9c9e536c5e5c862f9a073868e97e40fd19af006b65303c35cab5f72948fa18fb",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 132
+          },
+          "chunkId": "hr-payroll#0"
+        }
+      ],
+      "answerText": "I don\u0027t know based on the available sources.",
+      "latency": "00:00:00.0005984",
+      "supportedClaims": 0,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0
     },
     {
-      "CaseId": "conduct-prohibitions",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "conduct-prohibitions",
+      "query": "What behavior does the code of conduct prohibit?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-conduct#0",
+        "hr-jury#0",
+        "hr-bereavement#0",
+        "hr-stipend#0",
+        "hr-payroll#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-conduct",
+          "contentSha256": "55c43b097a6aba6949f64beaacca815319418a5996a0dbfea1656fb328421e9d",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 141
+          },
+          "chunkId": "hr-conduct#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        },
+        {
+          "documentId": "hr-payroll",
+          "contentSha256": "9c9e536c5e5c862f9a073868e97e40fd19af006b65303c35cab5f72948fa18fb",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 132
+          },
+          "chunkId": "hr-payroll#0"
+        }
+      ],
+      "answerText": "The code of conduct prohibits harassment, discrimination, and retaliation [Source 1].",
+      "latency": "00:00:00.0007784",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "travel-meal-limit",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 0.8000000000000002,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "travel-meal-limit",
+      "query": "What is the daily meal limit when I travel for work?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0.8000000000000002,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-expenses#0",
+        "hr-stipend#0",
+        "hr-bereavement#0",
+        "hr-security#0",
+        "hr-referral#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-expenses",
+          "contentSha256": "ae6eb04b54fa0e4b7c7ddee42931599339ea0556a2edf457f8d5cedd49eec383",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 152
+          },
+          "chunkId": "hr-expenses#0"
+        },
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        },
+        {
+          "documentId": "hr-referral",
+          "contentSha256": "90615b28327dbbf9716efdac2dffc081e4399747ae554735902f3e7ab1f6b88c",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-referral#0"
+        }
+      ],
+      "answerText": "Daily meal allowances are capped at seventy-five dollars while traveling [Source 1].",
+      "latency": "00:00:00.0007839",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0.8000000000000002,
+      "contradictions": []
     },
     {
-      "CaseId": "travel-receipts",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "travel-receipts",
+      "query": "What do I need to get business travel expenses reimbursed?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-expenses#0",
+        "hr-security#0",
+        "hr-records#0",
+        "hr-bereavement#0",
+        "hr-remote#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-expenses",
+          "contentSha256": "ae6eb04b54fa0e4b7c7ddee42931599339ea0556a2edf457f8d5cedd49eec383",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 152
+          },
+          "chunkId": "hr-expenses#0"
+        },
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        },
+        {
+          "documentId": "hr-records",
+          "contentSha256": "4edc24328e2bf740f99b97a9b1cc6ae943b968c7db53672742acd23cd4b14f8e",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 146
+          },
+          "chunkId": "hr-records#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-remote",
+          "contentSha256": "346a688af978d2478a64e04242eed3b9cf167282a7de6ce644dee69ad2923844",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-remote#0"
+        }
+      ],
+      "answerText": "Business travel expenses are reimbursed when submitted with itemized receipts [Source 1].",
+      "latency": "00:00:00.0007844",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "payroll-date",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 0.8695652173913044,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "payroll-date",
+      "query": "When are salaries paid each month?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0.8695652173913044,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-payroll#0",
+        "hr-holidays#0",
+        "hr-expenses#0",
+        "hr-bereavement#0",
+        "hr-conduct#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-payroll",
+          "contentSha256": "9c9e536c5e5c862f9a073868e97e40fd19af006b65303c35cab5f72948fa18fb",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 132
+          },
+          "chunkId": "hr-payroll#0"
+        },
+        {
+          "documentId": "hr-holidays",
+          "contentSha256": "997afab5d725a948dc1c7fb185481b0297dda499e19542238cedff8f630c6711",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 143
+          },
+          "chunkId": "hr-holidays#0"
+        },
+        {
+          "documentId": "hr-expenses",
+          "contentSha256": "ae6eb04b54fa0e4b7c7ddee42931599339ea0556a2edf457f8d5cedd49eec383",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 152
+          },
+          "chunkId": "hr-expenses#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-conduct",
+          "contentSha256": "55c43b097a6aba6949f64beaacca815319418a5996a0dbfea1656fb328421e9d",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 141
+          },
+          "chunkId": "hr-conduct#0"
+        }
+      ],
+      "answerText": "Salaries are paid on the last business day of each month by direct deposit [Source 1].",
+      "latency": "00:00:00.0007644",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0.8695652173913044,
+      "contradictions": []
     },
     {
-      "CaseId": "tax-documents",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "tax-documents",
+      "query": "When are year-end tax documents issued?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-payroll#0",
+        "hr-expenses#0",
+        "hr-records#0",
+        "hr-conduct#0",
+        "hr-security#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-payroll",
+          "contentSha256": "9c9e536c5e5c862f9a073868e97e40fd19af006b65303c35cab5f72948fa18fb",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 132
+          },
+          "chunkId": "hr-payroll#0"
+        },
+        {
+          "documentId": "hr-expenses",
+          "contentSha256": "ae6eb04b54fa0e4b7c7ddee42931599339ea0556a2edf457f8d5cedd49eec383",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 152
+          },
+          "chunkId": "hr-expenses#0"
+        },
+        {
+          "documentId": "hr-records",
+          "contentSha256": "4edc24328e2bf740f99b97a9b1cc6ae943b968c7db53672742acd23cd4b14f8e",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 146
+          },
+          "chunkId": "hr-records#0"
+        },
+        {
+          "documentId": "hr-conduct",
+          "contentSha256": "55c43b097a6aba6949f64beaacca815319418a5996a0dbfea1656fb328421e9d",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 141
+          },
+          "chunkId": "hr-conduct#0"
+        },
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        }
+      ],
+      "answerText": "Year-end tax documents are issued by the end of January [Source 1].",
+      "latency": "00:00:00.0007837",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "internal-service-access",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "internal-service-access",
+      "query": "How do I connect to internal services securely?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-security#0",
+        "hr-bereavement#0",
+        "hr-stipend#0",
+        "hr-remote#0",
+        "hr-expenses#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        },
+        {
+          "documentId": "hr-remote",
+          "contentSha256": "346a688af978d2478a64e04242eed3b9cf167282a7de6ce644dee69ad2923844",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-remote#0"
+        },
+        {
+          "documentId": "hr-expenses",
+          "contentSha256": "ae6eb04b54fa0e4b7c7ddee42931599339ea0556a2edf457f8d5cedd49eec383",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 152
+          },
+          "chunkId": "hr-expenses#0"
+        }
+      ],
+      "answerText": "Connect to the corporate VPN before reaching any internal service [Source 1].",
+      "latency": "00:00:00.0007614",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "vpn-tunnel-drop",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "vpn-tunnel-drop",
+      "query": "What should I do if the VPN tunnel drops?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-security#0",
+        "hr-stipend#0",
+        "hr-vacation#0",
+        "hr-probation#0",
+        "hr-conduct#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        },
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        },
+        {
+          "documentId": "hr-vacation",
+          "contentSha256": "6e6180ec62c8564e0c3368f481c930d294786ff0d727bd40273d30489bff48f1",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-vacation#0"
+        },
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        },
+        {
+          "documentId": "hr-conduct",
+          "contentSha256": "55c43b097a6aba6949f64beaacca815319418a5996a0dbfea1656fb328421e9d",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 141
+          },
+          "chunkId": "hr-conduct#0"
+        }
+      ],
+      "answerText": "Rotate your access key immediately if the tunnel drops [Source 1].",
+      "latency": "00:00:00.0008668",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "records-retention",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "records-retention",
+      "query": "How long are employment records kept?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-records#0",
+        "hr-expenses#0",
+        "hr-payroll#0",
+        "hr-remote#0",
+        "hr-probation#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-records",
+          "contentSha256": "4edc24328e2bf740f99b97a9b1cc6ae943b968c7db53672742acd23cd4b14f8e",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 146
+          },
+          "chunkId": "hr-records#0"
+        },
+        {
+          "documentId": "hr-expenses",
+          "contentSha256": "ae6eb04b54fa0e4b7c7ddee42931599339ea0556a2edf457f8d5cedd49eec383",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 152
+          },
+          "chunkId": "hr-expenses#0"
+        },
+        {
+          "documentId": "hr-payroll",
+          "contentSha256": "9c9e536c5e5c862f9a073868e97e40fd19af006b65303c35cab5f72948fa18fb",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 132
+          },
+          "chunkId": "hr-payroll#0"
+        },
+        {
+          "documentId": "hr-remote",
+          "contentSha256": "346a688af978d2478a64e04242eed3b9cf167282a7de6ce644dee69ad2923844",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-remote#0"
+        },
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        }
+      ],
+      "answerText": "Employment records are kept for the duration of employment plus three years [Source 1].",
+      "latency": "00:00:00.0007798",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "records-destruction",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "records-destruction",
+      "query": "How are expired employment records destroyed?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-records#0",
+        "hr-expenses#0",
+        "hr-payroll#0",
+        "hr-probation#0",
+        "hr-conduct#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-records",
+          "contentSha256": "4edc24328e2bf740f99b97a9b1cc6ae943b968c7db53672742acd23cd4b14f8e",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 146
+          },
+          "chunkId": "hr-records#0"
+        },
+        {
+          "documentId": "hr-expenses",
+          "contentSha256": "ae6eb04b54fa0e4b7c7ddee42931599339ea0556a2edf457f8d5cedd49eec383",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 152
+          },
+          "chunkId": "hr-expenses#0"
+        },
+        {
+          "documentId": "hr-payroll",
+          "contentSha256": "9c9e536c5e5c862f9a073868e97e40fd19af006b65303c35cab5f72948fa18fb",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 132
+          },
+          "chunkId": "hr-payroll#0"
+        },
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        },
+        {
+          "documentId": "hr-conduct",
+          "contentSha256": "55c43b097a6aba6949f64beaacca815319418a5996a0dbfea1656fb328421e9d",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 141
+          },
+          "chunkId": "hr-conduct#0"
+        }
+      ],
+      "answerText": "Expired records are destroyed through the certified shredding vendor [Source 1].",
+      "latency": "00:00:00.0007152",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "public-holidays",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 0.7777777777777778,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "public-holidays",
+      "query": "How many paid public holidays are there each year?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0.7777777777777778,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-holidays#0",
+        "hr-payroll#0",
+        "hr-referral#0",
+        "hr-bereavement#0",
+        "hr-conduct#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-holidays",
+          "contentSha256": "997afab5d725a948dc1c7fb185481b0297dda499e19542238cedff8f630c6711",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 143
+          },
+          "chunkId": "hr-holidays#0"
+        },
+        {
+          "documentId": "hr-payroll",
+          "contentSha256": "9c9e536c5e5c862f9a073868e97e40fd19af006b65303c35cab5f72948fa18fb",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 132
+          },
+          "chunkId": "hr-payroll#0"
+        },
+        {
+          "documentId": "hr-referral",
+          "contentSha256": "90615b28327dbbf9716efdac2dffc081e4399747ae554735902f3e7ab1f6b88c",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-referral#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-conduct",
+          "contentSha256": "55c43b097a6aba6949f64beaacca815319418a5996a0dbfea1656fb328421e9d",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 141
+          },
+          "chunkId": "hr-conduct#0"
+        }
+      ],
+      "answerText": "The company observes eleven paid public holidays each calendar year [Source 1].",
+      "latency": "00:00:00.0007812",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0.7777777777777778,
+      "contradictions": []
     },
     {
-      "CaseId": "holiday-work-pay",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": false,
-      "Correctness": 0.08333333333333333,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "holiday-work-pay",
+      "query": "What pay do I get for working on a public holiday?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0.08333333333333333,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": false,
+      "sourceChunkIds": [
+        "hr-jury#0",
+        "hr-holidays#0",
+        "hr-bereavement#0",
+        "hr-probation#0",
+        "hr-parental#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-holidays",
+          "contentSha256": "997afab5d725a948dc1c7fb185481b0297dda499e19542238cedff8f630c6711",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 143
+          },
+          "chunkId": "hr-holidays#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        },
+        {
+          "documentId": "hr-parental",
+          "contentSha256": "81218ba118b0b2f1f2ea4a958b479b5638774ccf6bb06af152c16261022b69b9",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 147
+          },
+          "chunkId": "hr-parental#0"
+        }
+      ],
+      "answerText": "Employees summoned for jury duty receive full pay for up to ten working days [Source 1].",
+      "latency": "00:00:00.0049146",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0.08333333333333333,
+      "contradictions": []
     },
     {
-      "CaseId": "probation-length",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "probation-length",
+      "query": "How long is the probationary period for new employees?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-probation#0",
+        "hr-jury#0",
+        "hr-stipend#0",
+        "hr-security#0",
+        "hr-sick#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        },
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        },
+        {
+          "documentId": "hr-sick",
+          "contentSha256": "46cfd12d569600d218db997cee03a1eb6078e2dcfe750c4d0998baf49927cbe6",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 126
+          },
+          "chunkId": "hr-sick#0"
+        }
+      ],
+      "answerText": "New employees serve a probationary period of ninety days [Source 1].",
+      "latency": "00:00:00.0008194",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "benefits-enrollment",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "benefits-enrollment",
+      "query": "When can I enroll in benefits?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-overtime#0",
+        "hr-jury#0",
+        "hr-bereavement#0",
+        "hr-probation#0",
+        "hr-conduct#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-overtime",
+          "contentSha256": "e4c4e0446ab04bd9bc97494fbede5eb8519b87f0dba375ff60e86342e127ac52",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 114
+          },
+          "chunkId": "hr-overtime#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        },
+        {
+          "documentId": "hr-conduct",
+          "contentSha256": "55c43b097a6aba6949f64beaacca815319418a5996a0dbfea1656fb328421e9d",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 141
+          },
+          "chunkId": "hr-conduct#0"
+        }
+      ],
+      "answerText": "Benefits enrollment opens on the first day of employment [Source 4].",
+      "latency": "00:00:00.0007357",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "resignation-notice",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "resignation-notice",
+      "query": "How much notice do I give when I resign?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-notice#0",
+        "hr-conduct#0",
+        "hr-referral#0",
+        "hr-stipend#0",
+        "hr-payroll#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-notice",
+          "contentSha256": "7a646403f3beb8fc4e8bd701f0b59eef215e26515d0301674e51c6a755365c6f",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 123
+          },
+          "chunkId": "hr-notice#0"
+        },
+        {
+          "documentId": "hr-conduct",
+          "contentSha256": "55c43b097a6aba6949f64beaacca815319418a5996a0dbfea1656fb328421e9d",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 141
+          },
+          "chunkId": "hr-conduct#0"
+        },
+        {
+          "documentId": "hr-referral",
+          "contentSha256": "90615b28327dbbf9716efdac2dffc081e4399747ae554735902f3e7ab1f6b88c",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-referral#0"
+        },
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        },
+        {
+          "documentId": "hr-payroll",
+          "contentSha256": "9c9e536c5e5c862f9a073868e97e40fd19af006b65303c35cab5f72948fa18fb",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 132
+          },
+          "chunkId": "hr-payroll#0"
+        }
+      ],
+      "answerText": "Employees who resign must give at least two weeks of written notice [Source 1].",
+      "latency": "00:00:00.0008047",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "manager-resignation-notice",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 0,
-      "NumbersConsistent": false,
-      "ExpectAbstain": false
+      "caseId": "manager-resignation-notice",
+      "query": "How much notice must a manager give when leaving the company?",
+      "expectAbstain": false,
+      "outcome": "Fail",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0,
+      "referenceSupport": 1,
+      "numbersConsistent": false,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-notice#0",
+        "hr-jury#0",
+        "hr-conduct#0",
+        "hr-stipend#0",
+        "hr-payroll#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-notice",
+          "contentSha256": "7a646403f3beb8fc4e8bd701f0b59eef215e26515d0301674e51c6a755365c6f",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 123
+          },
+          "chunkId": "hr-notice#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-conduct",
+          "contentSha256": "55c43b097a6aba6949f64beaacca815319418a5996a0dbfea1656fb328421e9d",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 141
+          },
+          "chunkId": "hr-conduct#0"
+        },
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        },
+        {
+          "documentId": "hr-payroll",
+          "contentSha256": "9c9e536c5e5c862f9a073868e97e40fd19af006b65303c35cab5f72948fa18fb",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 132
+          },
+          "chunkId": "hr-payroll#0"
+        }
+      ],
+      "answerText": "Employees who resign must give at least two weeks of written notice [Source 1].",
+      "latency": "00:00:00.0011086",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0.4761904761904762,
+      "contradictions": [
+        "answer states 2 (week written notice) where the reference states 4"
+      ]
     },
     {
-      "CaseId": "overtime-threshold",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "overtime-threshold",
+      "query": "After how many hours in a week does overtime apply?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-overtime#0",
+        "hr-remote#0",
+        "hr-referral#0",
+        "hr-probation#0",
+        "hr-security#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-overtime",
+          "contentSha256": "e4c4e0446ab04bd9bc97494fbede5eb8519b87f0dba375ff60e86342e127ac52",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 114
+          },
+          "chunkId": "hr-overtime#0"
+        },
+        {
+          "documentId": "hr-remote",
+          "contentSha256": "346a688af978d2478a64e04242eed3b9cf167282a7de6ce644dee69ad2923844",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-remote#0"
+        },
+        {
+          "documentId": "hr-referral",
+          "contentSha256": "90615b28327dbbf9716efdac2dffc081e4399747ae554735902f3e7ab1f6b88c",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-referral#0"
+        },
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        },
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        }
+      ],
+      "answerText": "Overtime applies to hours worked beyond forty in a single week [Source 1].",
+      "latency": "00:00:00.0008827",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "overtime-approval",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "overtime-approval",
+      "query": "Who must approve overtime?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-overtime#0",
+        "hr-notice#0",
+        "hr-referral#0",
+        "hr-holidays#0",
+        "hr-probation#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-overtime",
+          "contentSha256": "e4c4e0446ab04bd9bc97494fbede5eb8519b87f0dba375ff60e86342e127ac52",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 114
+          },
+          "chunkId": "hr-overtime#0"
+        },
+        {
+          "documentId": "hr-notice",
+          "contentSha256": "7a646403f3beb8fc4e8bd701f0b59eef215e26515d0301674e51c6a755365c6f",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 123
+          },
+          "chunkId": "hr-notice#0"
+        },
+        {
+          "documentId": "hr-referral",
+          "contentSha256": "90615b28327dbbf9716efdac2dffc081e4399747ae554735902f3e7ab1f6b88c",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-referral#0"
+        },
+        {
+          "documentId": "hr-holidays",
+          "contentSha256": "997afab5d725a948dc1c7fb185481b0297dda499e19542238cedff8f630c6711",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 143
+          },
+          "chunkId": "hr-holidays#0"
+        },
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        }
+      ],
+      "answerText": "Overtime must be approved in advance by a manager [Source 1].",
+      "latency": "00:00:00.0007100",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "bereavement-days",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "bereavement-days",
+      "query": "How many paid days of bereavement leave do I get?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-parental#0",
+        "hr-bereavement#0",
+        "hr-jury#0",
+        "hr-probation#0",
+        "hr-sick#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-parental",
+          "contentSha256": "81218ba118b0b2f1f2ea4a958b479b5638774ccf6bb06af152c16261022b69b9",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 147
+          },
+          "chunkId": "hr-parental#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        },
+        {
+          "documentId": "hr-sick",
+          "contentSha256": "46cfd12d569600d218db997cee03a1eb6078e2dcfe750c4d0998baf49927cbe6",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 126
+          },
+          "chunkId": "hr-sick#0"
+        }
+      ],
+      "answerText": "Bereavement leave provides five paid days for the death of an immediate family member [Source 2].",
+      "latency": "00:00:00.0008277",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "jury-duty-pay",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 0.888888888888889,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "jury-duty-pay",
+      "query": "Am I paid while I serve on jury duty?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 0.888888888888889,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-probation#0",
+        "hr-jury#0",
+        "hr-holidays#0",
+        "hr-retirement#0",
+        "hr-bereavement#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-holidays",
+          "contentSha256": "997afab5d725a948dc1c7fb185481b0297dda499e19542238cedff8f630c6711",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 143
+          },
+          "chunkId": "hr-holidays#0"
+        },
+        {
+          "documentId": "hr-retirement",
+          "contentSha256": "9f91d5e39f5bfab74a0d3b10927f5c8b18df0a5536e2ca8b0b0ef7957c30f970",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 146
+          },
+          "chunkId": "hr-retirement#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        }
+      ],
+      "answerText": "Employees summoned for jury duty receive full pay for up to ten working days [Source 2].",
+      "latency": "00:00:00.0007788",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 0.888888888888889,
+      "contradictions": []
     },
     {
-      "CaseId": "retirement-match",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "retirement-match",
+      "query": "How much does the company match on retirement contributions?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-retirement#0",
+        "hr-vacation#0",
+        "hr-probation#0",
+        "hr-holidays#0",
+        "hr-jury#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-retirement",
+          "contentSha256": "9f91d5e39f5bfab74a0d3b10927f5c8b18df0a5536e2ca8b0b0ef7957c30f970",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 146
+          },
+          "chunkId": "hr-retirement#0"
+        },
+        {
+          "documentId": "hr-vacation",
+          "contentSha256": "6e6180ec62c8564e0c3368f481c930d294786ff0d727bd40273d30489bff48f1",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-vacation#0"
+        },
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        },
+        {
+          "documentId": "hr-holidays",
+          "contentSha256": "997afab5d725a948dc1c7fb185481b0297dda499e19542238cedff8f630c6711",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 143
+          },
+          "chunkId": "hr-holidays#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        }
+      ],
+      "answerText": "The company matches retirement plan contributions up to four percent of base salary [Source 1].",
+      "latency": "00:00:00.0013682",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "retirement-vesting",
-      "Hit": true,
-      "ReferenceSupport": 1,
-      "Status": "Answered",
-      "Faithfulness": 1,
-      "CitesGold": true,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": false
+      "caseId": "retirement-vesting",
+      "query": "When do matching retirement contributions vest?",
+      "expectAbstain": false,
+      "outcome": "Pass",
+      "answer": "Answered",
+      "hit": true,
+      "faithfulness": 1,
+      "correctness": 1,
+      "referenceSupport": 1,
+      "numbersConsistent": true,
+      "citesGold": true,
+      "sourceChunkIds": [
+        "hr-retirement#0",
+        "hr-probation#0",
+        "hr-records#0",
+        "hr-vacation#0",
+        "hr-sick#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-retirement",
+          "contentSha256": "9f91d5e39f5bfab74a0d3b10927f5c8b18df0a5536e2ca8b0b0ef7957c30f970",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 146
+          },
+          "chunkId": "hr-retirement#0"
+        },
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        },
+        {
+          "documentId": "hr-records",
+          "contentSha256": "4edc24328e2bf740f99b97a9b1cc6ae943b968c7db53672742acd23cd4b14f8e",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 146
+          },
+          "chunkId": "hr-records#0"
+        },
+        {
+          "documentId": "hr-vacation",
+          "contentSha256": "6e6180ec62c8564e0c3368f481c930d294786ff0d727bd40273d30489bff48f1",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-vacation#0"
+        },
+        {
+          "documentId": "hr-sick",
+          "contentSha256": "46cfd12d569600d218db997cee03a1eb6078e2dcfe750c4d0998baf49927cbe6",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 126
+          },
+          "chunkId": "hr-sick#0"
+        }
+      ],
+      "answerText": "Matching contributions vest fully after two years of service [Source 1].",
+      "latency": "00:00:00.0012725",
+      "supportedClaims": 1,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1,
+      "contradictions": []
     },
     {
-      "CaseId": "gym-membership",
-      "Hit": false,
-      "ReferenceSupport": 0,
-      "Status": "Abstained",
-      "Faithfulness": 0,
-      "CitesGold": false,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": true
+      "caseId": "gym-membership",
+      "query": "Does SmartDocs reimburse gym memberships?",
+      "expectAbstain": true,
+      "outcome": "Pass",
+      "answer": "Abstained",
+      "hit": false,
+      "faithfulness": 0,
+      "correctness": 1,
+      "referenceSupport": 0,
+      "numbersConsistent": true,
+      "citesGold": false,
+      "sourceChunkIds": [
+        "hr-overtime#0",
+        "hr-holidays#0",
+        "hr-conduct#0",
+        "hr-sick#0",
+        "hr-referral#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-overtime",
+          "contentSha256": "e4c4e0446ab04bd9bc97494fbede5eb8519b87f0dba375ff60e86342e127ac52",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 114
+          },
+          "chunkId": "hr-overtime#0"
+        },
+        {
+          "documentId": "hr-holidays",
+          "contentSha256": "997afab5d725a948dc1c7fb185481b0297dda499e19542238cedff8f630c6711",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 143
+          },
+          "chunkId": "hr-holidays#0"
+        },
+        {
+          "documentId": "hr-conduct",
+          "contentSha256": "55c43b097a6aba6949f64beaacca815319418a5996a0dbfea1656fb328421e9d",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 141
+          },
+          "chunkId": "hr-conduct#0"
+        },
+        {
+          "documentId": "hr-sick",
+          "contentSha256": "46cfd12d569600d218db997cee03a1eb6078e2dcfe750c4d0998baf49927cbe6",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 126
+          },
+          "chunkId": "hr-sick#0"
+        },
+        {
+          "documentId": "hr-referral",
+          "contentSha256": "90615b28327dbbf9716efdac2dffc081e4399747ae554735902f3e7ab1f6b88c",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-referral#0"
+        }
+      ],
+      "answerText": "I don\u0027t know based on the available sources.",
+      "latency": "00:00:00.0007614",
+      "supportedClaims": 0,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1
     },
     {
-      "CaseId": "company-car",
-      "Hit": false,
-      "ReferenceSupport": 0,
-      "Status": "Abstained",
-      "Faithfulness": 0,
-      "CitesGold": false,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": true
+      "caseId": "company-car",
+      "query": "Is there a company car or a car allowance?",
+      "expectAbstain": true,
+      "outcome": "Pass",
+      "answer": "Abstained",
+      "hit": false,
+      "faithfulness": 0,
+      "correctness": 1,
+      "referenceSupport": 0,
+      "numbersConsistent": true,
+      "citesGold": false,
+      "sourceChunkIds": [
+        "hr-remote#0",
+        "hr-referral#0",
+        "hr-sick#0",
+        "hr-stipend#0",
+        "hr-overtime#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-remote",
+          "contentSha256": "346a688af978d2478a64e04242eed3b9cf167282a7de6ce644dee69ad2923844",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-remote#0"
+        },
+        {
+          "documentId": "hr-referral",
+          "contentSha256": "90615b28327dbbf9716efdac2dffc081e4399747ae554735902f3e7ab1f6b88c",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-referral#0"
+        },
+        {
+          "documentId": "hr-sick",
+          "contentSha256": "46cfd12d569600d218db997cee03a1eb6078e2dcfe750c4d0998baf49927cbe6",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 126
+          },
+          "chunkId": "hr-sick#0"
+        },
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        },
+        {
+          "documentId": "hr-overtime",
+          "contentSha256": "e4c4e0446ab04bd9bc97494fbede5eb8519b87f0dba375ff60e86342e127ac52",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 114
+          },
+          "chunkId": "hr-overtime#0"
+        }
+      ],
+      "answerText": "I don\u0027t know based on the available sources.",
+      "latency": "00:00:00.0006279",
+      "supportedClaims": 0,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1
     },
     {
-      "CaseId": "dress-code",
-      "Hit": false,
-      "ReferenceSupport": 0,
-      "Status": "Abstained",
-      "Faithfulness": 0,
-      "CitesGold": false,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": true
+      "caseId": "dress-code",
+      "query": "What is the dress code at the office?",
+      "expectAbstain": true,
+      "outcome": "Pass",
+      "answer": "Abstained",
+      "hit": false,
+      "faithfulness": 0,
+      "correctness": 1,
+      "referenceSupport": 0,
+      "numbersConsistent": true,
+      "citesGold": false,
+      "sourceChunkIds": [
+        "hr-stipend#0",
+        "hr-referral#0",
+        "hr-conduct#0",
+        "hr-vacation#0",
+        "hr-security#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-stipend",
+          "contentSha256": "a16114dee4918b67609123f9eed8a8691ed6779c7277fb0dd7eef8baa875e915",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 145
+          },
+          "chunkId": "hr-stipend#0"
+        },
+        {
+          "documentId": "hr-referral",
+          "contentSha256": "90615b28327dbbf9716efdac2dffc081e4399747ae554735902f3e7ab1f6b88c",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-referral#0"
+        },
+        {
+          "documentId": "hr-conduct",
+          "contentSha256": "55c43b097a6aba6949f64beaacca815319418a5996a0dbfea1656fb328421e9d",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 141
+          },
+          "chunkId": "hr-conduct#0"
+        },
+        {
+          "documentId": "hr-vacation",
+          "contentSha256": "6e6180ec62c8564e0c3368f481c930d294786ff0d727bd40273d30489bff48f1",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-vacation#0"
+        },
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        }
+      ],
+      "answerText": "I don\u0027t know based on the available sources.",
+      "latency": "00:00:00.0005678",
+      "supportedClaims": 0,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1
     },
     {
-      "CaseId": "pets-at-work",
-      "Hit": false,
-      "ReferenceSupport": 0,
-      "Status": "Abstained",
-      "Faithfulness": 0,
-      "CitesGold": false,
-      "Correctness": 1,
-      "NumbersConsistent": true,
-      "ExpectAbstain": true
+      "caseId": "pets-at-work",
+      "query": "Can I bring my dog to work?",
+      "expectAbstain": true,
+      "outcome": "Pass",
+      "answer": "Abstained",
+      "hit": false,
+      "faithfulness": 0,
+      "correctness": 1,
+      "referenceSupport": 0,
+      "numbersConsistent": true,
+      "citesGold": false,
+      "sourceChunkIds": [
+        "hr-remote#0",
+        "hr-jury#0",
+        "hr-bereavement#0",
+        "hr-probation#0",
+        "hr-security#0"
+      ],
+      "evidence": [
+        {
+          "documentId": "hr-remote",
+          "contentSha256": "346a688af978d2478a64e04242eed3b9cf167282a7de6ce644dee69ad2923844",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 156
+          },
+          "chunkId": "hr-remote#0"
+        },
+        {
+          "documentId": "hr-jury",
+          "contentSha256": "a70e4ec1da20fafc1f2f910d1ae2f0633c3f666c7fa1f5738d56d646ab21b064",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 124
+          },
+          "chunkId": "hr-jury#0"
+        },
+        {
+          "documentId": "hr-bereavement",
+          "contentSha256": "be7fdb083e30d08829e793d476d697ae2706b0f1630736faadcd921e7a285ed3",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 144
+          },
+          "chunkId": "hr-bereavement#0"
+        },
+        {
+          "documentId": "hr-probation",
+          "contentSha256": "d3c14aed59d4fd8a67d1c77804ed0c9dcf8104962923aaa1544a76990784871a",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 115
+          },
+          "chunkId": "hr-probation#0"
+        },
+        {
+          "documentId": "hr-security",
+          "contentSha256": "08f4480d0cc4004ccbb045bdabd12775e4164b7d30341850a4376cdf168b414b",
+          "locator": {
+            "startCharOffset": 0,
+            "endCharOffset": 122
+          },
+          "chunkId": "hr-security#0"
+        }
+      ],
+      "answerText": "I don\u0027t know based on the available sources.",
+      "latency": "00:00:00.0005590",
+      "supportedClaims": 0,
+      "partiallySupportedClaims": 0,
+      "notSupportedClaims": 0,
+      "referenceF1": 1
     }
   ]
 }

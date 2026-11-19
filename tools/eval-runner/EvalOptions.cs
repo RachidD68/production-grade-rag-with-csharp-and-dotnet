@@ -1,4 +1,5 @@
 using System.Globalization;
+using SmartDocs.Evaluation.Runs;
 
 namespace RagInDotNet.Tools.EvalRunner;
 
@@ -36,6 +37,9 @@ internal sealed record EvalOptions
 
     public string? ReportPath { get; init; }
 
+    /// <summary>Write the run as JSON Lines (schema 4: identity, then one case per line) to this path.</summary>
+    public string? RecordPath { get; init; }
+
     /// <summary>The eval-set <c>.jsonl</c> to run; its manifest sits beside it. Defaults to the bundled smartdocs-hr set.</summary>
     public string? EvalSetPath { get; init; }
 
@@ -65,6 +69,7 @@ internal sealed record EvalOptions
           --bootstrap-baseline             if the baseline file is missing, write it from this run and pass
           --write-baseline <file>          save this run as a baseline
           --report <file>                  save per-case answers, sources and verdicts as JSON
+          --record <file.jsonl>            write the run record as JSON Lines while it runs (schema 4)
           --eval-set <file.jsonl>          the gold set to run (default: the bundled smartdocs-hr.jsonl);
                                            <name>.manifest.json beside it must match, or the run exits 2
           --write-manifest                 write the eval set's manifest from the file as it is now, then exit
@@ -74,7 +79,7 @@ internal sealed record EvalOptions
           --max-correctness-drop <x>       tolerated mean reference-correctness drop (default 0.03)
           --recall-threshold <x>           deprecated alias of --max-hit-rate-drop
           --faithfulness-threshold <x>     deprecated alias of --max-faithfulness-drop
-        Exit codes: 0 pass, 1 gate blocked, 2 invalid arguments or baseline.
+        Exit codes: 0 pass, 1 gate blocked, 2 invalid arguments or baseline, a case in one run only, or a judge error.
         """;
 
     public static bool TryParse(string[] args, out EvalOptions options, out string? error)
@@ -130,6 +135,9 @@ internal sealed record EvalOptions
                 case "--report":
                     options = options with { ReportPath = value };
                     break;
+                case "--record":
+                    options = options with { RecordPath = value };
+                    break;
                 case "--eval-set":
                     options = options with { EvalSetPath = value };
                     break;
@@ -172,7 +180,7 @@ internal sealed record EvalOptions
     }
 
     private static bool IsKnownValueOption(string arg) => arg is "--generator" or "--judge" or "--config"
-        or "--baseline" or "--write-baseline" or "--report" or "--eval-set" or "--max-hit-rate-drop" or "--recall-threshold"
+        or "--baseline" or "--write-baseline" or "--report" or "--record" or "--eval-set" or "--max-hit-rate-drop" or "--recall-threshold"
         or "--max-faithfulness-drop" or "--faithfulness-threshold" or "--max-answer-rate-drop"
         or "--max-correctness-drop";
 

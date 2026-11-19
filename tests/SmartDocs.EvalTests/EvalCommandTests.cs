@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RagInDotNet.Tools.EvalRunner;
+using SmartDocs.Evaluation.Runs;
 using static SmartDocs.EvalTests.TestSupport;
 
 namespace SmartDocs.EvalTests;
@@ -85,7 +86,7 @@ public sealed class EvalCommandTests
             new EvalOptions { Gate = true, BaselinePath = CommittedBaseline() },
             OfflineWithGenerator(new FixedAnswerClient(string.Empty)));
 
-        Assert.All(report.Cases, c => Assert.Equal(AnswerStatus.Empty, c.Status));
+        Assert.All(report.Cases, c => Assert.Equal(AnswerKind.Empty, c.Answer));
         Assert.Equal(0.0, report.AnswerRate);
         Assert.Equal(0.0, report.MeanFaithfulness);
         Assert.Equal(ExitCodes.Block, code);
@@ -103,7 +104,7 @@ public sealed class EvalCommandTests
 
         Assert.All(report.Cases, c =>
         {
-            Assert.Equal(AnswerStatus.Failed, c.Status);
+            Assert.Equal(AnswerKind.Failed, c.Answer);
             Assert.Contains("503", c.Error, StringComparison.Ordinal);
         });
         Assert.Equal(ExitCodes.Block, code);
@@ -153,7 +154,7 @@ public sealed class EvalCommandTests
         var (code, output, _) = await RunAsync(new EvalOptions { Gate = true, BaselinePath = path });
 
         Assert.Equal(ExitCodes.Invalid, code);
-        Assert.Contains("schema version 2 is not 3", output, StringComparison.Ordinal);
+        Assert.Contains("schema version 2 is not 4", output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -180,7 +181,7 @@ public sealed class EvalCommandTests
         Assert.Equal(
             ["certification-exam-budget", "remote-core-hours"],
             report.Answerable.Where(c => !c.Hit).Select(c => c.CaseId).Order(StringComparer.Ordinal));
-        Assert.All(report.Cases.Where(c => c.Answered), c => Assert.Contains("[Source ", c.Answer, StringComparison.Ordinal));
+        Assert.All(report.Cases.Where(c => c.Answer == AnswerKind.Answered), c => Assert.Contains("[Source ", c.AnswerText, StringComparison.Ordinal));
         Assert.InRange(report.Retrieval.NdcgAtK, 0.0, 1.0);
         Assert.Equal(4, report.Retrieval.UnscoredQueries);
     }
@@ -194,7 +195,7 @@ public sealed class EvalCommandTests
             report.Unanswerable.Select(c => c.CaseId).Order(StringComparer.Ordinal));
         Assert.All(report.Unanswerable, c =>
         {
-            Assert.Equal(AnswerStatus.Abstained, c.Status);
+            Assert.Equal(AnswerKind.Abstained, c.Answer);
             Assert.Equal(1.0, c.Correctness);
         });
         Assert.Equal(1.0, report.AbstentionAccuracy);
@@ -252,8 +253,101 @@ public sealed class EvalCommandTests
         using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(path));
         var first = doc.RootElement.GetProperty("Cases")[0];
         Assert.Equal("remote-days-per-week", first.GetProperty("CaseId").GetString());
-        Assert.False(string.IsNullOrWhiteSpace(first.GetProperty("Answer").GetString()));
+        Assert.False(string.IsNullOrWhiteSpace(first.GetProperty("AnswerText").GetString()));
         Assert.True(first.GetProperty("SourceChunkIds").GetArrayLength() > 0);
-        Assert.Equal("Answered", first.GetProperty("Status").GetString());
+        Assert.Equal("Answered", first.GetProperty("Answer").GetString());
+        Assert.Equal("Pass", first.GetProperty("Outcome").GetString());
+        Assert.Equal(first.GetProperty("SourceChunkIds").GetArrayLength(), first.GetProperty("Evidence").GetArrayLength());
+        Assert.Equal(4, doc.RootElement.GetProperty("SchemaVersion").GetInt32());
+    }
+
+    [Fact]
+    public async Task The_committed_baseline_is_schema_4_and_matches_a_fresh_offline_run()
+    {
+        var baseline = EvalRunJson.Deserialize(await File.ReadAllTextAsync(CommittedBaseline()));
+        var run = (await EvalHarness.RunAsync(EvalClients.Offline())).Record;
+
+        Assert.Equal(EvalRunRecord.CurrentSchemaVersion, baseline.SchemaVersion);
+        Assert.Equal(run.Identity with { RunId = "", StartedUtc = default }, baseline.Identity with { RunId = "", StartedUtc = default });
+        Assert.Equal(run.Cases.Select(c => (c.CaseId, c.Hit, c.Answer, c.Outcome, c.Faithfulness, c.Correctness, c.NumbersConsistent)),
+            baseline.Cases.Select(c => (c.CaseId, c.Hit, c.Answer, c.Outcome, c.Faithfulness, c.Correctness, c.NumbersConsistent)));
+        Assert.Equal(run.Cases.SelectMany(c => c.Evidence), baseline.Cases.SelectMany(c => c.Evidence));
+    }
+
+    [Fact]
+    public async Task A_schema_3_baseline_is_refused_with_the_re_record_path()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("v3.json");
+        await File.WriteAllTextAsync(path,
+            """{ "SchemaVersion": 3, "Generator": "offline-extractive", "Judge": "offline-word-overlap", "K": 5, "CorpusFingerprint": "sha256:x", "Cases": [ { "CaseId": "a", "Hit": true, "ReferenceSupport": 1, "Status": "Answered", "Faithfulness": 1, "CitesGold": true, "Correctness": 1, "NumbersConsistent": true, "ExpectAbstain": false } ] }""");
+
+        var (code, output, _) = await RunAsync(new EvalOptions { Gate = true, BaselinePath = path });
+
+        Assert.Equal(ExitCodes.Invalid, code);
+        Assert.Contains("schema version 3 is not 4", output, StringComparison.Ordinal);
+        Assert.Contains("Re-record the baseline with --write-baseline after reviewing the change.", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_record_option_writes_a_jsonl_run_that_reads_back_as_the_baseline_form()
+    {
+        using var dir = new TempDir();
+        var record = dir.File("eval-run.jsonl");
+        var baseline = dir.File("baseline.json");
+
+        var (code, output, _) = await RunAsync(new EvalOptions { RecordPath = record, WriteBaselinePath = baseline });
+        var fromJsonl = await JsonlEvalRunReader.ReadAsync(record);
+        var fromJson = EvalRunJson.Deserialize(await File.ReadAllTextAsync(baseline));
+
+        Assert.Equal(ExitCodes.Pass, code);
+        Assert.Contains($"Wrote run record to {record}", output, StringComparison.Ordinal);
+        Assert.Equal(41, (await File.ReadAllLinesAsync(record)).Length); // header + 40 cases
+        Assert.Equal(fromJson.Identity, fromJsonl.Identity);
+        Assert.Equal(fromJson.Cases.Select(c => (c.CaseId, c.Outcome, c.Faithfulness)), fromJsonl.Cases.Select(c => (c.CaseId, c.Outcome, c.Faithfulness)));
+        Assert.Equal(GateVerdict.Pass, PairedGate.Evaluate(PairedComparer.Compare(fromJson, fromJsonl), new GateThresholds()).ExitCode);
+    }
+
+    [Fact]
+    public async Task A_judge_that_throws_turns_answered_cases_into_judge_errors_and_the_gate_refuses()
+    {
+        var clients = OfflineWithJudge(new ThrowingClient());
+        var report = await EvalHarness.RunAsync(clients);
+        var (code, output, _) = await RunAsync(new EvalOptions { Gate = true, BaselinePath = CommittedBaseline() }, clients);
+
+        var answered = report.Cases.Where(c => c.Answer == AnswerKind.Answered && !c.ExpectAbstain).ToList();
+        Assert.NotEmpty(answered);
+        Assert.All(answered, c =>
+        {
+            Assert.Equal(CaseOutcome.JudgeError, c.Outcome);
+            Assert.Contains("503", c.JudgeError, StringComparison.Ordinal);
+        });
+        Assert.Equal(ExitCodes.Invalid, code);
+        Assert.Contains("judge error(s)", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("GATE: PASS", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_unparsable_judge_verdict_is_a_judge_error_not_half_credit()
+    {
+        var report = await EvalHarness.RunAsync(OfflineWithJudge(new FixedAnswerClient("Looks fine to me")));
+
+        Assert.All(report.Cases.Where(c => c.Answer == AnswerKind.Answered && !c.ExpectAbstain), c =>
+        {
+            Assert.Equal(CaseOutcome.JudgeError, c.Outcome);
+            Assert.Contains("FormatException", c.JudgeError, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task Every_case_records_one_evidence_identity_per_source()
+    {
+        var report = await EvalHarness.RunAsync(EvalClients.Offline());
+
+        Assert.All(report.Cases.Where(c => c.Answer != AnswerKind.Failed), c =>
+        {
+            Assert.Equal(c.SourceChunkIds, c.Evidence.Select(e => e.ChunkId));
+            Assert.All(c.Evidence, e => Assert.Equal(64, e.ContentSha256.Length));
+        });
     }
 }

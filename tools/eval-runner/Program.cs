@@ -14,16 +14,21 @@
 //      (empty answers, refusals and errors count as unanswered), faithfulness,
 //      correctness, and whether the answer cites a gold document.
 //
-// Retrieval is always the offline bag-of-words dense retriever. The generator and
-// the faithfulness judge are selectable:
-//   --generator offline     deterministic extractive fake (no model, no key) — CI
+// Retrieval is always the offline dense retriever over SmartDocs.Core's
+// HashingEmbeddingGenerator. The generator and the faithfulness judge are selectable:
+//   --generator offline     SmartDocs.Core's OfflineExtractiveChatClient (no model, no key) — CI
 //   --generator configured  the IChatClient AddSmartDocsCore registers from the
 //                           SmartDocs:Llm configuration (env vars / --config file)
 //   --judge offline|configured   word-overlap stand-in, or the configured model
 //
-// With --gate (or --baseline) it compares the run case by case against a
-// baseline keyed by case id, and fails closed: a missing, mismatched or
-// malformed baseline exits 2. See EvalGate for the blocking rules.
+// Every case is recorded as a SmartDocs.Evaluation.Runs.EvalCaseRecord with an
+// outcome (pass, fail, unscored, judge error); --record <file.jsonl> writes the
+// run as JSON Lines while it happens.
+//
+// With --gate (or --baseline) it compares the run case by case against a schema 4
+// baseline keyed by case id (PairedComparer + PairedGate), and fails closed: a
+// missing, mismatched or malformed baseline, a case in only one of the two runs,
+// or a judge error exits 2. A regression exits 1.
 //
 // Report only:            dotnet run --project tools/eval-runner -c Release
 // PR / deploy gate:       dotnet run --project tools/eval-runner -c Release -- --gate

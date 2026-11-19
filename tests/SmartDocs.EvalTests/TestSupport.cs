@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 using RagInDotNet.Tools.EvalRunner;
-using SmartDocs.Evaluation;
+using SmartDocs.Core.Offline;
+using SmartDocs.Evaluation.Runs;
 
 namespace SmartDocs.EvalTests;
 
@@ -43,25 +44,36 @@ internal static class TestSupport
         }
     }
 
-    public static CaseResult Case(
+    public static EvalCaseRecord Case(
         string id,
         bool hit = true,
-        AnswerStatus status = AnswerStatus.Answered,
+        AnswerKind answer = AnswerKind.Answered,
         double faithfulness = 1.0,
-        double? correctness = null) =>
-        new(id, "q-" + id, hit, ReferenceSupport: 1.0, status,
-            Answer: status == AnswerStatus.Answered ? "An answer [Source 1]." : string.Empty,
-            SourceChunkIds: ["doc#0"], faithfulness,
-            SupportedClaims: 1, PartiallySupportedClaims: 0, NotSupportedClaims: 0, CitesGold: hit,
-            Correctness: correctness ?? (status == AnswerStatus.Answered ? 1.0 : 0.0),
-            ReferenceF1: correctness ?? (status == AnswerStatus.Answered ? 1.0 : 0.0),
-            NumbersConsistent: true);
+        double? correctness = null,
+        CaseOutcome? outcome = null,
+        bool numbersConsistent = true) =>
+        new(id, "q-" + id, ExpectAbstain: false,
+            outcome ?? (answer == AnswerKind.Answered && numbersConsistent && faithfulness >= 0.8 ? CaseOutcome.Pass : CaseOutcome.Fail),
+            answer, hit, faithfulness,
+            Correctness: correctness ?? (answer == AnswerKind.Answered ? 1.0 : 0.0),
+            ReferenceSupport: 1.0, numbersConsistent, CitesGold: hit,
+            SourceChunkIds: ["doc#0"], Evidence: [],
+            AnswerText: answer == AnswerKind.Answered ? "An answer [Source 1]." : string.Empty,
+            JudgeError: outcome == CaseOutcome.JudgeError ? "FormatException: unparsable verdict" : null,
+            Error: null, Latency: TimeSpan.Zero)
+        {
+            SupportedClaims = 1,
+            ReferenceF1 = correctness ?? (answer == AnswerKind.Answered ? 1.0 : 0.0),
+        };
 
-    public static EvalRunReport Report(IReadOnlyList<CaseResult> cases, string generator = "offline-extractive") =>
-        new(generator, "offline-word-overlap", K: 5, CorpusFingerprint: "sha256:test", ChunkCount: cases.Count,
-            new RetrievalMetrics(1, 0.2, 1, 1, 5, cases.Count), cases);
+    public static EvalRunRecord Report(IReadOnlyList<EvalCaseRecord> cases, string generator = "offline-extractive") =>
+        new(EvalRunRecord.CurrentSchemaVersion,
+            new EvalRunIdentity("run-test", "smartdocs-hr", "sha256:gold", "sha256:test", K: 5, generator,
+                "offline-word-overlap", "test", IndexGeneration: null, PromptTemplateVersion: null,
+                new DateTimeOffset(2026, 11, 19, 0, 0, 0, TimeSpan.Zero)),
+            cases);
 
-    public static IReadOnlyList<CaseResult> Cases(int count, Func<int, CaseResult> make) =>
+    public static IReadOnlyList<EvalCaseRecord> Cases(int count, Func<int, EvalCaseRecord> make) =>
         [.. Enumerable.Range(0, count).Select(make)];
 
     /// <summary>A generator that always returns the same text — an empty string simulates an outage.</summary>
@@ -135,7 +147,7 @@ internal static class TestSupport
             ["hundred"] = "thousand",
         };
 
-        private readonly OfflineExtractiveGenerator _inner = new();
+        private readonly OfflineExtractiveChatClient _inner = new();
 
         public static string Corrupt(string answer) => System.Text.RegularExpressions.Regex.Replace(
             answer,
@@ -159,6 +171,9 @@ internal static class TestSupport
 
         public void Dispose() => _inner.Dispose();
     }
+
+    /// <summary>Offline generator with a substitute judge, keeping the offline judge's recorded name.</summary>
+    public static EvalClients OfflineWithJudge(IChatClient judge) => EvalClients.Offline() with { Judge = judge };
 
     /// <summary>Offline judge with a substitute generator, keeping the offline generator's recorded name.</summary>
     public static EvalClients OfflineWithGenerator(IChatClient generator) =>

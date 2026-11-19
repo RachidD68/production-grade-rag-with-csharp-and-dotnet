@@ -69,9 +69,12 @@ jobs:
   # Runs the 40-case SmartDocs HR gold set (data/eval-sets/smartdocs-hr.jsonl,
   # pinned by its manifest) through retrieval and the RagPipeline
   # with the deterministic offline generator and judge (no model, no key), then
-  # compares it case by case with the committed eval-baseline.json. It fails
-  # closed: a missing, mismatched or malformed baseline fails the job (exit 2),
-  # a regression blocks it (exit 1). After an intended change, re-record the
+  # compares it case by case with the committed eval-baseline.json (schema 4).
+  # It fails closed: a missing, mismatched or malformed baseline, a case in only
+  # one of the two runs, or a judge error fails the job (exit 2); a regression
+  # blocks it (exit 1). The per-case report (eval-report.json) and the run
+  # record (eval-run.jsonl, one case per line) are uploaded either way.
+  # After an intended change, re-record the
   # baseline with `dotnet run --project tools/eval-runner -c Release --
   # --write-baseline eval-baseline.json` and commit it with the change.
   eval-gate:
@@ -88,10 +91,18 @@ jobs:
           --gate
           --generator offline
           --report eval-report.json
+          --record eval-run.jsonl
       - name: Upload eval report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: eval-report
           path: eval-report.json
+          if-no-files-found: ignore
+      - name: Upload eval run record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-run
+          path: eval-run.jsonl
           if-no-files-found: ignore

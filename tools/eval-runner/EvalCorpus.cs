@@ -30,9 +30,8 @@ internal sealed record EvalCase(string Id, GoldenItem Gold, string ReferenceAnsw
 /// single-chunk policy documents, deterministic and self-contained. The gold
 /// set is data, not code: <c>data/eval-sets/smartdocs-hr.jsonl</c> and its
 /// manifest (see <see cref="EvalSetLoader"/>). <see cref="CorpusFingerprint"/>
-/// hashes the corpus alone (the manifest records it); <see cref="Fingerprint"/>
-/// hashes corpus, cases and K together (the baseline records it), so a baseline
-/// recorded on different data is rejected.
+/// hashes the corpus; the manifest and every run identity record it, next to the
+/// gold-set file hash and K, so a baseline recorded on different data is refused.
 /// </summary>
 internal static class EvalCorpus
 {
@@ -125,29 +124,6 @@ internal static class EvalCorpus
         ArgumentNullException.ThrowIfNull(chunks);
         var canonical = new StringBuilder();
         AppendChunks(canonical, chunks);
-        return Sha256(canonical.ToString());
-    }
-
-    /// <summary>
-    /// A SHA-256 over everything that determines a run's numbers: every chunk
-    /// (id, document id, text), every case (id, query, gold ids, reference
-    /// answer) and <see cref="K"/>. Tags are labels only and are not hashed.
-    /// A baseline whose fingerprint differs was recorded on different data and
-    /// cannot be compared case by case.
-    /// </summary>
-    public static string Fingerprint(IReadOnlyList<DocumentChunk> chunks, IReadOnlyList<EvalCase> cases)
-    {
-        ArgumentNullException.ThrowIfNull(chunks);
-        ArgumentNullException.ThrowIfNull(cases);
-        var canonical = new StringBuilder();
-        canonical.Append("k|").Append(K).Append('\n');
-        AppendChunks(canonical, chunks);
-        foreach (var c in cases)
-        {
-            canonical.Append("case|").Append(c.Id).Append('|').Append(c.Gold.Query).Append('|')
-                .AppendJoin(',', c.Gold.ExpectedDocumentIds.Order(StringComparer.Ordinal))
-                .Append('|').Append(c.ReferenceAnswer).Append('\n');
-        }
         return Sha256(canonical.ToString());
     }
 

@@ -1,6 +1,6 @@
 using System.Globalization;
-using System.Text.Json;
 using SmartDocs.Evaluation;
+using SmartDocs.Evaluation.Runs;
 
 namespace RagInDotNet.Tools.EvalRunner;
 
@@ -58,8 +58,21 @@ internal static class EvalCommand
             return ExitCodes.Invalid;
         }
 
-        var report = await EvalHarness.RunAsync(clients, evalSet, cancellationToken).ConfigureAwait(false);
+        EvalRunReport report;
+        if (options.RecordPath is { } recordPath)
+        {
+            await using var recorder = new JsonlEvalResultRecorder(recordPath);
+            report = await EvalHarness.RunAsync(clients, evalSet, recorder, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            report = await EvalHarness.RunAsync(clients, evalSet, recorder: null, cancellationToken).ConfigureAwait(false);
+        }
         Print(report, output);
+        if (options.RecordPath is { } recorded)
+        {
+            output.WriteLine($"Wrote run record to {recorded}");
+        }
 
         int exitCode = ExitCodes.Pass;
         if (options.EffectiveBaselinePath is { } baselinePath)
@@ -73,52 +86,44 @@ internal static class EvalCommand
                         "Record one deliberately with --write-baseline (or --bootstrap-baseline) and commit it.");
                     return ExitCodes.Invalid;
                 }
-                await WriteBaselineAsync(report, baselinePath, cancellationToken).ConfigureAwait(false);
+                await WriteBaselineAsync(report.Record, baselinePath, cancellationToken).ConfigureAwait(false);
                 output.WriteLine($"GATE: PASS (bootstrap) — no baseline at {baselinePath}; wrote one from this run. Commit it.");
             }
             else
             {
-                EvalBaseline? baseline;
+                EvalRunRecord baseline;
                 try
                 {
-                    baseline = JsonSerializer.Deserialize(
-                        await File.ReadAllTextAsync(baselinePath, cancellationToken).ConfigureAwait(false),
-                        EvalJsonContext.Default.EvalBaseline);
+                    baseline = EvalRunJson.Deserialize(
+                        await File.ReadAllTextAsync(baselinePath, cancellationToken).ConfigureAwait(false));
                 }
-                catch (JsonException ex)
+                catch (InvalidDataException ex)
                 {
-                    error.WriteLine($"GATE: INVALID — baseline {baselinePath} is not valid JSON: {ex.Message}");
+                    output.WriteLine($"GATE: INVALID — baseline {baselinePath}: {ex.Message}");
+                    output.WriteLine("Re-record the baseline with --write-baseline after reviewing the change.");
                     return ExitCodes.Invalid;
                 }
-                if (baseline is null)
-                {
-                    error.WriteLine($"GATE: INVALID — baseline {baselinePath} is empty.");
-                    return ExitCodes.Invalid;
-                }
-                exitCode = EvalGate.Compare(baseline, report, options.Thresholds, output);
+                exitCode = GateReport.Compare(baseline, report.Record, options.Thresholds, output);
             }
         }
 
         if (options.WriteBaselinePath is { } writePath)
         {
-            await WriteBaselineAsync(report, writePath, cancellationToken).ConfigureAwait(false);
+            await WriteBaselineAsync(report.Record, writePath, cancellationToken).ConfigureAwait(false);
             output.WriteLine($"Wrote baseline to {writePath}");
         }
         if (options.ReportPath is { } reportPath)
         {
-            var json = JsonSerializer.Serialize(EvalReportFile.FromReport(report), EvalJsonContext.Default.EvalReportFile);
-            await File.WriteAllTextAsync(reportPath, json + "\n", cancellationToken).ConfigureAwait(false);
+            await File.WriteAllTextAsync(reportPath, EvalReportFile.FromReport(report).ToJson() + "\n", cancellationToken)
+                .ConfigureAwait(false);
             output.WriteLine($"Wrote per-case report to {reportPath}");
         }
 
         return exitCode;
     }
 
-    private static async Task WriteBaselineAsync(EvalRunReport report, string path, CancellationToken cancellationToken)
-    {
-        var json = JsonSerializer.Serialize(EvalBaseline.FromReport(report), EvalJsonContext.Default.EvalBaseline);
-        await File.WriteAllTextAsync(path, json + "\n", cancellationToken).ConfigureAwait(false);
-    }
+    private static Task WriteBaselineAsync(EvalRunRecord run, string path, CancellationToken cancellationToken) =>
+        File.WriteAllTextAsync(path, EvalRunJson.Serialize(run) + "\n", cancellationToken);
 
     /// <summary>Print the run: identity, the harness check, the real-answer metrics, and the per-case table.</summary>
     public static void Print(EvalRunReport report, TextWriter output)
@@ -133,6 +138,7 @@ internal static class EvalCommand
             $"Corpus: {report.ChunkCount} chunks | Cases: {n} ({report.Answerable.Count} answerable, " +
             $"{report.Unanswerable.Count} unanswerable) | K={report.K} | " +
             $"generator: {report.Generator} | judge: {report.Judge}");
+        output.WriteLine($"Run: {report.Record.Identity.RunId} | gold set {report.Record.Identity.GoldSetName} {report.Record.Identity.GoldSetSha256}");
         output.WriteLine($"Corpus fingerprint: {report.CorpusFingerprint}");
         output.WriteLine();
 
@@ -165,19 +171,19 @@ internal static class EvalCommand
             $"95% CI {PctCi(StatisticalSignificance.WilsonInterval(report.AnsweredCount, answerable))} " +
             $"(Wilson, n={answerable} answerable)");
         var faithfulnessCi = answerable == 0 ? new ConfidenceInterval(0, 0)
-            : StatisticalSignificance.BootstrapMean([.. report.Answerable.Select(c => c.Faithfulness)], EvalGate.BootstrapSeed);
+            : StatisticalSignificance.BootstrapMean([.. report.Answerable.Select(c => c.Faithfulness)], PairedComparer.DefaultBootstrapSeed);
         output.WriteLine(
             $"  {"faithfulness (mean)",-26} {report.MeanFaithfulness.ToString("F3", ic),8}   " +
-            $"95% CI {EvalGate.Ci(faithfulnessCi)} (bootstrap, seed={EvalGate.BootstrapSeed}; unanswered = 0)");
+            $"95% CI {GateReport.Ci(faithfulnessCi)} (bootstrap, seed={PairedComparer.DefaultBootstrapSeed}; unanswered = 0)");
         output.WriteLine(
             $"  {"faithfulness (answered)",-26} {report.MeanFaithfulnessAnswered.ToString("F3", ic),8}   " +
             $"over {report.AnsweredCount} answered case(s)");
         output.WriteLine($"  {"cites a gold document",-26} {Pct(report.CitesGoldRate)}");
         var correctnessCi = n == 0 ? new ConfidenceInterval(0, 0)
-            : StatisticalSignificance.BootstrapMean([.. report.Cases.Select(c => c.Correctness)], EvalGate.BootstrapSeed);
+            : StatisticalSignificance.BootstrapMean([.. report.Cases.Select(c => c.Correctness)], PairedComparer.DefaultBootstrapSeed);
         output.WriteLine(
             $"  {"correctness (mean)",-26} {report.MeanCorrectness.ToString("F3", ic),8}   " +
-            $"95% CI {EvalGate.Ci(correctnessCi)} (token F1 vs reference, 0 on a contradicting number; unanswered = 0)");
+            $"95% CI {GateReport.Ci(correctnessCi)} (token F1 vs reference, 0 on a contradicting number; unanswered = 0)");
         output.WriteLine(
             $"  {"correctness (answered)",-26} {report.MeanCorrectnessAnswered.ToString("F3", ic),8}   " +
             $"over {report.AnsweredCount} answered case(s)");
@@ -185,15 +191,24 @@ internal static class EvalCommand
         output.WriteLine(
             $"  {"abstention (unanswerable)",-26} {Pct(report.AbstentionAccuracy)}   " +
             $"{report.AbstainedCorrectlyCount} of {report.Unanswerable.Count} unanswerable case(s) abstained");
+        var run = report.Record;
+        int pass = run.Count(CaseOutcome.Pass), fail = run.Count(CaseOutcome.Fail);
+        output.WriteLine(
+            $"  {"pass rate",-26} {Pct(run.PassRate)}   " +
+            $"95% CI {PctCi(StatisticalSignificance.WilsonInterval(pass, pass + fail))} " +
+            $"(Wilson, pass / (pass + fail), n={pass + fail})");
+        output.WriteLine(
+            $"  {"outcomes",-26} pass {pass}, fail {fail}, unscored {run.Count(CaseOutcome.Unscored)}, " +
+            $"judge errors {run.Count(CaseOutcome.JudgeError)}");
         output.WriteLine();
 
         output.WriteLine("  (unanswerable cases are marked '*': correct = abstained)");
-        output.WriteLine($"  {"case",-27} {"hit",-5} {"ref",5} {"status",-9} {"faith",5} {"corr",5} {"nums",-5} cites-gold");
+        output.WriteLine($"  {"case",-27} {"hit",-5} {"ref",5} {"answer",-9} {"outcome",-10} {"faith",5} {"corr",5} {"nums",-5} cites-gold");
         foreach (var c in report.Cases)
         {
             output.WriteLine(
                 $"  {(c.ExpectAbstain ? c.CaseId + "*" : c.CaseId),-27} {(c.Hit ? "yes" : c.ExpectAbstain ? "-" : "no"),-5} {c.ReferenceSupport.ToString("F2", ic),5} " +
-                $"{c.Status,-9} {c.Faithfulness.ToString("F2", ic),5} {c.Correctness.ToString("F2", ic),5} " +
+                $"{c.Answer,-9} {c.Outcome,-10} {c.Faithfulness.ToString("F2", ic),5} {c.Correctness.ToString("F2", ic),5} " +
                 $"{(c.NumbersConsistent ? "ok" : "WRONG"),-5} {(c.CitesGold ? "yes" : "no")}");
         }
         output.WriteLine();

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using SmartDocs.Evaluation;
 
@@ -18,7 +19,7 @@ namespace RagInDotNet.Tools.EvalRunner;
 /// real LLM judge. Only the text between <c>Context:</c> and <c>Claim:</c>
 /// counts as evidence — the grading instructions do not.
 /// </remarks>
-internal sealed class DeterministicFaithfulnessJudge : IChatClient
+internal sealed partial class DeterministicFaithfulnessJudge : IChatClient
 {
     /// <summary>The name recorded in reports and baselines.</summary>
     public const string Name = "offline-word-overlap";
@@ -32,8 +33,8 @@ internal sealed class DeterministicFaithfulnessJudge : IChatClient
         var prompt = messages.LastOrDefault(m => m.Role == ChatRole.User)?.Text ?? string.Empty;
         var (context, claim) = Split(prompt);
 
-        var contextWords = TextTokens.ContentWords(context);
-        var claimWords = TextTokens.ContentWords(claim);
+        var contextWords = ContentWords(context);
+        var claimWords = ContentWords(claim);
         var verdict = "PARTIALLY_SUPPORTED";
         if (claimWords.Count > 0)
         {
@@ -55,6 +56,39 @@ internal sealed class DeterministicFaithfulnessJudge : IChatClient
         var context = contextAt < 0 ? head : head[(contextAt + "Context:".Length)..];
         return (context, prompt[(claimAt + "Claim:".Length)..]);
     }
+
+    /// <summary>
+    /// Lower-cased words of three or more characters that are not stop words, with
+    /// <c>[Source N]</c> markers removed first so they never count as evidence. The
+    /// same word rule as the Core offline extractive client, so the offline judge and
+    /// the offline generator agree on what a content word is.
+    /// </summary>
+    internal static HashSet<string> ContentWords(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var words = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match m in WordRegex().Matches(CitationRegex().Replace(text, " ").ToLowerInvariant()))
+        {
+            if (m.Value.Length > 2 && !StopWords.Contains(m.Value))
+            {
+                words.Add(m.Value);
+            }
+        }
+        return words;
+    }
+
+    private static readonly HashSet<string> StopWords = new(StringComparer.Ordinal)
+    {
+        "the", "and", "for", "are", "you", "your", "per", "with", "from", "into", "this", "that",
+        "how", "what", "when", "where", "who", "which", "can", "does", "get", "has", "have",
+        "much", "many", "each", "any", "our", "its", "was", "were", "will", "not",
+    };
+
+    [GeneratedRegex(@"[a-z0-9]+(?:-[a-z0-9]+)*", RegexOptions.CultureInvariant)]
+    private static partial Regex WordRegex();
+
+    [GeneratedRegex(@"\[Source (\d{1,4})\]", RegexOptions.CultureInvariant)]
+    private static partial Regex CitationRegex();
 
     public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
         IEnumerable<ChatMessage> messages,

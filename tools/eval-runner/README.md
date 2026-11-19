@@ -79,24 +79,57 @@ dotnet run --project tools/eval-runner -c Release -- --write-baseline eval-basel
 # Per-case answers, sources and verdicts as JSON
 dotnet run --project tools/eval-runner -c Release -- --report eval-report.json
 
+# The run record as JSON Lines, written while the run happens (schema 4)
+dotnet run --project tools/eval-runner -c Release -- --record eval-run.jsonl
+
 # A real model (SmartDocs:Llm from SmartDocs__Llm__* environment variables or
 # --config file.json), with its own baseline
 dotnet run --project tools/eval-runner -c Release -- --generator configured --judge configured \
   --baseline eval-baseline.configured.json --bootstrap-baseline
 ```
 
+## Outcomes and the run record
+
+The run model lives in the library (`SmartDocs.Evaluation.Runs`); the runner is
+a thin CLI over it. Every case becomes an `EvalCaseRecord` with an
+`AnswerKind` (`Answered`, `Abstained`, `Empty`, `Failed`) and a `CaseOutcome`
+from `CaseOutcomeClassifier`:
+
+- an empty or failed answer is `Fail`; an abstention is `Pass` on an
+  unanswerable case and `Fail` otherwise; an answer to an unanswerable case is `Fail`;
+- a judge that throws, or returns a verdict that is not one of its three labels,
+  makes the case `JudgeError` (it is never half credit);
+- an answer the judge found no claim in is `Unscored`;
+- a number that contradicts the reference is `Fail`; otherwise the case passes
+  at faithfulness 0.8 or more (`OutcomePolicy`).
+
+The pass rate is pass / (pass + fail); unscored cases and judge errors are
+reported beside it, never folded in. Each record also keeps the
+`EvidenceIdentity` (document, version, chunk text hash, locator, chunk id) of
+every source placed in the prompt.
+
+`--record <file.jsonl>` writes the run while it happens: line 1 is
+`{ "schemaVersion": 4, "identity": { ... } }`, then one case per line, each
+flushed. `JsonlEvalRunReader` refuses a torn line. CI uploads the file as the
+`eval-run` artifact.
+
 ## Gate rules
 
-The baseline (schema version 3) is keyed by case id and records the generator, judge, K and a
-SHA-256 fingerprint of the corpus and gold set. The gate **fails closed**
-(exit 2) when the baseline is missing (unless `--bootstrap-baseline` is
-passed), malformed, recorded under another identity, or holds different case
-ids. It **blocks** (exit 1) when:
+The baseline (`eval-baseline.json`, schema version 4) is the JSON form of an
+`EvalRunRecord`, keyed by case id. Its identity records the gold set name and
+file hash, the corpus fingerprint, K, the generator and the judge. A schema 3
+baseline is refused: re-record it. The gate (`PairedComparer` plus
+`PairedGate`) **fails closed** (exit 2) when the baseline is missing (unless
+`--bootstrap-baseline` is passed), malformed, recorded under another identity,
+or lists a case twice; when a case is in only one of the two runs (a dropped
+case cannot silently improve a rate); and when this run has any judge error.
+It **blocks** (exit 1) when:
 
 - the paired bootstrap CI of the per-case faithfulness delta, or of the
-  per-case reference-correctness delta, lies below zero;
-- McNemar's test on retrieval-hit flips, or on answered/unanswered flips, is
-  significant with more regressions than fixes;
+  per-case reference-correctness delta, lies below zero (over the cases scored
+  in both runs);
+- McNemar's test on retrieval-hit flips, on answered/unanswered flips, or on
+  pass/fail flips, is significant with more regressions than fixes;
 - a drop exceeds its tolerance: `--max-hit-rate-drop` (default 0.02),
   `--max-faithfulness-drop` (0.03), `--max-correctness-drop` (0.03),
   `--max-answer-rate-drop` (0).

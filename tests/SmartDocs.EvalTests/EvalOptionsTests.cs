@@ -1,4 +1,5 @@
 using RagInDotNet.Tools.EvalRunner;
+using SmartDocs.Evaluation.Runs;
 using static SmartDocs.EvalTests.TestSupport;
 
 namespace SmartDocs.EvalTests;

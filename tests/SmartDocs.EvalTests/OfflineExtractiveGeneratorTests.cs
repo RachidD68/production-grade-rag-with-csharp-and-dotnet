@@ -1,10 +1,16 @@
 using RagInDotNet.Tools.EvalRunner;
 using SmartDocs.Core.Documents;
+using SmartDocs.Core.Offline;
 using SmartDocs.Core.Tokens;
+using SmartDocs.Evaluation.Runs;
 using SmartDocs.Generation;
 
 namespace SmartDocs.EvalTests;
 
+/// <summary>
+/// The Core offline extractive client as the eval runner uses it: the prompt the
+/// SmartDocs template builds goes in, a cited sentence or the refusal comes out.
+/// </summary>
 public sealed class OfflineExtractiveGeneratorTests
 {
     private static readonly PromptTemplateEngine Prompts = new(new TokenCounter());
@@ -25,7 +31,7 @@ public sealed class OfflineExtractiveGeneratorTests
             Source("vacation", "Employees accrue twenty paid vacation days per fiscal year. Unused days roll over."),
         ]);
 
-        var answer = OfflineExtractiveGenerator.Answer(prompt);
+        var answer = OfflineExtractiveChatClient.Answer(prompt);
 
         Assert.Equal("Employees accrue twenty paid vacation days per fiscal year [Source 2].", answer);
     }
@@ -35,7 +41,7 @@ public sealed class OfflineExtractiveGeneratorTests
     {
         var (prompt, _) = Prompts.Build("How many paid vacation days do I get?", []);
 
-        Assert.Equal(EvalHarness.AbstentionMarker, OfflineExtractiveGenerator.Answer(prompt));
+        Assert.Equal(EvalHarness.AbstentionMarker, OfflineExtractiveChatClient.Answer(prompt));
     }
 
     [Fact]
@@ -44,7 +50,7 @@ public sealed class OfflineExtractiveGeneratorTests
         var (prompt, _) = Prompts.Build("Can the company pay for a certification exam?",
             [Source("payroll", "Salaries are paid on the last business day of each month.")]);
 
-        Assert.Equal(EvalHarness.AbstentionMarker, OfflineExtractiveGenerator.Answer(prompt));
+        Assert.Equal(EvalHarness.AbstentionMarker, OfflineExtractiveChatClient.Answer(prompt));
     }
 
     [Fact]
@@ -55,7 +61,7 @@ public sealed class OfflineExtractiveGeneratorTests
         var (prompt, _) = Prompts.Build("What is the dress code at the office?",
             [Source("stipend", "The home office equipment stipend is fifteen hundred dollars per year.")]);
 
-        Assert.Equal(EvalHarness.AbstentionMarker, OfflineExtractiveGenerator.Answer(prompt));
+        Assert.Equal(EvalHarness.AbstentionMarker, OfflineExtractiveChatClient.Answer(prompt));
     }
 
     [Fact]
@@ -65,7 +71,7 @@ public sealed class OfflineExtractiveGeneratorTests
             [Source("probation", "Benefits enrollment opens on the first day of employment.")]);
 
         Assert.Equal("Benefits enrollment opens on the first day of employment [Source 1].",
-            OfflineExtractiveGenerator.Answer(prompt));
+            OfflineExtractiveChatClient.Answer(prompt));
     }
 
     [Theory]
@@ -75,5 +81,5 @@ public sealed class OfflineExtractiveGeneratorTests
     [InlineData("\"I don't know based on the available sources\"", "Abstained")]
     [InlineData("Twenty days [Source 1].", "Answered")]
     public void Pipeline_answers_are_classified(string answer, string expected) =>
-        Assert.Equal(Enum.Parse<AnswerStatus>(expected), EvalHarness.Classify(answer));
+        Assert.Equal(Enum.Parse<AnswerKind>(expected), EvalHarness.Classify(answer));
 }
