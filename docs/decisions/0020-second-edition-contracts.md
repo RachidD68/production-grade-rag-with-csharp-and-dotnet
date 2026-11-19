@@ -1,0 +1,188 @@
+# 0020 — Second-edition contracts: retrieval context, evidence identity, disclosure guard and named compositions
+
+Date: 2026-11-19
+
+## Status
+
+Accepted. Records the code contracts of the second edition ("Lot 3"),
+integrated on `edition-2` over waves 1 to 4. Index generations, request
+pinning and pointers have their own record, ADR-0021. ADR-0019 is reserved
+for the cohort bump at the manuscript freeze (MAF 1.28, decision D-A); ADR-0018
+stays the current dependency baseline.
+
+## Context
+
+The first edition authorized by building a metadata filter from a
+`SecurityContext` and trusting each store to apply it. A review of the
+first-edition code found the gaps that this record closes:
+
+- **Storage identity had no tenant.** Qdrant derived the point id from the
+  chunk id and `InMemoryVectorStore` replaced rows by chunk id, so tenant B
+  ingesting `doc-1#0` overwrote tenant A's `doc-1#0`. Two versions of one
+  chunk could not coexist either.
+- **Authorization happened after the expensive, outbound steps.** Candidates
+  reached the hosted reranker before anything checked them, and a cache hit
+  returned whatever an earlier caller had been allowed to see. The cache
+  partition had no tenant.
+- **There was no revocation story.** A removed grant took effect whenever a
+  cache entry expired, and the book promised more than the code did.
+- **Documents had no lifecycle.** Re-ingestion wrote over the live rows, a
+  replay could apply an old event after a newer one, and a citation could not
+  say which version of which document it quoted.
+- **Every host composed itself differently.** The API had no
+  authentication scheme of its own, and nothing stopped a production host
+  from starting with in-memory registries.
+- **Evaluation compared numbers, not answers.** The eval-runner could not
+  record per-case outcomes or compare two configurations case by case.
+
+## Decision
+
+The design is `Seconde-Edition/lot3/contracts-design.md` (revision 2, with
+the decisions of its section 21). Its main points as built:
+
+1. **`IRetriever.RetrieveAsync(query, topK, ct)` is unchanged.** A
+   `RetrievalContext` (`SmartDocs.Core.Authorization`) travels through an
+   `AsyncLocal` accessor, `AmbientRetrievalContextAccessor`, that an
+   `IRetrievalScopeFactory` begins once per request. Singletons (agents, MCP
+   tools) read it without capturing a scoped service. `SecurityContext` and
+   `SecurityLevels` moved to Core. `RetrievalContext.SubjectId` is the OIDC
+   `sub` and maps to `AuditEntry.UserId` (Q9).
+2. **Rows carry stamps and a tenant-qualified key.** `DocumentMetadata` gains
+   init-only `TenantId`, `AccessGroup`, `DocumentVersion` and
+   `IndexGeneration`. `StorageKey(TenantId, ChunkId, Version)` is the row
+   identity; the point id is derived from all three (`ToPointKey`). Stamped
+   rows are deleted with the new `IVectorStore.DeleteByStorageKeyAsync`;
+   `DeleteAsync(chunkIds)` keeps its meaning for unstamped rows.
+3. **Evidence has an identity.** `EvidenceIdentity` pins tenant, document,
+   chunk, version, content hash, offsets and generation. `Citation.Evidence`
+   projects it, `CitationStatus.Withheld` marks a citation the caller may no
+   longer see, and `RagResponse` carries `RequestId` and `IndexGeneration`.
+4. **One document lifecycle with a durable registry.** prepare → validate →
+   publish → collect, through `DocumentPublicationService` over
+   `IDocumentRegistry`. The registry is a dependency-free JSON Lines journal
+   (`FileDocumentRegistry`): fsync, snapshot plus atomic rename, an operation
+   sequence that makes replay idempotent, and a single-writer lock taken only
+   by writers. Readers (`FileDocumentRegistryReader`) are lock-free.
+5. **One `IDisclosureGuard`, at trust crossings only.** `DisclosureGuard`
+   re-reads entitlements within a TTL, classifies the metadata, checks
+   ownership against the registry in one batched call (`TenantGuard`) and
+   checks the published version. It runs at nine boundaries
+   (`DisclosureBoundary`): vector search, external reranker, retrieval cache,
+   response cache, citation replay, MCP tool, agent tool, graph summary and
+   conversation memory. In-process hops reuse the list already authorized.
+   The table is in [authorization.md](../authorization.md).
+6. **Revocation has a stated SLA.** A revoked grant is denied at every
+   boundary no later than the entitlement cache TTL (30 s by default, Q13)
+   after the source changes. Each composition names its source:
+   `InMemoryEntitlementSource`, `FileEntitlementSource` (reload ≤ 2 s plus
+   the TTL) or `ClaimsEntitlementSource` (the token lifetime).
+7. **Caches are partitioned by the context.** `RetrievalContextCacheScope`
+   keys entries by `RetrievalContext.PartitionKey`: tenant, clearance, scope,
+   policy digest, generation and groups. Subjects with identical entitlements
+   share entries (Q3). Every hit is reauthorized.
+8. **Three named compositions.** `OfflineDemo`, `LocalReference` and
+   `AzureReference` fix what a host may run with; startup validates the
+   configuration and refuses to start, naming every failed check, and
+   `GET /health/composition` reports the result and the revocation SLA. The
+   API gains JWT bearer authentication and `LlmProvider.Offline`. See
+   [compositions.md](../compositions.md).
+9. **Evaluation records runs (schema 4).** `SmartDocs.Evaluation.Runs` owns
+   the run model (`EvalRunRecord`, `EvalCaseRecord`, `CaseOutcome`,
+   `JsonlEvalResultRecorder`) and paired comparison (`PairedComparer`,
+   `PairedGate`). It is built on the Lot 2 gate and keeps every field and
+   block rule; `tools/eval-runner` is a thin CLI over it (`--record`,
+   `--report`).
+10. **MAF features as guarded, testable pieces.** Tool approvals as
+    permissions (`ToolPermissionPolicy`), a function-middleware guard on the
+    retrieval tools (`RetrievalToolGuardExtensions`), `SmartDocsTextSearch`
+    over MAF's `TextSearchProvider`, `SmartDocsChatHistoryMemory` scoped by
+    tenant and subject, partitioned session stores, compaction, agent
+    telemetry and `ReusableResearchWorkflow`. Public types that depend on an
+    `[Experimental("MAAI001")]` API carry the attribute themselves; consumers
+    suppress it with one scoped pragma per file.
+11. **New samples have topic names.** `MeasuredBaseline`, `ReliableIngestion`,
+    `AuthorizationBoundaries` and `ContextualRetrievalDemo`. The 24 `ChNN_`
+    samples are renamed in the last wave.
+
+## Where the code differs from the design
+
+Each item was a conscious choice during implementation or a gap left open;
+the book must describe the code, not the design.
+
+- **`ClaimsEntitlementSource`** takes a `Func<ClaimsPrincipal?>` (and
+  optional `ClaimsRetrievalContextOptions`) instead of being parameterless:
+  it reads the current principal per call.
+- **`GenerationAwareErasureStore`** implements `IReceiptAwareErasureStore`
+  (an `IErasureStore` that also takes the receipt id and returns per-generation
+  counts), and it does not advance `ErasureWatermark` (ADR-0021).
+- **The API cross-tenant cache gap is closed** (the partition key has the
+  tenant), and the `SecurityContextBridgeScope` that bridged the old cache
+  scope was removed. `AddSmartDocsRetrievalBackend` now also registers the
+  generation provisioner of the backend.
+- **The Claims revocation SLA string omits the entitlement cache TTL**
+  (compositions.md explains why that holds only while the source is the
+  token).
+- **A symmetric JWT signing key is accepted by LocalReference only**;
+  AzureReference must validate against an authority.
+- **Agents deny by default.** `MultiAgentWorkflow` gains `RunAsync`,
+  `RunAgentsAsToolsAsync` and `RunSequentialAsync` overloads that take a
+  `RetrievalContext`; the overloads without one run with no context, so the
+  retrieval tools refuse. The workflow also takes an optional audit callback and
+  logger factory. The researcher's tool is `vector_search` with a `query`
+  parameter.
+- **`AgentJudge`** (Ch20 sample) sets `GenerationEvaluator.RejectUnparsableVerdicts
+  = true`: an agent's verdict that does not parse counts as unsupported.
+- **The graph-summary boundary** is tested in `Mcp/GraphSearchToolTests.cs`
+  and `Retrieval/GraphUnificationTests.cs`, not in a separate
+  `GraphTenantProvenanceTests.cs`.
+- **`MeasuredBaseline`**: `PairedGate` refuses to rule on K=3 against K=5
+  (exit 2), because K is part of the run identity: the sample prints the
+  paired comparison and the refusal, then passes K=5 against its re-run.
+  `WordOverlapJudge` and `HrCorpus` are local copies in the sample.
+- **pgvector** has a CAS pointer and no provisioner (Q12).
+
+## Open gaps
+
+These are known and are not fixed by this record:
+
+- Cross-process cache invalidation (the reindex job publishes in its own
+  process), `QueryCache` outside `CachedDependencyTracker`, and
+  `IngestEventConsumer` passing only the document id.
+- SSE `citations` and `done` events carry no request id or generation.
+- `CompositionStartupCheck` sees only the outermost retriever type.
+- `CitationReauthorizer` matches by `StorageKey` only; a subject spanning
+  tenants is unsupported.
+- `ComplianceDashboard` audit replay exposes the full `EvidenceLocator` of a
+  withheld answer; redaction leaves `Citation.Title` and
+  `Locator.SectionPath`.
+- The AzureReference audience default does not match the `aud` of v2.0
+  tokens (compositions.md gives the workaround).
+- `Ch24_TrustByDesign` erases agent sessions with a local
+  `AgentSessionErasureStore` (design Q7) rather than a shared keyed store.
+- Two metric tests (`DisclosureGuardTests` and `McpBoundaryTests`) share a
+  process-wide `MeterListener` and can interfere when run in parallel.
+
+## Consequences
+
+- Around 45 `IRetriever` implementations compile unchanged; every host must
+  begin a retrieval scope, and a component that needs a context and lacks
+  one fails closed.
+- Legacy unstamped rows are unreadable under a `RetrievalContext`
+  (`UnknownOwnership`). There is no in-place migration: OfflineDemo reseeds,
+  and LocalReference and AzureReference build a first generation with the
+  reindex tool (Q2).
+- The book teaches at most twelve new public types per chapter; the rest are
+  marked "Reference" in their XML summary.
+
+## Verification
+
+Run on `lot3/w5-docs-adrs` (from `edition-2` at `024c21a`), Windows 11,
+.NET SDK 11.0.100 (`global.json` rolls forward; `LangVersion` 14):
+
+- `dotnet build RAG-in-DotNet.slnx -c Release -warnaserror`: 0 warnings,
+  0 errors.
+- `dotnet test RAG-in-DotNet.slnx -c Release --no-build`, no services:
+  **1691 passed, 22 skipped, 0 failed** (unit 1419 + 1 skipped, security 73,
+  eval 87, integration 112 + 21 skipped).
+- `dotnet format RAG-in-DotNet.slnx --verify-no-changes --severity warn`:
+  clean.
