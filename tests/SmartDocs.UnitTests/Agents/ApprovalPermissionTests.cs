@@ -1,0 +1,172 @@
+using System.Collections.Immutable;
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
+using SmartDocs.Agents.Approvals;
+using SmartDocs.Agents.Guardrails;
+
+namespace SmartDocs.UnitTests.Agents;
+
+/// <summary>
+/// Approvals as testable permissions: <see cref="ToolPermissionPolicy"/> over MAF's
+/// <see cref="ToolApprovalAgent"/>, driven by a scripted model that emits function calls.
+/// Every assertion is on observable output (surfaced requests, tool executions).
+/// </summary>
+public sealed class ApprovalPermissionTests
+{
+    private const string DeleteTool = "delete_document";
+    private const string TagTool = "tag_document";
+    private const string ReadTool = "read_document";
+
+    private readonly Dictionary<string, int> _executions = new(StringComparer.Ordinal)
+    {
+        [DeleteTool] = 0,
+        [TagTool] = 0,
+        [ReadTool] = 0,
+    };
+
+    private static readonly ToolPermissionPolicy Policy = new(
+    [
+        new ToolPermission(DeleteTool, ToolRisk.Destructive, ImmutableHashSet.Create(StringComparer.Ordinal, "editors")),
+        new ToolPermission(TagTool, ToolRisk.Write, ImmutableHashSet.Create(StringComparer.Ordinal, "editors")),
+        new ToolPermission(ReadTool, ToolRisk.ReadOnly, ImmutableHashSet<string>.Empty),
+    ]);
+
+    [Fact]
+    public async Task A_destructive_call_always_surfaces_an_approval_request()
+    {
+        var (agent, chat) = Build(DeleteTool);
+        var session = await agent.CreateSessionAsync();
+
+        var response = await agent.RunAsync("Delete doc-1", session, Options("editors"));
+
+        Assert.Single(Requests(response));
+        Assert.Equal(0, _executions[DeleteTool]);
+        Assert.NotEmpty(chat.Requests);
+    }
+
+    [Fact]
+    public async Task A_write_call_is_auto_approved_for_a_granted_group()
+    {
+        var (agent, _) = Build(TagTool);
+        var session = await agent.CreateSessionAsync();
+
+        var response = await agent.RunAsync("Tag doc-1", session, Options("editors"));
+
+        Assert.Empty(Requests(response));
+        Assert.Equal(1, _executions[TagTool]);
+        Assert.Contains("tagged", response.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_write_call_is_surfaced_for_another_group_and_without_a_context()
+    {
+        var (agent, _) = Build(TagTool);
+
+        var otherGroup = await agent.RunAsync("Tag doc-1", await agent.CreateSessionAsync(), Options("readers"));
+        var noContext = await agent.RunAsync("Tag doc-1", await agent.CreateSessionAsync());
+
+        Assert.Single(Requests(otherGroup));
+        Assert.Single(Requests(noContext));
+        Assert.Equal(0, _executions[TagTool]);
+    }
+
+    [Fact]
+    public async Task A_read_only_tool_runs_without_approval()
+    {
+        var (agent, _) = Build(ReadTool);
+
+        var response = await agent.RunAsync("Read doc-1", await agent.CreateSessionAsync());
+
+        Assert.Empty(Requests(response));
+        Assert.Equal(1, _executions[ReadTool]);
+    }
+
+    [Fact]
+    public void An_unknown_tool_is_treated_as_destructive()
+    {
+        Assert.Equal(ToolRisk.Destructive, Policy.RiskOf("format_disk"));
+        var wrapped = Policy.Apply([AIFunctionFactory.Create(() => "x", name: "format_disk")]);
+        Assert.IsType<ApprovalRequiredAIFunction>(Assert.Single(wrapped));
+    }
+
+    [Fact]
+    public async Task A_standing_approval_from_user_A_never_applies_in_user_B_session()
+    {
+        var (agent, _) = Build(TagTool);
+        var sessionA = await agent.CreateSessionAsync();
+        var first = await agent.RunAsync("Tag doc-1", sessionA, Options("readers", subject: "user-a"));
+        var request = Assert.Single(Requests(first));
+
+        // User A answers "always approve this tool": the call runs, and A's next call is auto-approved.
+        await agent.RunAsync(new ChatMessage(ChatRole.User, [request.CreateAlwaysApproveToolResponse()]), sessionA, Options("readers", subject: "user-a"));
+        var againA = await agent.RunAsync("Tag doc-2", sessionA, Options("readers", subject: "user-a"));
+        Assert.Empty(Requests(againA));
+        Assert.Equal(2, _executions[TagTool]);
+
+        // User B, same agent, own session: the standing rule lives in A's session state only.
+        var sessionB = await agent.CreateSessionAsync();
+        var b = await agent.RunAsync("Tag doc-3", sessionB, Options("readers", subject: "user-b"));
+        Assert.Single(Requests(b));
+        Assert.Equal(2, _executions[TagTool]);
+    }
+
+    [Fact]
+    public async Task An_unanswered_approval_followed_by_a_new_message_is_rejected_not_executed()
+    {
+        var (agent, chat) = Build(DeleteTool);
+        var session = await agent.CreateSessionAsync();
+        var first = await agent.RunAsync("Delete doc-1", session, Options("editors"));
+        Assert.Single(Requests(first));
+
+        // The caller ignores the request and simply sends another message.
+        await agent.RunAsync("Actually, what time is it?", session, Options("editors"));
+
+        Assert.Equal(0, _executions[DeleteTool]);
+        // The framework answers the pending call with a rejection, which the model is shown.
+        var rejection = Assert.Single(chat.ToolResults);
+        Assert.Contains("rejected", rejection, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_duplicate_approval_id_is_rejected()
+    {
+        var (agent, _) = Build(DeleteTool);
+        var session = await agent.CreateSessionAsync();
+        var first = await agent.RunAsync("Delete doc-1", session, Options("editors"));
+        var request = Assert.Single(Requests(first));
+
+        // The same approval twice in one message runs the tool once.
+        await agent.RunAsync(
+            new ChatMessage(ChatRole.User, [request.CreateResponse(approved: true), request.CreateResponse(approved: true)]),
+            session,
+            Options("editors"));
+        Assert.Equal(1, _executions[DeleteTool]);
+
+        // Replaying the approval in a later message does not run it again.
+        var replay = await agent.RunAsync(new ChatMessage(ChatRole.User, [request.CreateResponse(approved: true)]), session, Options("editors"));
+        Assert.Equal(1, _executions[DeleteTool]);
+        Assert.DoesNotContain(replay.Messages.SelectMany(m => m.Contents), c => c is FunctionResultContent);
+    }
+
+    private (AIAgent Agent, ScriptedToolCallingChatClient Chat) Build(string toolName)
+    {
+        var chat = new ScriptedToolCallingChatClient { ToolName = toolName };
+        chat.ToolArguments.Clear();
+        chat.ToolArguments["documentId"] = "doc-1";
+        AIFunction[] tools =
+        [
+            AIFunctionFactory.Create((string documentId) => { _executions[DeleteTool]++; return "deleted " + documentId; }, name: DeleteTool),
+            AIFunctionFactory.Create((string documentId) => { _executions[TagTool]++; return "tagged " + documentId; }, name: TagTool),
+            AIFunctionFactory.Create((string documentId) => { _executions[ReadTool]++; return "read " + documentId; }, name: ReadTool),
+        ];
+        var inner = new ChatClientAgent(chat, instructions: "You manage documents.", tools: [.. Policy.Apply(tools)]);
+        var agent = inner.AsBuilder().UseToolApproval(Policy.CreateApprovalOptions()).UseRetrievalToolGuard().Build();
+        return (agent, chat);
+    }
+
+    private static AgentRunOptions Options(string group, string subject = "user-x") =>
+        new AgentRunOptions().With(AgentFixtures.Context(subject: subject, groups: group));
+
+    private static List<ToolApprovalRequestContent> Requests(AgentResponse response) =>
+        [.. response.Messages.SelectMany(m => m.Contents).OfType<ToolApprovalRequestContent>()];
+}
