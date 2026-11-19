@@ -32,14 +32,19 @@ namespace SmartDocs.Ingestion.Publication;
 /// version) resumes instead of being refused.
 /// </para>
 /// <para>
-/// Every registry write re-reads the record and retries on a <c>revision</c> conflict, so
-/// the service is safe beside other writers of the same registry; serializing work per
-/// document (as <c>DocumentReingestService</c> does) avoids wasted embedding.
+/// Every registry write re-reads the record and retries on a <c>revision</c> conflict, and
+/// every retry re-checks its precondition (a publish re-checks that its revision is still the
+/// newest sequence), so the service is safe beside other writers of the same registry and a
+/// retry never overwrites a newer revision. Serializing work per document (as
+/// <c>DocumentReingestService</c> does) avoids wasted embedding.
 /// </para>
 /// </remarks>
 public sealed class DocumentPublicationService
 {
     private const int MaxCasAttempts = 16;
+
+    private const string ConcurrentCollectReason =
+        "Rows were collected while the revision was prepared again; it must be prepared from a new event.";
 
     private readonly IEmbeddingService _embedder;
     private readonly IVectorStore _store;
@@ -92,7 +97,11 @@ public sealed class DocumentPublicationService
     /// storage keys, then record it as <see cref="PublicationState.Prepared"/>.
     /// </summary>
     /// <exception cref="StaleRevisionException">The source sequence is not above the recorded one.</exception>
-    /// <exception cref="InvalidOperationException">The embedder returned a different chunk set than it was given.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A chunk already carries another tenant, or a non-null access group other than the
+    /// revision's (raised before anything is embedded or written: a chunk is never relabelled);
+    /// or the embedder returned a different chunk set than it was given.
+    /// </exception>
     public async Task<PreparedDocument> PrepareAsync(
         DocumentRevision revision,
         IReadOnlyList<DocumentChunk> chunks,
@@ -100,6 +109,7 @@ public sealed class DocumentPublicationService
     {
         ArgumentNullException.ThrowIfNull(revision);
         ArgumentNullException.ThrowIfNull(chunks);
+        EnsureNoRelabelling(revision, chunks);
         var key = KeyOf(revision.TenantId, revision.DocumentId);
 
         var record = await _registry.GetAsync(key, cancellationToken).ConfigureAwait(false);
@@ -207,6 +217,16 @@ public sealed class DocumentPublicationService
     /// observers. An ACL-only change is a new version, so observers fire and caches are
     /// invalidated.
     /// </summary>
+    /// <remarks>
+    /// The compare-and-swap is retried on a <c>revision</c> conflict only while the revision is
+    /// still the newest the registry has seen: every attempt re-checks the sequence, so a blind
+    /// retry can never put an older revision (older content, possibly a broader ACL) back over a
+    /// newer one.
+    /// </remarks>
+    /// <exception cref="StaleRevisionException">
+    /// The registry has seen a newer source sequence for the document than the revision's (a
+    /// newer revision was prepared or published, or a newer event was acknowledged).
+    /// </exception>
     /// <exception cref="InvalidOperationException">The revision is not validated.</exception>
     public async Task<PublishOutcome> PublishAsync(PreparedDocument prepared, CancellationToken cancellationToken = default)
     {
@@ -227,8 +247,13 @@ public sealed class DocumentPublicationService
             {
                 return null;   // already published by an earlier attempt
             }
+            if (prepared.Revision.SourceSequence < record.LastSourceSequence)
+            {
+                throw new StaleRevisionException(key, prepared.Revision.SourceSequence, record.LastSourceSequence);
+            }
             var entry = Find(record, version);
-            if (entry is not { State: PublicationState.Validated })
+            if (entry is not { State: PublicationState.Validated }
+                || entry.Revision.SourceSequence != prepared.Revision.SourceSequence)
             {
                 throw new InvalidOperationException(
                     $"Revision {version} of '{key.TenantId}/{key.DocumentId}' cannot be published from state {entry?.State.ToString() ?? "missing"}.");
@@ -252,6 +277,22 @@ public sealed class DocumentPublicationService
     /// least <see cref="PublicationOptions.CollectGracePeriod"/> ago, then record them as
     /// <see cref="PublicationState.Collected"/>. A row still listed by a live revision is never deleted.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A prepared or validated revision is <em>abandoned</em> once the registry has seen a newer
+    /// source sequence for the document, or the document is tombstoned: it can no longer be
+    /// published.
+    /// </para>
+    /// <para>
+    /// The rows to delete are chosen from one read of the registry. Each entry is then recorded
+    /// as collected only if it is still the entry of that read (same state, sequence and state
+    /// time). If the same version was prepared again meanwhile (a content revert reuses the same
+    /// storage keys), that entry is never marked collected; because its rows may have been deleted
+    /// under it, it is marked <see cref="PublicationState.Rejected"/> instead, so it cannot be
+    /// published incomplete, and the next event for the document prepares it again. Serializing
+    /// work per document (as <c>DocumentReingestService</c> does) avoids the race altogether.
+    /// </para>
+    /// </remarks>
     public async Task<CollectOutcome> CollectAsync(DocumentKey key, CancellationToken cancellationToken = default)
     {
         var record = await _registry.GetAsync(key, cancellationToken).ConfigureAwait(false);
@@ -261,8 +302,7 @@ public sealed class DocumentPublicationService
         }
 
         var cutoff = _time.GetUtcNow() - _options.CollectGracePeriod;
-        var published = Find(record, record.PublishedVersion);
-        var collectable = record.Revisions.Where(e => IsCollectable(e, published, cutoff)).ToList();
+        var collectable = record.Revisions.Where(e => IsCollectable(e, record, cutoff)).ToList();
         if (collectable.Count == 0)
         {
             return new CollectOutcome(key, []);
@@ -279,14 +319,28 @@ public sealed class DocumentPublicationService
             await _store.DeleteByStorageKeyAsync(doomed, cancellationToken).ConfigureAwait(false);
         }
 
+        var deleted = doomed.ToHashSet();
         foreach (var entry in collectable)
         {
             await CasAsync(key, current =>
             {
                 var now = Find(current, entry.Revision.Version);
-                return now is null || now.State == PublicationState.Collected || now.State == PublicationState.Published
-                    ? null
-                    : (r, ct) => _registry.SetStateAsync(key, entry.Revision.Version, PublicationState.Collected, r, null, ct);
+                if (now is null || now.State is PublicationState.Collected or PublicationState.Published)
+                {
+                    return null;
+                }
+                if (now.State == entry.State
+                    && now.StateChangedUtc == entry.StateChangedUtc
+                    && now.Revision.SourceSequence == entry.Revision.SourceSequence)
+                {
+                    return (r, ct) => _registry.SetStateAsync(key, entry.Revision.Version, PublicationState.Collected, r, null, ct);
+                }
+                // The same version was prepared again after the read above and reuses the same
+                // storage keys: never collect it, and never let it publish with deleted rows.
+                return now.State is PublicationState.Prepared or PublicationState.Validated
+                       && now.Chunks.Any(c => deleted.Contains(c.StorageKey))
+                    ? (r, ct) => _registry.SetStateAsync(key, entry.Revision.Version, PublicationState.Rejected, r, ConcurrentCollectReason, ct)
+                    : null;
             }, missingIsNoOp: false, cancellationToken).ConfigureAwait(false);
         }
         return new CollectOutcome(key, doomed);
@@ -352,7 +406,7 @@ public sealed class DocumentPublicationService
             && string.Equals(e.Revision.Version, revision.Version, StringComparison.Ordinal)
             && e.State is PublicationState.Prepared or PublicationState.Validated);
 
-    private static bool IsCollectable(RevisionEntry entry, RevisionEntry? published, DateTimeOffset cutoff)
+    private static bool IsCollectable(RevisionEntry entry, DocumentRecord record, DateTimeOffset cutoff)
     {
         if (entry.StateChangedUtc > cutoff)
         {
@@ -361,11 +415,41 @@ public sealed class DocumentPublicationService
         return entry.State switch
         {
             PublicationState.Superseded or PublicationState.Rejected => true,
-            // Prepared or validated but overtaken by a newer published revision: abandoned.
+            // Prepared or validated but overtaken by a newer sequence (a newer revision, or an
+            // acknowledged event), or the document was deleted: it can never be published.
             PublicationState.Prepared or PublicationState.Validated =>
-                published is not null && entry.Revision.SourceSequence < published.Revision.SourceSequence,
+                entry.Revision.SourceSequence < record.LastSourceSequence || record.Tombstoned,
             _ => false,
         };
+    }
+
+    /// <summary>
+    /// Refuse a chunk that already carries another tenant or another (non-null) access group
+    /// than <paramref name="revision"/>: stamping would otherwise relabel one tenant's text as
+    /// another's, or widen a restricted chunk's ACL. A <see langword="null"/> stamp means
+    /// unstamped and takes the revision's.
+    /// </summary>
+    private static void EnsureNoRelabelling(DocumentRevision revision, IReadOnlyList<DocumentChunk> chunks)
+    {
+        foreach (var chunk in chunks)
+        {
+            if (chunk is null)
+            {
+                throw new ArgumentException("The chunk list contains null.", nameof(chunks));
+            }
+            var metadata = chunk.Metadata;
+            if (metadata.TenantId is { } tenant && !string.Equals(tenant, revision.TenantId, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"Chunk '{chunk.ChunkId}' belongs to tenant '{tenant}' and cannot be prepared for tenant '{revision.TenantId}'.");
+            }
+            if (metadata.AccessGroup is { } group && !string.Equals(group, revision.AccessGroup, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"Chunk '{chunk.ChunkId}' carries access group '{group}' and cannot be prepared for revision {revision.Version} "
+                    + $"of '{revision.TenantId}/{revision.DocumentId}', whose access group is '{revision.AccessGroup ?? "(none)"}'.");
+            }
+        }
     }
 
     private static RevisionEntry? Find(DocumentRecord record, string? version) =>

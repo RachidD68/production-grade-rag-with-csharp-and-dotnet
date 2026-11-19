@@ -42,16 +42,18 @@ public sealed class IngestEventConsumerTests
     private static (IngestEventConsumer Consumer, List<string> Rechunked) RealConsumer(IDocumentRegistry registry)
     {
         var rechunked = new List<string>();
-        var service = new DocumentReingestService(
-            (docId, _) =>
+        Task<IReadOnlyList<DocumentChunk>> Rechunk(string tenantId, string docId)
+        {
+            lock (rechunked)
             {
-                lock (rechunked)
-                {
-                    rechunked.Add(docId);
-                }
-                return Task.FromResult<IReadOnlyList<DocumentChunk>>([Chunk(docId, 0, $"{docId} text {rechunked.Count}")]);
-            },
-            new StubEmbeddingService(), new InMemoryVectorStore(), registry);
+                rechunked.Add(docId);
+            }
+            return Task.FromResult<IReadOnlyList<DocumentChunk>>([Chunk(docId, 0, $"{tenantId} {docId} text {rechunked.Count}")]);
+        }
+        var service = new DocumentReingestService(
+            (docId, _) => Rechunk("default", docId),
+            new StubEmbeddingService(), new InMemoryVectorStore(), registry,
+            new DocumentReingestOptions { RechunkForTenant = (tenantId, docId, _) => Rechunk(tenantId, docId) });
         var consumer = new IngestEventConsumer(
             new ChannelChangeFeed(), service, (_, _) => Task.CompletedTask, NullLogger<IngestEventConsumer>.Instance);
         return (consumer, rechunked);

@@ -234,6 +234,300 @@ public sealed class DocumentPublicationServiceTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.PublishAsync(prepared));
     }
 
+    [Fact]
+    public async Task Prepare_refuses_a_chunk_that_carries_another_tenant_before_anything_is_embedded()
+    {
+        var store = new InMemoryVectorStore();
+        var registry = new InMemoryDocumentRegistry();
+        var embedder = new ControllableEmbedder();
+        var service = new DocumentPublicationService(embedder, store, registry, Generation, Options);
+        var tenantB = Key(tenant: "tenant-b");
+        var chunk = Chunk("doc-1", 0, "tenant A secret");
+        DocumentChunk[] tenantAText = [chunk with { Metadata = chunk.Metadata with { TenantId = "tenant-a" } }];
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.PrepareAsync(Revision(tenantB, 1, "v1"), tenantAText));
+
+        Assert.Contains("tenant-a", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(0, embedder.BatchCalls);
+        Assert.Empty(await RowsAsync(store));
+        Assert.Null(await registry.GetAsync(tenantB));
+    }
+
+    [Theory]
+    [InlineData(null, "finance")]
+    [InlineData("hr-managers", "finance")]
+    public async Task Prepare_refuses_a_chunk_that_carries_another_access_group(string? revisionGroup, string chunkGroup)
+    {
+        var store = new InMemoryVectorStore();
+        var embedder = new ControllableEmbedder();
+        var service = new DocumentPublicationService(embedder, store, new InMemoryDocumentRegistry(), Generation, Options);
+        var chunk = Chunk("doc-1", 0, "text");
+        DocumentChunk[] chunks = [chunk with { Metadata = chunk.Metadata with { AccessGroup = chunkGroup } }];
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.PrepareAsync(Revision(Key(), 1, "v1", accessGroup: revisionGroup), chunks));
+
+        Assert.Equal(0, embedder.BatchCalls);
+        Assert.Empty(await RowsAsync(store));
+    }
+
+    [Fact]
+    public async Task Prepare_accepts_a_chunk_already_stamped_with_the_revisions_tenant_and_group()
+    {
+        var service = new DocumentPublicationService(new ControllableEmbedder(), new InMemoryVectorStore(), new InMemoryDocumentRegistry(), Generation, Options);
+        var chunk = Chunk("doc-1", 0, "text");
+        DocumentChunk[] chunks = [chunk with { Metadata = chunk.Metadata with { TenantId = "tenant-a", AccessGroup = "finance" } }];
+
+        var prepared = await service.PrepareAsync(Revision(Key(), 1, "v1", accessGroup: "finance"), chunks);
+
+        Assert.True((await service.ValidateAsync(prepared)).IsValid);
+    }
+
+    [Fact]
+    public async Task Publishing_an_older_validated_revision_after_a_newer_one_is_refused_as_stale()
+    {
+        var registry = new InMemoryDocumentRegistry();
+        var observer = new RecordingObserver();
+        var service = new DocumentPublicationService(new ControllableEmbedder(), new InMemoryVectorStore(), registry, Generation, Options, [observer]);
+        var key = Key();
+        var v5 = await service.PrepareAsync(Revision(key, 5, "v5"), Chunks("doc-1", "v5", 1));
+        Assert.True((await service.ValidateAsync(v5)).IsValid);
+        var v6Revision = Revision(key, 6, "v6", accessGroup: "finance");
+        var v6 = await service.PrepareAsync(v6Revision, Chunks("doc-1", "v6", 1));
+        Assert.True((await service.ValidateAsync(v6)).IsValid);
+        await service.PublishAsync(v6);
+        observer.Changes.Clear();
+
+        var stale = await Assert.ThrowsAsync<StaleRevisionException>(() => service.PublishAsync(v5));
+
+        Assert.Equal((5L, 6L), (stale.SourceSequence, stale.LastSourceSequence));
+        var record = await registry.GetAsync(key);
+        Assert.Equal(v6Revision.Version, record!.PublishedVersion);
+        Assert.Equal(PublicationState.Published, record.Revisions.Single(r => r.Revision.Version == v6Revision.Version).State);
+        Assert.Empty(observer.Changes);
+    }
+
+    [Fact]
+    public async Task Publishing_a_revision_overtaken_by_an_unchanged_event_is_refused_as_stale()
+    {
+        var registry = new InMemoryDocumentRegistry();
+        var service = new DocumentPublicationService(new ControllableEmbedder(), new InMemoryVectorStore(), registry, Generation, Options);
+        var key = Key();
+        var v4 = Revision(key, 4, "v4");
+        await PublishAsync(service, v4, Chunks("doc-1", "v4", 1));
+        var v5 = await service.PrepareAsync(Revision(key, 5, "v5"), Chunks("doc-1", "v5", 1));
+        Assert.True((await service.ValidateAsync(v5)).IsValid);
+
+        // Sequence 6 says the source is back to v4's content: an acknowledged no-op.
+        Assert.True((await service.PrepareAsync(Revision(key, 6, "v4"), Chunks("doc-1", "v4", 1))).IsNoOp);
+
+        await Assert.ThrowsAsync<StaleRevisionException>(() => service.PublishAsync(v5));
+        Assert.Equal(v4.Version, (await registry.GetAsync(key))!.PublishedVersion);
+    }
+
+    [Fact]
+    public async Task Two_concurrent_publishes_of_the_same_revision_have_exactly_one_winner()
+    {
+        var registry = new GatedRegistry(new InMemoryDocumentRegistry(), gatedPublishes: 2);
+        var observer = new RecordingObserver();
+        var service = new DocumentPublicationService(new ControllableEmbedder(), new InMemoryVectorStore(), registry, Generation, Options, [observer]);
+        var key = Key();
+        var v1 = Revision(key, 1, "v1");
+        var prepared = await service.PrepareAsync(v1, Chunks("doc-1", "v1", 1));
+        Assert.True((await service.ValidateAsync(prepared)).IsValid);
+
+        // Both read the same registry revision before either writes.
+        var outcomes = await Task.WhenAll(
+            Task.Run(() => service.PublishAsync(prepared)),
+            Task.Run(() => service.PublishAsync(prepared)));
+
+        Assert.Equal(2, registry.PublishCalls);
+        Assert.Equal(1, registry.PublishConflicts);
+        Assert.Single(outcomes, o => !o.Unchanged);
+        Assert.Single(outcomes, o => o.Unchanged);
+        Assert.Single(observer.Changes);
+        Assert.Equal(v1.Version, (await registry.GetAsync(key))!.PublishedVersion);
+    }
+
+    [Fact]
+    public async Task Two_concurrent_publishes_of_different_revisions_leave_the_newest_published()
+    {
+        var registry = new InMemoryDocumentRegistry();
+        var service = new DocumentPublicationService(new ControllableEmbedder(), new InMemoryVectorStore(), registry, Generation, Options);
+        var key = Key();
+        var v5 = await service.PrepareAsync(Revision(key, 5, "v5"), Chunks("doc-1", "v5", 1));
+        Assert.True((await service.ValidateAsync(v5)).IsValid);
+        var v6 = await service.PrepareAsync(Revision(key, 6, "v6"), Chunks("doc-1", "v6", 1));
+        Assert.True((await service.ValidateAsync(v6)).IsValid);
+
+        var older = Task.Run(() => service.PublishAsync(v5));
+        var newer = Task.Run(() => service.PublishAsync(v6));
+
+        await Assert.ThrowsAsync<StaleRevisionException>(() => older);
+        Assert.False((await newer).Unchanged);
+        Assert.Equal(v6.Revision.Version, (await registry.GetAsync(key))!.PublishedVersion);
+    }
+
+    [Fact]
+    public async Task Collect_removes_a_prepared_revision_that_a_newer_sequence_overtook()
+    {
+        var clock = new MutableTimeProvider(Start);
+        var store = new InMemoryVectorStore();
+        var registry = new InMemoryDocumentRegistry(clock);
+        var service = new DocumentPublicationService(new ControllableEmbedder(), store, registry, Generation, Options, time: clock);
+        var key = Key();
+        var v4 = Revision(key, 4, "v4");
+        await PublishAsync(service, v4, Chunks("doc-1", "v4", 1));
+        var v5 = await service.PrepareAsync(Revision(key, 5, "v5"), Chunks("doc-1", "v5", 2));
+        Assert.True((await service.ValidateAsync(v5)).IsValid);
+        Assert.True((await service.PrepareAsync(Revision(key, 6, "v4"), Chunks("doc-1", "v4", 1))).IsNoOp);
+
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var collected = await service.CollectAsync(key);
+
+        Assert.Equal(2, collected.DeletedStorageKeys.Count);
+        Assert.All(await RowsAsync(store), r => Assert.Equal(v4.Version, r.Metadata.DocumentVersion));
+        Assert.Equal(PublicationState.Collected,
+            (await registry.GetAsync(key))!.Revisions.Single(r => r.Revision.SourceSequence == 5).State);
+    }
+
+    [Fact]
+    public async Task Collect_removes_a_prepared_revision_of_a_tombstoned_document()
+    {
+        var clock = new MutableTimeProvider(Start);
+        var store = new InMemoryVectorStore();
+        var registry = new InMemoryDocumentRegistry(clock);
+        var service = new DocumentPublicationService(new ControllableEmbedder(), store, registry, Generation, Options, time: clock);
+        var key = Key();
+        _ = await service.PrepareAsync(Revision(key, 1, "v1"), Chunks("doc-1", "v1", 2));   // never published
+        await service.UnpublishAsync(key);
+
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var collected = await service.CollectAsync(key);
+
+        Assert.Equal(2, collected.DeletedStorageKeys.Count);
+        Assert.Empty(await RowsAsync(store));
+        Assert.Equal(PublicationState.Collected, Assert.Single((await registry.GetAsync(key))!.Revisions).State);
+    }
+
+    [Fact]
+    public async Task Collect_never_marks_a_revision_prepared_again_meanwhile_as_collected()
+    {
+        var clock = new MutableTimeProvider(Start);
+        var registry = new InMemoryDocumentRegistry(clock);
+        DocumentPublicationService? service = null;
+        var key = Key();
+        PreparedDocument? reverted = null;
+        var store = new HookedDeleteStore(new InMemoryVectorStore())
+        {
+            // Between Collect's read and its delete, the content reverts to A: the same
+            // version, so the same storage keys, prepared again.
+            BeforeDelete = async () => reverted ??= await service!.PrepareAsync(Revision(key, 3, "A"), Chunks("doc-1", "A", 1)),
+        };
+        service = new DocumentPublicationService(new ControllableEmbedder(), store, registry, Generation, Options, time: clock);
+        var a = Revision(key, 1, "A");
+        await PublishAsync(service, a, Chunks("doc-1", "A", 1));
+        await PublishAsync(service, Revision(key, 2, "B"), Chunks("doc-1", "B", 1));
+        clock.Advance(TimeSpan.FromMinutes(5));
+
+        await service.CollectAsync(key);
+
+        Assert.NotNull(reverted);
+        var entry = (await registry.GetAsync(key))!.Revisions.Single(r => r.Revision.Version == a.Version);
+        Assert.Equal(3, entry.Revision.SourceSequence);
+        // Its rows were deleted under it: neither collected nor publishable as if complete.
+        Assert.Equal(PublicationState.Rejected, entry.State);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.PublishAsync(reverted!));
+    }
+
+    /// <summary>Holds the first <c>gatedPublishes</c> publishes until all of them have arrived.</summary>
+    private sealed class GatedRegistry(IDocumentRegistry inner, int gatedPublishes) : IDocumentRegistry
+    {
+        private readonly TaskCompletionSource _allArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _publishCalls;
+        private int _publishConflicts;
+
+        public int PublishCalls => Volatile.Read(ref _publishCalls);
+        public int PublishConflicts => Volatile.Read(ref _publishConflicts);
+        public RegistryDurability Durability => inner.Durability;
+
+        public Task<DocumentRecord?> GetAsync(DocumentKey key, CancellationToken cancellationToken = default) =>
+            inner.GetAsync(key, cancellationToken);
+
+        public Task<IReadOnlyDictionary<DocumentKey, string?>> GetPublishedVersionsAsync(IReadOnlyCollection<DocumentKey> keys, CancellationToken cancellationToken = default) =>
+            inner.GetPublishedVersionsAsync(keys, cancellationToken);
+
+        public Task<IReadOnlyDictionary<StorageKey, string?>> GetOwnersAsync(string indexGeneration, IReadOnlyCollection<StorageKey> keys, CancellationToken cancellationToken = default) =>
+            inner.GetOwnersAsync(indexGeneration, keys, cancellationToken);
+
+        public IAsyncEnumerable<DocumentRecord> ListAsync(string indexGeneration, string? tenantId = null, CancellationToken cancellationToken = default) =>
+            inner.ListAsync(indexGeneration, tenantId, cancellationToken);
+
+        public Task<RegistryWriteResult> RecordPreparedAsync(DocumentKey key, RevisionEntry prepared, long expectedRevision, CancellationToken cancellationToken = default) =>
+            inner.RecordPreparedAsync(key, prepared, expectedRevision, cancellationToken);
+
+        public Task<RegistryWriteResult> AcknowledgeSequenceAsync(DocumentKey key, long sourceSequence, long expectedRevision, CancellationToken cancellationToken = default) =>
+            inner.AcknowledgeSequenceAsync(key, sourceSequence, expectedRevision, cancellationToken);
+
+        public Task<RegistryWriteResult> SetStateAsync(DocumentKey key, string version, PublicationState state, long expectedRevision, string? reason = null, CancellationToken cancellationToken = default) =>
+            inner.SetStateAsync(key, version, state, expectedRevision, reason, cancellationToken);
+
+        public async Task<RegistryWriteResult> PublishAsync(DocumentKey key, string version, long expectedRevision, CancellationToken cancellationToken = default)
+        {
+            var call = Interlocked.Increment(ref _publishCalls);
+            if (call <= gatedPublishes)
+            {
+                if (call == gatedPublishes)
+                {
+                    _allArrived.TrySetResult();
+                }
+                await _allArrived.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            }
+            var result = await inner.PublishAsync(key, version, expectedRevision, cancellationToken);
+            if (!result.Succeeded)
+            {
+                Interlocked.Increment(ref _publishConflicts);
+            }
+            return result;
+        }
+
+        public Task<RegistryWriteResult> TombstoneAsync(DocumentKey key, long expectedRevision, CancellationToken cancellationToken = default) =>
+            inner.TombstoneAsync(key, expectedRevision, cancellationToken);
+    }
+
+    /// <summary>Store decorator that runs a hook before each storage-key delete.</summary>
+    private sealed class HookedDeleteStore(InMemoryVectorStore inner) : SmartDocs.Core.Abstractions.IVectorStore
+    {
+        public Func<Task>? BeforeDelete { get; init; }
+        public string CollectionName => inner.CollectionName;
+
+        public Task EnsureCollectionExistsAsync(CancellationToken cancellationToken = default) =>
+            inner.EnsureCollectionExistsAsync(cancellationToken);
+
+        public Task UpsertAsync(IEnumerable<EmbeddedChunk> chunks, CancellationToken cancellationToken = default) =>
+            inner.UpsertAsync(chunks, cancellationToken);
+
+        public Task<IReadOnlyList<RetrievalResult>> SearchAsync(
+            ReadOnlyMemory<float> queryVector, int topK,
+            SmartDocs.Core.Filtering.MetadataFilter? filter = null,
+            CancellationToken cancellationToken = default) =>
+            inner.SearchAsync(queryVector, topK, filter, cancellationToken);
+
+        public Task DeleteAsync(IEnumerable<string> chunkIds, CancellationToken cancellationToken = default) =>
+            inner.DeleteAsync(chunkIds, cancellationToken);
+
+        public async Task DeleteByStorageKeyAsync(IEnumerable<StorageKey> keys, CancellationToken cancellationToken = default)
+        {
+            var list = keys.ToList();
+            if (BeforeDelete is not null)
+            {
+                await BeforeDelete();
+            }
+            await inner.DeleteByStorageKeyAsync(list, cancellationToken);
+        }
+    }
+
     private sealed class RecordingObserver : IPublicationObserver
     {
         public List<DocumentPublished> Changes { get; } = [];

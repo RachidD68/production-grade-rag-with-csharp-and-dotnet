@@ -53,6 +53,15 @@ public sealed record DocumentReingestOptions
 
     /// <summary>The clock for the grace period and the revision stamps; the system clock by default.</summary>
     public TimeProvider? Time { get; init; }
+
+    /// <summary>
+    /// The tenant-aware re-chunk: given (tenant, document), produce that tenant's current chunks.
+    /// When set, it is used for every call, the default tenant included, and the constructor's
+    /// tenant-unaware <c>rechunk</c> is not called. When it is <see langword="null"/>, an event
+    /// for any tenant other than <see cref="DefaultTenantId"/> is refused, because a re-chunk that
+    /// is not told the tenant could return another tenant's source.
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<IReadOnlyList<DocumentChunk>>>? RechunkForTenant { get; init; }
 }
 
 /// <summary>
@@ -130,10 +139,12 @@ public sealed class DocumentReingestService : IDocumentReingestService
     /// Create the re-ingest service.
     /// </summary>
     /// <param name="rechunk">
-    /// Produces the document's current desired chunks (read source, chunk it). An empty
-    /// list means the document no longer exists and all its chunks are removed. In tests
-    /// this is a stub returning a fixed set; in production it wraps the load + chunker
-    /// path (<c>SmartDocs.Ingestion.Chunking.IChunker</c>).
+    /// Produces the document's current desired chunks (read source, chunk it) in the default
+    /// tenant. An empty list means the document no longer exists and all its chunks are
+    /// removed. In tests this is a stub returning a fixed set; in production it wraps the load +
+    /// chunker path (<c>SmartDocs.Ingestion.Chunking.IChunker</c>). It is not told the tenant,
+    /// so it serves only <see cref="DocumentReingestOptions.DefaultTenantId"/>; set
+    /// <see cref="DocumentReingestOptions.RechunkForTenant"/> to ingest other tenants' events.
     /// </param>
     /// <param name="embedder">The current embedding service.</param>
     /// <param name="store">The vector store of the generation to upsert into and delete from.</param>
@@ -251,13 +262,25 @@ public sealed class DocumentReingestService : IDocumentReingestService
     /// come from the event.
     /// </summary>
     /// <exception cref="StaleRevisionException">The event's sequence is not above the registry's.</exception>
-    /// <exception cref="InvalidOperationException">As for <see cref="ReingestDocumentAsync(string, CancellationToken)"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The event is for a tenant other than <see cref="DocumentReingestOptions.DefaultTenantId"/>
+    /// and no <see cref="DocumentReingestOptions.RechunkForTenant"/> is configured (raised before
+    /// anything is read or written); a re-chunked chunk carries another tenant or access group;
+    /// otherwise as for <see cref="ReingestDocumentAsync(string, CancellationToken)"/>.
+    /// </exception>
     public async Task<ReingestOutcome> ReingestDocumentAsync(
         DocumentChanged change, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(change);
         ArgumentException.ThrowIfNullOrWhiteSpace(change.DocumentId, nameof(change));
         ArgumentException.ThrowIfNullOrWhiteSpace(change.TenantId, nameof(change));
+        if (_options.RechunkForTenant is null
+            && !string.Equals(change.TenantId, _options.DefaultTenantId, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"An event for tenant '{change.TenantId}' needs DocumentReingestOptions.RechunkForTenant: the configured "
+                + $"re-chunk is not told the tenant and serves only the default tenant '{_options.DefaultTenantId}'.");
+        }
         var key = _publication.KeyOf(change.TenantId, change.DocumentId);
         using (await _locks.AcquireAsync(LockKey(key), cancellationToken).ConfigureAwait(false))
         {
@@ -285,7 +308,9 @@ public sealed class DocumentReingestService : IDocumentReingestService
 
         // 2. Re-chunk the current document. Boundaries can shift, so the new set may have a
         //    different count than what is indexed today.
-        var chunks = await _rechunk(key.DocumentId, cancellationToken).ConfigureAwait(false);
+        var chunks = _options.RechunkForTenant is { } rechunkForTenant
+            ? await rechunkForTenant(key.TenantId, key.DocumentId, cancellationToken).ConfigureAwait(false)
+            : await _rechunk(key.DocumentId, cancellationToken).ConfigureAwait(false);
         ValidateChunks(key.DocumentId, chunks);
 
         if (chunks.Count == 0)

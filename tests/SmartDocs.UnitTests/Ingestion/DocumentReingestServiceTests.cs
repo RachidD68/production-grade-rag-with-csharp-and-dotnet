@@ -219,13 +219,13 @@ public sealed class DocumentReingestServiceTests
             [Chunk("doc-1", 0, "a"), Chunk("doc-1", 1, "b"), Chunk("doc-1", 2, "c"), Chunk("doc-1", 3, "d")];
         await using (var registry = await FileDocumentRegistry.OpenWriterAsync(dir.Path))
         {
-            var service = new DocumentReingestService((_, _) => Task.FromResult(source), new ControllableEmbedder(), store, registry);
+            var service = new DocumentReingestService((_, _) => Task.FromResult(source), new ControllableEmbedder(), store, registry, TenantAware(() => source));
             await service.ReingestAsync(new DocumentChanged("doc-1", "tenant-a", 10));
         }
 
         await using var reopened = await FileDocumentRegistry.OpenWriterAsync(dir.Path);
         source = [Chunk("doc-1", 0, "a"), Chunk("doc-1", 1, "b")];
-        var restarted = new DocumentReingestService((_, _) => Task.FromResult(source), new ControllableEmbedder(), store, reopened);
+        var restarted = new DocumentReingestService((_, _) => Task.FromResult(source), new ControllableEmbedder(), store, reopened, TenantAware(() => source));
         var outcome = await restarted.ReingestDocumentAsync(new DocumentChanged("doc-1", "tenant-a", 11));
 
         Assert.True(outcome.PriorVersionKnown);
@@ -242,7 +242,7 @@ public sealed class DocumentReingestServiceTests
         IReadOnlyList<DocumentChunk> source = [Chunk("doc-1", 0, "a")];
         var service = new DocumentReingestService(
             (_, _) => Task.FromResult(source), new ControllableEmbedder(), new InMemoryVectorStore(), registry,
-            new DocumentReingestOptions { IndexGeneration = "g-20261119-001" });
+            TenantAware(() => source) with { IndexGeneration = "g-20261119-001" });
 
         Assert.True(await service.ReingestAsync(new DocumentChanged("doc-1", "tenant-b", 7)));
         Assert.False(await service.ReingestAsync(new DocumentChanged("doc-1", "tenant-b", 7)));
@@ -306,6 +306,80 @@ public sealed class DocumentReingestServiceTests
         await service.ReingestAsync("doc-1");
 
         Assert.Equal(new Dictionary<string, string> { ["doc-1#x"] = "x" }, await RowsAsync(inner));
+    }
+
+    /// <summary>Options with a tenant-aware re-chunk that returns <paramref name="source"/> for every tenant.</summary>
+    private static DocumentReingestOptions TenantAware(Func<IReadOnlyList<DocumentChunk>> source) =>
+        new() { RechunkForTenant = (_, _, _) => Task.FromResult(source()) };
+
+    [Fact]
+    public async Task An_event_for_another_tenant_is_refused_when_only_the_tenant_unaware_rechunk_is_configured()
+    {
+        var store = new InMemoryVectorStore();
+        var registry = new InMemoryDocumentRegistry();
+        var rechunked = 0;
+        var service = new DocumentReingestService(
+            (_, _) =>
+            {
+                rechunked++;
+                return Task.FromResult<IReadOnlyList<DocumentChunk>>([Chunk("doc-1", 0, "tenant A text")]);
+            },
+            new ControllableEmbedder(), store, registry);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ReingestAsync(new DocumentChanged("doc-1", "tenant-b", 1)));
+
+        Assert.Equal(0, rechunked);
+        Assert.Empty(await RowsAsync(store));
+        Assert.Null(await registry.GetAsync(new DocumentKey("gen-0", "tenant-b", "doc-1")));
+
+        // The default tenant still works through the tenant-unaware re-chunk.
+        Assert.True(await service.ReingestAsync(new DocumentChanged("doc-1", "default", 1)));
+        Assert.Equal(1, rechunked);
+    }
+
+    [Fact]
+    public async Task The_tenant_aware_rechunk_receives_the_events_tenant()
+    {
+        var store = new InMemoryVectorStore();
+        var asked = new List<(string Tenant, string Document)>();
+        var service = new DocumentReingestService(
+            (_, _) => throw new InvalidOperationException("the tenant-unaware re-chunk must not run"),
+            new ControllableEmbedder(), store, options: new DocumentReingestOptions
+            {
+                RechunkForTenant = (tenant, docId, _) =>
+                {
+                    asked.Add((tenant, docId));
+                    return Task.FromResult<IReadOnlyList<DocumentChunk>>([Chunk(docId, 0, $"{tenant} text")]);
+                },
+            });
+
+        Assert.True(await service.ReingestAsync(new DocumentChanged("doc-1", "tenant-a", 1)));
+        Assert.True(await service.ReingestAsync(new DocumentChanged("doc-1", "tenant-b", 1)));
+        await service.ReingestAsync("doc-1");
+
+        Assert.Equal([("tenant-a", "doc-1"), ("tenant-b", "doc-1"), ("default", "doc-1")], asked);
+        var rows = await store.SearchAsync(new ReadOnlyMemory<float>([1f, 1f]), topK: 100);
+        Assert.Equal(["default text", "tenant-a text", "tenant-b text"], rows.Select(r => r.Chunk.Text).Order(StringComparer.Ordinal));
+        Assert.All(rows, r => Assert.Equal(r.Chunk.Text.Split(' ')[0], r.Chunk.Metadata.TenantId));
+    }
+
+    [Fact]
+    public async Task A_rechunk_that_returns_another_tenants_chunks_is_refused_and_nothing_is_relabelled()
+    {
+        var store = new InMemoryVectorStore();
+        var registry = new InMemoryDocumentRegistry();
+        var tenantAChunk = Chunk("doc-1", 0, "tenant A secret");
+        tenantAChunk = tenantAChunk with { Metadata = tenantAChunk.Metadata with { TenantId = "tenant-a" } };
+        var service = new DocumentReingestService(
+            (_, _) => Task.FromResult<IReadOnlyList<DocumentChunk>>([tenantAChunk]),
+            new ControllableEmbedder(), store, registry,
+            new DocumentReingestOptions { RechunkForTenant = (_, _, _) => Task.FromResult<IReadOnlyList<DocumentChunk>>([tenantAChunk]) });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ReingestAsync(new DocumentChanged("doc-1", "tenant-b", 1)));
+
+        Assert.Empty(await RowsAsync(store));
+        var record = await registry.GetAsync(new DocumentKey("gen-0", "tenant-b", "doc-1"));
+        Assert.True(record is null || record.PublishedVersion is null);
     }
 
     private static void InterlockedMax(ref int target, int value)
