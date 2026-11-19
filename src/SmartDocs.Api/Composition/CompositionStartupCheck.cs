@@ -10,6 +10,9 @@ namespace SmartDocs.Api.Composition;
 internal sealed class CompositionReportHolder(CompositionReport report)
 {
     public CompositionReport Report { get; set; } = report;
+
+    /// <summary>True once the service checks have run (they run once per host).</summary>
+    public bool ServicesVerified { get; set; }
 }
 
 /// <summary>
@@ -21,9 +24,16 @@ internal sealed class CompositionReportHolder(CompositionReport report)
 /// on its own would query an index of its own and skip the exit check, so it is refused.
 /// </summary>
 /// <remarks>
+/// <para>
+/// <see cref="NamedCompositionExtensions.MapCompositionReport"/> runs the check as soon as the
+/// app is built, so a refused composition fails in <c>Program.cs</c> before the host starts;
+/// the startup filter runs it for a host that maps no report. It runs once.
+/// </para>
+/// <para>
 /// The check sees the outermost type of each registration; a decorator a host adds around
 /// an unwrapped retriever hides it. Register such retrievers with
 /// <c>AddSmartDocsAuthorizingRetriever</c>.
+/// </para>
 /// </remarks>
 internal sealed class CompositionStartupCheck(IServiceProvider services, CompositionReportHolder holder) : IStartupFilter
 {
@@ -32,12 +42,22 @@ internal sealed class CompositionStartupCheck(IServiceProvider services, Composi
 
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
     {
-        Verify();
+        Verify(services, holder);
         return next;
     }
 
-    private void Verify()
+    /// <summary>Run the service checks once; throw <see cref="CompositionValidationException"/> when one fails.</summary>
+    public static void Verify(IServiceProvider services, CompositionReportHolder holder)
     {
+        lock (holder)
+        {
+            if (holder.ServicesVerified)
+            {
+                return;
+            }
+            holder.ServicesVerified = true;
+        }
+
         var checks = new List<CompositionCheck>();
 
         var store = services.GetRequiredService<IVectorStore>();

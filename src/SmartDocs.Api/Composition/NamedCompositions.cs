@@ -393,13 +393,17 @@ public static class NamedCompositionExtensions
     }
 
     /// <summary>
-    /// Map <c>GET /health/composition</c>: the composition, every check (configuration and
-    /// services) with its detail, and the revocation SLA. It never shows a secret value.
+    /// Run the service checks of the composition now (the reader store is the authorized
+    /// one; every retriever was built or wrapped by it), then map <c>GET /health/composition</c>:
+    /// the composition, every check (configuration and services) with its detail, and the
+    /// revocation SLA. It never shows a secret value.
     /// </summary>
     /// <param name="app">The endpoint route builder.</param>
+    /// <exception cref="CompositionValidationException">A service check failed.</exception>
     public static IEndpointRouteBuilder MapCompositionReport(this IEndpointRouteBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
+        CompositionStartupCheck.Verify(app.ServiceProvider, app.ServiceProvider.GetRequiredService<CompositionReportHolder>());
         app.MapGet("/health/composition", (CompositionReport report) => Results.Ok(report))
             .WithName("CompositionReport")
             .WithTags("diagnostics");
