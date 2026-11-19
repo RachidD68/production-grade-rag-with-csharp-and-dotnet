@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using ModelContextProtocol.Server;
+using SmartDocs.Core.Authorization;
 
 namespace SmartDocs.Mcp;
 
@@ -10,9 +11,10 @@ namespace SmartDocs.Mcp;
 /// wiring the real pipeline is left to the host.
 /// </summary>
 /// <param name="TrackingId">Opaque id the caller polls for status.</param>
+/// <param name="TenantId">The owning tenant, taken from the caller's context (never from the arguments).</param>
 /// <param name="Silo">The logical silo the content is queued for.</param>
 /// <param name="Status">Queue status (always <c>queued</c> in the stub).</param>
-public sealed record IngestTicket(string TrackingId, string Silo, string Status);
+public sealed record IngestTicket(string TrackingId, string TenantId, string Silo, string Status);
 
 /// <summary>
 /// Seam for the write side of the corpus. Kept deliberately small: the
@@ -22,8 +24,12 @@ public sealed record IngestTicket(string TrackingId, string Silo, string Status)
 /// </summary>
 public interface IIngestSink
 {
-    /// <summary>Queue content for ingestion and return its tracking ticket.</summary>
-    Task<IngestTicket> EnqueueAsync(string content, string silo, CancellationToken cancellationToken = default);
+    /// <summary>Queue content for ingestion into <paramref name="tenantId"/>'s corpus and return its tracking ticket.</summary>
+    /// <param name="tenantId">The owning tenant; the ingestion pipeline stamps it on every chunk.</param>
+    /// <param name="content">The content to ingest.</param>
+    /// <param name="silo">The logical silo.</param>
+    /// <param name="cancellationToken">Cancels the enqueue.</param>
+    Task<IngestTicket> EnqueueAsync(string tenantId, string content, string silo, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -39,14 +45,15 @@ public sealed class InMemoryIngestSink : IIngestSink
     public IReadOnlyCollection<IngestTicket> Queued => _queue.ToArray();
 
     /// <inheritdoc />
-    public Task<IngestTicket> EnqueueAsync(string content, string silo, CancellationToken cancellationToken = default)
+    public Task<IngestTicket> EnqueueAsync(string tenantId, string content, string silo, CancellationToken cancellationToken = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
         ArgumentException.ThrowIfNullOrWhiteSpace(content);
         ArgumentException.ThrowIfNullOrWhiteSpace(silo);
         cancellationToken.ThrowIfCancellationRequested();
 
         var trackingId = Guid.NewGuid().ToString("N")[..12];
-        var ticket = new IngestTicket(trackingId, silo, "queued");
+        var ticket = new IngestTicket(trackingId, tenantId, silo, "queued");
         _queue.Enqueue(ticket);
         return Task.FromResult(ticket);
     }
@@ -63,25 +70,35 @@ public sealed class InMemoryIngestSink : IIngestSink
 /// records a tracking id and returns; the real ingestion pipeline is wired by
 /// the host.
 /// </summary>
+/// <remarks>
+/// The owning tenant is stamped from the request's <see cref="RetrievalContext"/>,
+/// never from the arguments: the tool has no tenant parameter, so a client cannot
+/// write into another tenant's corpus. A call without a context is denied.
+/// </remarks>
 [McpServerToolType]
 public sealed class IngestTool
 {
     private readonly IIngestSink _queue;
+    private readonly IRetrievalContextAccessor _context;
 
-    /// <summary>Create the tool over the (stub) ingest queue.</summary>
-    public IngestTool(IIngestSink queue)
+    /// <summary>Create the tool over the (stub) ingest queue and the request context.</summary>
+    /// <param name="queue">The ingest queue.</param>
+    /// <param name="context">The ambient request context; its tenant owns the content.</param>
+    public IngestTool(IIngestSink queue, IRetrievalContextAccessor context)
     {
         ArgumentNullException.ThrowIfNull(queue);
+        ArgumentNullException.ThrowIfNull(context);
         _queue = queue;
+        _context = context;
     }
 
-    /// <summary>Queue free-text content for ingestion into a silo. WRITE operation — see the type remarks.</summary>
+    /// <summary>Queue free-text content for ingestion into a silo of the caller's tenant. WRITE operation — see the type remarks.</summary>
     [McpServerTool(Name = "ingest", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = true),
      Description(
         "WRITE TOOL — mutates the corpus and widens the security surface. Queues free-text " +
-        "content for ingestion into a silo and returns a tracking id. Unlike the read-only " +
-        "search tools, enabling this lets a client add content that later searches will " +
-        "surface; gate, audit, or omit it accordingly.")]
+        "content for ingestion into a silo of the caller's tenant and returns a tracking id. " +
+        "Unlike the read-only search tools, enabling this lets a client add content that later " +
+        "searches will surface; gate, audit, or omit it accordingly.")]
     public async Task<IngestTicket> IngestAsync(
         [Description("Free-text content to ingest.")] string content,
         [Description("Logical silo (e.g. hr-policies, technical-docs).")] string silo,
@@ -89,6 +106,7 @@ public sealed class IngestTool
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(content);
         ArgumentException.ThrowIfNullOrWhiteSpace(silo);
-        return await _queue.EnqueueAsync(content, silo, cancellationToken).ConfigureAwait(false);
+        var context = McpBoundary.RequireContext(_context);
+        return await _queue.EnqueueAsync(context.TenantId, content, silo, cancellationToken).ConfigureAwait(false);
     }
 }

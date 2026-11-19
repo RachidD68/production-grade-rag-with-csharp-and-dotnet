@@ -7,7 +7,8 @@
 
   <!-- Reuse the offline pipeline (corpus, stubs, DI composition) from the stdio
        sample so the two hosts stay in dev/prod parity over the same corpus. Only
-       the transport and the ITenantContext differ between them. -->
+       the transport, the IRetrievalScopeFactory, the entitlement source and the
+       registry backend differ between them. -->
   <ItemGroup>
     <Compile Include="..\Ch18_McpServer\Corpus.cs" Link="Shared\Corpus.cs" />
     <Compile Include="..\Ch18_McpServer\Stubs.cs" Link="Shared\Stubs.cs" />
@@ -26,6 +27,7 @@
     <ProjectReference Include="..\..\src\SmartDocs.Retrieval\SmartDocs.Retrieval.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Reranking\SmartDocs.Reranking.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Routing\SmartDocs.Routing.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Security\SmartDocs.Security.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Mcp\SmartDocs.Mcp.csproj" />
   </ItemGroup>
 

@@ -2,7 +2,6 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using SmartDocs.Core.Documents;
 using SmartDocs.Reranking;
-using SmartDocs.Retrieval.Graph;
 
 namespace RagInDotNet.Samples.Ch18_McpServer;
 
@@ -98,51 +97,6 @@ internal sealed class PassThroughReranker : IReranker
         ArgumentException.ThrowIfNullOrWhiteSpace(query);
         ArgumentNullException.ThrowIfNull(candidates);
         return Task.FromResult<IReadOnlyList<RetrievalResult>>([.. candidates.Take(topK)]);
-    }
-}
-
-/// <summary>
-/// Minimal in-memory <see cref="IGraphStore"/> for the offline LazyGraphRAG path.
-/// Holds a tiny entity set so <c>graph_search</c> has something to traverse; the
-/// real Neo4j store ships in Chapter 13.
-/// </summary>
-internal sealed class StubGraphStore : IGraphStore
-{
-    private readonly IReadOnlyList<GraphEntity> _entities;
-
-    public StubGraphStore(IReadOnlyList<GraphEntity> entities)
-    {
-        ArgumentNullException.ThrowIfNull(entities);
-        _entities = entities;
-    }
-
-    public Task EnsureSchemaExistsAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-    public Task UpsertEntityAsync(GraphEntity entity, CancellationToken cancellationToken = default) => Task.CompletedTask;
-    public Task UpsertRelationAsync(GraphRelation relation, CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-    public Task<IReadOnlyList<IReadOnlyDictionary<string, object>>> QueryAsync(
-        string query,
-        IReadOnlyDictionary<string, object>? parameters = null,
-        CancellationToken cancellationToken = default)
-        => Task.FromResult<IReadOnlyList<IReadOnlyDictionary<string, object>>>([]);
-
-    public Task<IReadOnlyList<GraphEntity>> TraverseAsync(
-        IEnumerable<string> entityNames,
-        int maxHops,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(entityNames);
-        var names = entityNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        // Return any seed entities that match, plus a couple of neighbors, so
-        // the retriever has a non-empty subgraph to summarize offline.
-        var matched = _entities
-            .Where(e => names.Contains(e.Name) || names.Any(n => e.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))
-            .ToList();
-        if (matched.Count == 0 && _entities.Count > 0)
-        {
-            matched = [.. _entities.Take(2)];
-        }
-        return Task.FromResult<IReadOnlyList<GraphEntity>>(matched);
     }
 }
 

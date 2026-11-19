@@ -8,13 +8,17 @@
 //   search             top-K vector search (read-only)
 //   search_and_rerank  retrieve-broadly, rerank-precisely (read-only, default)
 //   graph_search       LazyGraphRAG subgraph summaries (read-only)
-//   get_chunk          by-id chunk lookup, clearance-scoped (read-only)
-//   ingest             WRITE tool — queues content; widens the security surface
+//   get_chunk          by-id chunk lookup, tenant-qualified (read-only)
+//   ingest             WRITE tool — queues content for the caller's tenant
 // Resource template:
-//   smartdocs://chunk/{id}   chunk text by id, clearance-scoped
+//   smartdocs://chunk/{id}   chunk text by id, tenant-qualified
 //
-// Tenant scoping is Option A: a FixedTenantContext (full-access dev default)
-// here; the HTTP host derives it from the authenticated principal instead.
+// Authorization: every tool call and resource read runs in its own RetrievalContext
+// scope (WithSmartDocsRetrievalScope). stdio has no authenticated principal, so the
+// scope comes from DemoRetrievalScopeFactory: a fixed demo subject whose entitlements
+// and active generation are re-read on EVERY call. Tool output passes the full
+// DisclosureGuard (with TenantGuard) over an in-memory document registry. The HTTP
+// host builds the scope from the bearer token instead.
 //
 // CRITICAL (stdio): stdout is the JSON-RPC wire. ALL logging goes to stderr —
 // a single stray Console.WriteLine on stdout corrupts the protocol.
@@ -23,10 +27,14 @@
 //   dotnet run --project samples/Ch18_McpServer
 // See README.md for the Claude Desktop / VS Code MCP config block.
 
+using System.Collections.Immutable;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using RagInDotNet.Samples.Ch18_McpServer;
+using SmartDocs.Core.Authorization;
+using SmartDocs.Core.Generations;
+using SmartDocs.Core.Registry;
 using SmartDocs.Mcp;
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -34,16 +42,25 @@ var builder = Host.CreateApplicationBuilder(args);
 // stdout is the JSON-RPC channel on stdio: route every log line to stderr.
 builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
 
-// The offline SmartDocs pipeline the tools depend on (embedder, store, dense
-// retriever, no-op reranker, graph retriever, chunk lookup, ingest sink).
-builder.Services.AddSmartDocsOfflinePipeline();
+// The offline corpus, published into an in-memory document registry (the ownership index).
+var registry = new InMemoryDocumentRegistry();
+builder.Services.AddSmartDocsOfflinePipeline(registry);
 
-// stdio has no authenticated principal — use the full-access dev tenant.
-builder.Services.AddSingleton<ITenantContext>(new FixedTenantContext());
+// The demo subject's entitlements: full clearance, no office / silo scope, no groups.
+// Revoke or Disable them here and the next call sees it (within the guard's TTL).
+var entitlements = new InMemoryEntitlementSource();
+entitlements.Set(SmartDocsComposition.DemoTenant, "demo-user",
+    new Entitlements(new SecurityContext("Confidential"), ImmutableHashSet<string>.Empty));
+builder.Services.AddSmartDocsDisclosureGuards(entitlements, registry);
+
+// stdio has no authenticated principal: a fixed demo subject, resolved per call.
+builder.Services.AddSingleton<IRetrievalScopeFactory>(sp => new DemoRetrievalScopeFactory(
+    entitlements, sp.GetRequiredService<IActiveGenerationPointer>(), SmartDocsComposition.DemoTenant, "demo-user"));
 
 builder.Services
     .AddMcpServer()
     .WithStdioServerTransport()
+    .WithSmartDocsRetrievalScope()
     .WithToolsFromAssembly(typeof(SearchTool).Assembly)
     .WithResources<ChunkResource>();
 

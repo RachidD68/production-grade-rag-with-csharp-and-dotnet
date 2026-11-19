@@ -20,6 +20,7 @@
     <ProjectReference Include="..\..\src\SmartDocs.Retrieval\SmartDocs.Retrieval.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Reranking\SmartDocs.Reranking.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Routing\SmartDocs.Routing.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Security\SmartDocs.Security.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Mcp\SmartDocs.Mcp.csproj" />
   </ItemGroup>
 

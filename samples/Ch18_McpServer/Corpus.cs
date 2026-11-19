@@ -6,7 +6,7 @@ namespace RagInDotNet.Samples.Ch18_McpServer;
 /// A deterministic ~180-chunk SmartDocs HR / policy corpus for the MCP server.
 /// Built from a fixed set of policy documents, each split into several short
 /// chunks, across five silos and the full range of confidentiality levels
-/// (Public → Confidential) so the boundary tenant scope has something to
+/// (Public → Confidential) so the disclosure guard has something to
 /// enforce. No model or API key required — the FNV bag-of-words embedder turns
 /// this into reproducible vectors.
 /// </summary>
@@ -234,5 +234,38 @@ internal static class Corpus
 
         _ = baseCount;
         return chunks;
+    }
+
+    /// <summary>
+    /// The second tenant's corpus: one document whose id, <c>hr-vacation</c>, is the
+    /// same as a document of the demo tenant, so the hosts can show that a chunk id
+    /// (<c>hr-vacation#0</c>) is never ambiguous across tenants.
+    /// </summary>
+    public static IReadOnlyList<DocumentChunk> BuildOtherTenant()
+    {
+        var meta = new DocumentMetadata(
+            Id: "hr-vacation",
+            Silo: "hr-policies",
+            Department: "HR",
+            Office: "Paris",
+            ConfidentialityLevel: "Public",
+            DocumentType: "Policy",
+            FiscalYear: 2026,
+            Author: "SmartDocs",
+            LastModified: new DateOnly(2026, 1, 1),
+            Title: "Annual Vacation Policy");
+        string[] paras =
+        [
+            "Fabrikam employees accrue fifteen paid vacation days per calendar year.",
+            "Fabrikam vacation days do not roll over; unused days lapse on December 31.",
+        ];
+        return [.. paras.Select((text, i) => new DocumentChunk(
+            ChunkId: $"hr-vacation#{i}",
+            DocumentId: "hr-vacation",
+            ChunkIndex: i,
+            Text: text,
+            StartCharOffset: 0,
+            EndCharOffset: text.Length,
+            Metadata: meta))];
     }
 }

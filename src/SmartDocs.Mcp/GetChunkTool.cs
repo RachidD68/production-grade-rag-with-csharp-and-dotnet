@@ -1,16 +1,17 @@
 using System.ComponentModel;
 using ModelContextProtocol.Server;
-using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
+using SmartDocs.Core.Registry;
 
 namespace SmartDocs.Mcp;
 
 /// <summary>
 /// The typed result of a <c>get_chunk</c> lookup. <see cref="Found"/> is
 /// <see langword="false"/> both when no chunk has the requested id and when the
-/// chunk exists but the caller's clearance does not cover it — the two cases are
-/// deliberately indistinguishable to the caller so a denied lookup cannot be
-/// used to probe which ids exist.
+/// chunk exists but the caller may not see it — the two cases are deliberately
+/// indistinguishable to the caller so a denied lookup cannot be used to probe which
+/// ids exist.
 /// </summary>
 /// <param name="Found">Whether an authorized chunk was returned.</param>
 /// <param name="Chunk">The chunk when <see cref="Found"/> is <see langword="true"/>; otherwise <see langword="null"/>.</param>
@@ -26,47 +27,60 @@ public sealed record ChunkLookupResult(bool Found, DocumentChunk? Chunk, string 
 }
 
 /// <summary>
-/// MCP tool that resolves a single chunk by its stable id. After the lookup it
-/// applies the boundary tenant scope (Option A): a chunk outside the principal's
-/// clearance is reported as <see cref="ChunkLookupResult.NotFoundOrDenied"/>,
-/// the same response as a genuinely missing id — closing the resource-leakage
-/// gap where an authorized-but-unscoped read could exfiltrate a confidential
-/// chunk by id.
+/// MCP tool that resolves a single chunk by its id, for the caller's tenant only.
 /// </summary>
+/// <remarks>
+/// A chunk id is ambiguous across tenants (two tenants can own <c>doc-1#0</c>) and across
+/// versions (a prepared revision sits beside the published one). The tool therefore never
+/// looks a chunk up by id alone: it builds the <see cref="StorageKey"/>
+/// <c>(ctx.TenantId, chunkId, published version)</c> from the request's
+/// <see cref="RetrievalContext"/> and the document registry, and passes the one row it
+/// names through the <see cref="IDisclosureGuard"/> at
+/// <see cref="DisclosureBoundary.McpTool"/>. Anything else — an unknown id, another
+/// tenant's id, an unpublished version, a row above the caller's clearance — reads back as
+/// <see cref="ChunkLookupResult.NotFoundOrDenied"/>.
+/// </remarks>
 [McpServerToolType]
 public sealed class GetChunkTool
 {
-    private readonly IChunkLookup _lookup;
-    private readonly ITenantContext _tenant;
+    private readonly ITenantChunkLookup _lookup;
+    private readonly IDocumentRegistryReader _registry;
+    private readonly IRetrievalContextAccessor _context;
+    private readonly IDisclosureGuard _guard;
 
-    /// <summary>Create the tool over the chunk lookup and the per-call tenant scope.</summary>
-    public GetChunkTool(IChunkLookup lookup, ITenantContext tenant)
+    /// <summary>Create the tool.</summary>
+    /// <param name="lookup">The tenant-qualified chunk lookup.</param>
+    /// <param name="registry">Names the published version of each document.</param>
+    /// <param name="context">The ambient request context (one scope per tool call).</param>
+    /// <param name="guard">Authorizes the chunk at <see cref="DisclosureBoundary.McpTool"/>.</param>
+    public GetChunkTool(
+        ITenantChunkLookup lookup,
+        IDocumentRegistryReader registry,
+        IRetrievalContextAccessor context,
+        IDisclosureGuard guard)
     {
         ArgumentNullException.ThrowIfNull(lookup);
-        ArgumentNullException.ThrowIfNull(tenant);
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(guard);
         _lookup = lookup;
-        _tenant = tenant;
+        _registry = registry;
+        _context = context;
+        _guard = guard;
     }
 
-    /// <summary>Fetch the full text of a chunk by its stable ChunkId, subject to the caller's clearance.</summary>
+    /// <summary>Fetch the full text of a chunk by its ChunkId, for the caller's tenant and published version only.</summary>
     [McpServerTool(Name = "get_chunk", ReadOnly = true, OpenWorld = false), Description(
-        "Fetch a single chunk by its stable ChunkId (e.g. 'hr-vacation#0'). Read-only. " +
-        "Returns not-found-or-denied when the id does not exist or is outside the caller's clearance.")]
+        "Fetch a single chunk by its ChunkId (e.g. 'hr-vacation#0'). Read-only. " +
+        "Returns not-found-or-denied when the id does not exist for the caller's tenant or the caller may not see it.")]
     public async Task<ChunkLookupResult> GetChunkAsync(
-        [Description("The stable chunk identifier, e.g. 'hr-vacation#0'.")] string chunkId,
+        [Description("The chunk identifier, e.g. 'hr-vacation#0'.")] string chunkId,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(chunkId);
-        var chunk = await _lookup.GetByIdAsync(chunkId, cancellationToken).ConfigureAwait(false);
-        if (chunk is null)
-        {
-            return ChunkLookupResult.NotFoundOrDenied;
-        }
-
-        // Boundary tenant scope AFTER lookup: deny chunks outside the clearance.
-        var filter = _tenant.Security.ToFilter();
-        return filter.Matches(chunk.Metadata)
-            ? ChunkLookupResult.Ok(chunk)
-            : ChunkLookupResult.NotFoundOrDenied;
+        var context = McpBoundary.RequireContext(_context);
+        var chunk = await McpBoundary.ResolveChunkAsync(_lookup, _registry, _guard, context, chunkId, cancellationToken)
+            .ConfigureAwait(false);
+        return chunk is null ? ChunkLookupResult.NotFoundOrDenied : ChunkLookupResult.Ok(chunk);
     }
 }

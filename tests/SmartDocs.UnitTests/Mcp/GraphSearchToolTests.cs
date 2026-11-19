@@ -1,84 +1,157 @@
-using Microsoft.Extensions.AI;
+using System.Collections.Immutable;
 using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Mcp;
 using SmartDocs.Retrieval.Graph;
+using SmartDocs.Security.Authorization;
+using SmartDocs.Security.Retrieval;
+using SmartDocs.UnitTests.Authorization;
 
 namespace SmartDocs.UnitTests.Mcp;
 
 /// <summary>
 /// End-to-end tests of the <c>graph_search</c> MCP tool over the REAL
 /// <see cref="LazyGraphRagRetriever"/> (stub chat client, in-memory graph): the
-/// tool must authorize on the classification the summary inherits from its
-/// source entities, not on a label the retriever made up.
+/// tool must authorize on the classification and the tenant the summary inherits
+/// from its source entities, not on a label the retriever made up
+/// (<see cref="DisclosureBoundary.GraphSummary"/>).
 /// </summary>
 public sealed class GraphSearchToolTests
 {
     private const string AcmeExtraction =
         "{\"entities\":[{\"id\":\"acme\",\"type\":\"Client\",\"name\":\"Acme\"}]}";
 
-    private static async Task<LazyGraphRagRetriever> RetrieverOverAsync(string confidentiality)
+    private readonly InMemoryEntitlementSource _entitlements = new();
+    private readonly CapturingAlertSink _alerts = new();
+    private readonly AmbientRetrievalContextAccessor _accessor = new();
+
+    private async Task<GraphSearchTool> ToolOverAsync(params DocumentChunk[] chunks)
     {
         var graph = new ListGraph();
-        var meta = new DocumentMetadata("acme-msa", "legal-contracts", "Legal", "Paris",
-            confidentiality, "Contract", 2026, "x", new DateOnly(2026, 3, 1), "Acme MSA");
-        var chunk = new DocumentChunk("acme-msa#0", "acme-msa", 0, "Acme master agreement", 0, 21, meta);
         var extractor = new EntityExtractor(new StubChatClient(_ => AcmeExtraction));
-        await new DocumentToGraphPipeline(extractor, graph).IngestAsync([chunk]);
-        return new LazyGraphRagRetriever(extractor, graph, new StubChatClient(_ => "Acme holds the MSA."));
+        var pipeline = new DocumentToGraphPipeline(extractor, graph);
+        foreach (var chunk in chunks)
+        {
+            await pipeline.IngestAsync([chunk]);
+        }
+        var retriever = new LazyGraphRagRetriever(extractor, graph, new StubChatClient(_ => "Acme holds the MSA."),
+            contextAccessor: _accessor);
+
+        // A summary is not a registry row: the graph guard re-reads entitlements and
+        // classifies tenant / clearance / scope / group, without the ownership index.
+        var guard = new DisclosureGuard(_entitlements, registry: null, new TenantGuard(_alerts), _alerts,
+            new DisclosureGuardOptions { EntitlementCacheTtl = TimeSpan.Zero, RequireOwnershipIndex = false });
+        return new GraphSearchTool(retriever, _accessor, new GraphSummaryGuard(guard));
+    }
+
+    private RetrievalContext Caller(string tenant, string clearance, string? office = null)
+    {
+        var entitlements = new Entitlements(new SecurityContext(clearance, Office: office), ImmutableHashSet<string>.Empty);
+        _entitlements.Set(tenant, "caller", entitlements);
+        return new RetrievalContext
+        {
+            TenantId = tenant,
+            SubjectId = "caller",
+            Security = entitlements.Security,
+            AclPolicyVersion = entitlements.PolicyVersion,
+            IndexGeneration = "g-1",
+            PhysicalIndexName = "smartdocs__g-1",
+            RequestId = "req-graph",
+        };
+    }
+
+    private static async Task<IReadOnlyList<RetrievalResult>> AskAsync(GraphSearchTool tool, RetrievalContext caller)
+    {
+        using var scope = AmbientRetrievalContextAccessor.Begin(caller);
+        return await tool.GraphSearchAsync("Tell me about Acme");
     }
 
     [Fact]
     public async Task GraphSearch_never_returns_a_summary_built_from_a_restricted_entity_to_an_internal_caller()
     {
-        var tool = new GraphSearchTool(await RetrieverOverAsync("Restricted"),
-            new FixedTenantContext(new SecurityContext("Internal")));
+        var tool = await ToolOverAsync(Chunk("tenant-a", "acme-msa", "Acme master agreement", "Restricted"));
 
-        var results = await tool.GraphSearchAsync("Tell me about Acme");
-
-        Assert.Empty(results);
+        Assert.Empty(await AskAsync(tool, Caller("tenant-a", "Internal")));
     }
 
     [Fact]
     public async Task GraphSearch_returns_the_summary_to_a_caller_cleared_for_its_label()
     {
-        var tool = new GraphSearchTool(await RetrieverOverAsync("Restricted"),
-            new FixedTenantContext(new SecurityContext("Restricted")));
+        var tool = await ToolOverAsync(Chunk("tenant-a", "acme-msa", "Acme master agreement", "Restricted"));
 
-        var hit = Assert.Single(await tool.GraphSearchAsync("Tell me about Acme"));
+        var hit = Assert.Single(await AskAsync(tool, Caller("tenant-a", "Restricted")));
 
         Assert.Equal("Restricted", hit.Chunk.Metadata.ConfidentialityLevel);
+        Assert.Equal("tenant-a", hit.Chunk.Metadata.TenantId);
         Assert.Equal("Acme holds the MSA.", hit.Chunk.Text);
     }
 
     [Fact]
     public async Task GraphSearch_office_scoped_caller_sees_a_summary_whose_sources_are_all_in_that_office()
     {
-        var tool = new GraphSearchTool(await RetrieverOverAsync("Internal"),
-            new FixedTenantContext(new SecurityContext("Internal", Office: "Paris")));
+        var tool = await ToolOverAsync(Chunk("tenant-a", "acme-msa", "Acme master agreement", "Internal"));
 
-        Assert.Single(await tool.GraphSearchAsync("Tell me about Acme"));
+        Assert.Single(await AskAsync(tool, Caller("tenant-a", "Internal", office: "Paris")));
     }
 
     [Fact]
     public async Task GraphSearch_a_later_public_ingest_does_not_open_a_restricted_entity_to_an_internal_caller()
     {
-        var graph = new ListGraph();
-        var extractor = new EntityExtractor(new StubChatClient(_ => AcmeExtraction));
-        var pipeline = new DocumentToGraphPipeline(extractor, graph);
-        await pipeline.IngestAsync([Chunk("acme-msa", "Acme master agreement", "Restricted")]);
-        await pipeline.IngestAsync([Chunk("acme-brochure", "Acme brochure", "Public")]);
-        var tool = new GraphSearchTool(
-            new LazyGraphRagRetriever(extractor, graph, new StubChatClient(_ => "Acme holds the MSA.")),
-            new FixedTenantContext(new SecurityContext("Internal")));
+        var tool = await ToolOverAsync(
+            Chunk("tenant-a", "acme-msa", "Acme master agreement", "Restricted"),
+            Chunk("tenant-a", "acme-brochure", "Acme brochure", "Public"));
 
-        Assert.Empty(await tool.GraphSearchAsync("Tell me about Acme"));
+        Assert.Empty(await AskAsync(tool, Caller("tenant-a", "Internal")));
     }
 
-    private static DocumentChunk Chunk(string id, string text, string confidentiality)
+    [Fact]
+    public async Task GraphSearch_never_returns_another_tenants_summary()
+    {
+        var tool = await ToolOverAsync(Chunk("tenant-b", "acme-msa", "Acme master agreement", "Public"));
+
+        Assert.Empty(await AskAsync(tool, Caller("tenant-a", "Restricted")));
+        Assert.Single(await AskAsync(tool, Caller("tenant-b", "Public")));
+    }
+
+    [Fact]
+    public async Task GraphSearch_withholds_an_entity_two_tenants_wrote_facts_about()
+    {
+        var tool = await ToolOverAsync(
+            Chunk("tenant-a", "acme-msa", "Acme master agreement", "Public"),
+            Chunk("tenant-b", "acme-nda", "Acme NDA", "Public"));
+
+        Assert.Empty(await AskAsync(tool, Caller("tenant-a", "Restricted")));
+        Assert.Empty(await AskAsync(tool, Caller("tenant-b", "Restricted")));
+    }
+
+    [Fact]
+    public async Task GraphSearch_without_a_retrieval_context_is_denied()
+    {
+        var tool = await ToolOverAsync(Chunk("tenant-a", "acme-msa", "Acme master agreement", "Public"));
+
+        await Assert.ThrowsAsync<RetrievalContextRequiredException>(() => tool.GraphSearchAsync("Tell me about Acme"));
+    }
+
+    [Fact]
+    public async Task GraphSearch_a_revoked_subject_gets_no_summary()
+    {
+        var tool = await ToolOverAsync(Chunk("tenant-a", "acme-msa", "Acme master agreement", "Public"));
+        var caller = Caller("tenant-a", "Public");
+        Assert.Single(await AskAsync(tool, caller));
+
+        _entitlements.Disable("tenant-a", "caller");
+
+        Assert.Empty(await AskAsync(tool, caller));
+    }
+
+    private static DocumentChunk Chunk(string tenant, string id, string text, string confidentiality)
     {
         var meta = new DocumentMetadata(id, "legal-contracts", "Legal", "Paris",
-            confidentiality, "Contract", 2026, "x", new DateOnly(2026, 3, 1), id);
+            confidentiality, "Contract", 2026, "x", new DateOnly(2026, 3, 1), id)
+        {
+            TenantId = tenant,
+            DocumentVersion = "v1",
+        };
         return new DocumentChunk(id + "#0", id, 0, text, 0, text.Length, meta);
     }
 

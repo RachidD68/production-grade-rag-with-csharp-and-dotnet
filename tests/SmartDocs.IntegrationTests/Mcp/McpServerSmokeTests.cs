@@ -29,6 +29,15 @@ namespace SmartDocs.IntegrationTests.Mcp;
 /// </summary>
 public sealed class McpServerSmokeTests : IClassFixture<McpServerSmokeTests.TestAuthFactory>
 {
+    /// <summary>Request header the test scheme reads the principal's <c>tid</c> claim from.</summary>
+    public const string TenantHeader = "X-Test-Tenant";
+
+    /// <summary>A <see cref="TenantHeader"/> value that issues a principal with no tenant claim.</summary>
+    public const string NoTenant = "(none)";
+
+    /// <summary>The tenant the test principal belongs to when no header is sent.</summary>
+    public const string DefaultTenant = "contoso-demo";
+
     private readonly TestAuthFactory _factory;
 
     public McpServerSmokeTests(TestAuthFactory factory)
@@ -74,7 +83,8 @@ public sealed class McpServerSmokeTests : IClassFixture<McpServerSmokeTests.Test
     {
         // The SDK activates SearchTool per call from the host's DI container, so
         // this proves the composition provides every constructor dependency
-        // (embedding service, vector store, reranker, caller scope).
+        // (embedding service, vector store, reranker, context accessor, guard) and
+        // that the per-call retrieval scope is begun from the bearer principal.
         var httpClient = _factory.CreateClient();
         httpClient.BaseAddress = new Uri(httpClient.BaseAddress!, "/");
 
@@ -112,7 +122,8 @@ public sealed class McpServerSmokeTests : IClassFixture<McpServerSmokeTests.Test
             {
                 // Replace whatever authentication the sample registered with a
                 // single always-on test scheme that issues a Confidential
-                // principal, so RequireAuthorization() passes deterministically.
+                // principal of a tenant (the tid claim the retrieval scope reads),
+                // so RequireAuthorization() passes deterministically.
                 services.AddAuthentication(TestAuthHandler.SchemeName)
                     .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
                 services.AddAuthorization(options =>
@@ -124,7 +135,11 @@ public sealed class McpServerSmokeTests : IClassFixture<McpServerSmokeTests.Test
         }
     }
 
-    /// <summary>Always-authenticated test handler — issues a fixed Confidential principal.</summary>
+    /// <summary>
+    /// Always-authenticated test handler — issues a Confidential principal (<c>sub</c>
+    /// <c>test-user</c>) of the tenant named by <see cref="TenantHeader"/>
+    /// (<see cref="DefaultTenant"/> when absent; no <c>tid</c> claim for <see cref="NoTenant"/>).
+    /// </summary>
     private sealed class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
     {
         public const string SchemeName = "Test";
@@ -139,11 +154,19 @@ public sealed class McpServerSmokeTests : IClassFixture<McpServerSmokeTests.Test
 
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
-            var claims = new[]
+            var tenant = Request.Headers.TryGetValue(TenantHeader, out var header) && header.Count > 0
+                ? header[0]
+                : DefaultTenant;
+            var claims = new List<Claim>
             {
-                new Claim(ClaimTypes.Name, "test-user"),
-                new Claim("clearance", "Confidential"),
+                new(ClaimTypes.Name, "test-user"),
+                new(ClaimTypes.NameIdentifier, "test-user"),
+                new("clearance", "Confidential"),
             };
+            if (!string.Equals(tenant, NoTenant, StringComparison.Ordinal))
+            {
+                claims.Add(new Claim("tid", tenant!));
+            }
             var identity = new ClaimsIdentity(claims, SchemeName);
             var principal = new ClaimsPrincipal(identity);
             var ticket = new AuthenticationTicket(principal, SchemeName);

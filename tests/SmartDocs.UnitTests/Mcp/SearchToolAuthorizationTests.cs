@@ -8,7 +8,7 @@ using SmartDocs.Mcp;
 using SmartDocs.Reranking;
 using SmartDocs.Reranking.DependencyInjection;
 using SmartDocs.Retrieval;
-using SmartDocs.Retrieval.VectorStores;
+using SmartDocs.UnitTests.Authorization;
 
 namespace SmartDocs.UnitTests.Mcp;
 
@@ -30,7 +30,9 @@ public sealed class SearchToolAuthorizationTests
     public async Task SearchAndRerank_never_sends_a_chunk_outside_the_caller_scope_to_the_reranker()
     {
         var recorder = new RecordingReranker();
-        await using var sp = BuildProvider(recorder, PublicCaller());
+        var (sp, caller) = await BuildProviderAsync(recorder, "Public");
+        await using var _ = sp;
+        using var scope = AmbientRetrievalContextAccessor.Begin(caller);
         var tool = ActivatorUtilities.CreateInstance<SearchTool>(sp);
 
         await tool.SearchAndRerankAsync("vacation policy", k: 5, candidateCount: 20);
@@ -43,7 +45,9 @@ public sealed class SearchToolAuthorizationTests
     [Fact]
     public async Task SearchAndRerank_returns_k_authorized_hits_when_the_nearest_chunks_are_restricted()
     {
-        await using var sp = BuildProvider(new RecordingReranker(), PublicCaller());
+        var (sp, caller) = await BuildProviderAsync(new RecordingReranker(), "Public");
+        await using var _ = sp;
+        using var scope = AmbientRetrievalContextAccessor.Begin(caller);
         var tool = ActivatorUtilities.CreateInstance<SearchTool>(sp);
 
         var results = await tool.SearchAndRerankAsync("vacation policy", k: 5, candidateCount: 20);
@@ -55,7 +59,9 @@ public sealed class SearchToolAuthorizationTests
     [Fact]
     public async Task Search_returns_k_authorized_hits_when_the_nearest_chunks_are_restricted()
     {
-        await using var sp = BuildProvider(new RecordingReranker(), PublicCaller());
+        var (sp, caller) = await BuildProviderAsync(new RecordingReranker(), "Public");
+        await using var _ = sp;
+        using var scope = AmbientRetrievalContextAccessor.Begin(caller);
         var tool = ActivatorUtilities.CreateInstance<SearchTool>(sp);
 
         var results = await tool.SearchAsync("vacation policy", k: 5);
@@ -71,7 +77,9 @@ public sealed class SearchToolAuthorizationTests
         // defensive pool check must still keep restricted text from the reranker,
         // and its exit check must keep it out of the result.
         var recorder = new RecordingReranker();
-        await using var sp = BuildProvider(recorder, PublicCaller(), ignoreFilter: true);
+        var (sp, caller) = await BuildProviderAsync(recorder, "Public", ignoreFilter: true);
+        await using var _ = sp;
+        using var scope = AmbientRetrievalContextAccessor.Begin(caller);
         var tool = ActivatorUtilities.CreateInstance<SearchTool>(sp);
 
         var results = await tool.SearchAndRerankAsync("vacation policy", k: 5, candidateCount: 20);
@@ -85,7 +93,9 @@ public sealed class SearchToolAuthorizationTests
     public async Task Search_never_reranks_even_when_the_host_registered_RerankingMiddleware()
     {
         var recorder = new RecordingReranker();
-        await using var sp = BuildProvider(recorder, FullAccessCaller(), decorateWithMiddleware: true);
+        var (sp, caller) = await BuildProviderAsync(recorder, "Confidential", decorateWithMiddleware: true);
+        await using var _ = sp;
+        using var scope = AmbientRetrievalContextAccessor.Begin(caller);
         var tool = ActivatorUtilities.CreateInstance<SearchTool>(sp);
 
         await tool.SearchAsync("vacation policy", k: 5);
@@ -97,7 +107,9 @@ public sealed class SearchToolAuthorizationTests
     public async Task SearchAndRerank_reranks_exactly_once_even_when_the_host_registered_RerankingMiddleware()
     {
         var recorder = new RecordingReranker();
-        await using var sp = BuildProvider(recorder, FullAccessCaller(), decorateWithMiddleware: true);
+        var (sp, caller) = await BuildProviderAsync(recorder, "Confidential", decorateWithMiddleware: true);
+        await using var _ = sp;
+        using var scope = AmbientRetrievalContextAccessor.Begin(caller);
         var tool = ActivatorUtilities.CreateInstance<SearchTool>(sp);
 
         var results = await tool.SearchAndRerankAsync("vacation policy", k: 5, candidateCount: 20);
@@ -108,27 +120,21 @@ public sealed class SearchToolAuthorizationTests
 
     // --- Composition ----------------------------------------------------------
 
-    private static FixedTenantContext PublicCaller() => new(new SecurityContext("Public"));
-
-    private static FixedTenantContext FullAccessCaller() => new(new SecurityContext("Confidential"));
-
-    private static ServiceProvider BuildProvider(
+    private static async Task<(ServiceProvider Provider, RetrievalContext Caller)> BuildProviderAsync(
         RecordingReranker reranker,
-        ITenantContext tenant,
+        string clearance,
         bool decorateWithMiddleware = false,
         bool ignoreFilter = false)
     {
         var embeddings = new AxisEmbeddingService();
-        var inner = new InMemoryVectorStore("f08");
+        var world = new AuthorizationWorld();
         for (var i = 0; i < CorpusSize; i++)
         {
             var level = i < RestrictedCount ? "Internal" : "Public";
-            var chunk = Chunk($"doc-{i:D2}", $"passage {i}", level);
             // Cosine to the query axis decreases with i, so doc-00 is nearest.
-            var vector = new float[] { 1f, i * 0.1f };
-            inner.UpsertAsync([new EmbeddedChunk(chunk, vector, embeddings.EmbeddingModel)]).GetAwaiter().GetResult();
+            await world.PublishAsync("tenant-a", $"doc-{i:D2}", $"passage {i}", [1f, i * 0.1f, 0f, 0f], level);
         }
-        IVectorStore store = ignoreFilter ? new FilterIgnoringStore(inner) : inner;
+        IVectorStore store = ignoreFilter ? new FilterIgnoringStore(world.Store) : world.Store;
 
         var services = new ServiceCollection();
         services.AddSingleton<IEmbeddingService>(embeddings);
@@ -143,15 +149,9 @@ public sealed class SearchToolAuthorizationTests
         // Registered last so it wins over the reranker AddSmartDocsReranking adds;
         // RerankingMiddleware resolves the same instance.
         services.AddSingleton<IReranker>(reranker);
-        services.AddSingleton(tenant);
-        return services.BuildServiceProvider();
-    }
-
-    private static DocumentChunk Chunk(string id, string text, string confidentiality)
-    {
-        var meta = new DocumentMetadata(id, "hr-policies", "HR", "Montreal",
-            confidentiality, "Policy", 2026, "SmartDocs", new DateOnly(2026, 1, 1), $"Title {id}");
-        return new DocumentChunk($"{id}#0", id, 0, text, 0, text.Length, meta);
+        services.AddSingleton<IRetrievalContextAccessor>(world.Accessor);
+        services.AddSingleton<IDisclosureGuard>(world.Guard);
+        return (services.BuildServiceProvider(), world.Grant("tenant-a", "caller", clearance));
     }
 
     // --- Fakes -----------------------------------------------------------------
@@ -176,11 +176,11 @@ public sealed class SearchToolAuthorizationTests
     /// <summary>Embeds every query onto the first axis; chunks are pre-embedded.</summary>
     private sealed class AxisEmbeddingService : IEmbeddingService
     {
-        private static readonly float[] QueryAxis = [1f, 0f];
+        private static readonly float[] QueryAxis = [1f, 0f, 0f, 0f];
 
-        public string EmbeddingModel => "axis-2";
+        public string EmbeddingModel => "axis-4";
 
-        public int Dimensions => 2;
+        public int Dimensions => 4;
 
         public Task<EmbeddedChunk> EmbedAsync(DocumentChunk chunk, CancellationToken cancellationToken = default)
             => Task.FromResult(new EmbeddedChunk(chunk, QueryAxis, EmbeddingModel));
