@@ -16,7 +16,10 @@
     <ProjectReference Include="..\..\src\SmartDocs.Generation\SmartDocs.Generation.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Retrieval\SmartDocs.Retrieval.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Mcp\SmartDocs.Mcp.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Ingestion\SmartDocs.Ingestion.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Operations\SmartDocs.Operations.csproj" />
+    <!-- Agent sessions: the sample-only erasure adapter over the partitioned session store. -->
+    <ProjectReference Include="..\..\src\SmartDocs.Agents\SmartDocs.Agents.csproj" />
   </ItemGroup>
 
 </Project>
