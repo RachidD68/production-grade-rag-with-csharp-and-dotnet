@@ -19,13 +19,13 @@
 //      book. We wire them behind a config check and skip with a clear message
 //      when no Foundry endpoint is configured.
 //
-// Run: dotnet run --project samples/Ch20_SafetyEval
+// Run: dotnet run --project samples/SafetyEval
 
 using Azure.Core;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.AI.Evaluation;
 using Microsoft.Extensions.AI.Evaluation.Safety;
-using RagInDotNet.Samples.Ch20_SafetyEval;
+using RagInDotNet.Samples.SafetyEval;
 
 Console.WriteLine("=== Ch20: Evaluating for safety (offline canary + guarded Foundry evaluators) ===");
 Console.WriteLine();

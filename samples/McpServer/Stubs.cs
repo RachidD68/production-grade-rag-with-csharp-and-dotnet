@@ -3,7 +3,7 @@ using Microsoft.Extensions.AI;
 using SmartDocs.Core.Documents;
 using SmartDocs.Reranking;
 
-namespace RagInDotNet.Samples.Ch18_McpServer;
+namespace RagInDotNet.Samples.McpServer;
 
 /// <summary>
 /// Deterministic bag-of-words <see cref="IEmbeddingGenerator{TInput,TEmbedding}"/>.

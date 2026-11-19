@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch07_IndexingStrategies</RootNamespace>
-    <AssemblyName>Ch07_IndexingStrategies</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.IndexingStrategies</RootNamespace>
+    <AssemblyName>IndexingStrategies</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

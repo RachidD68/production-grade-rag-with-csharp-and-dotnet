@@ -47,7 +47,7 @@ public sealed class CitationStatusTests
     [Fact]
     public void Marker_after_the_full_stop_annotates_the_preceding_sentence()
     {
-        // The repo's own answer style (samples/Ch24_TrustByDesign).
+        // The repo's own answer style (samples/TrustByDesign).
         var citations = CitationPipeline.ExtractCitations(
             "You are entitled to 25 vacation days per year. [Source 1]", [Source("a", "25 days")]);
 

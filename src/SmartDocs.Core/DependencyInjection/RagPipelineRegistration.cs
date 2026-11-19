@@ -39,8 +39,8 @@ public static class RagPipelineRegistration
         // composes additional services from SmartDocs.Retrieval,
         // SmartDocs.Reranking, SmartDocs.Generation, SmartDocs.Performance,
         // SmartDocs.Security, and SmartDocs.Operations as the options
-        // dictate. The pattern is shown in samples/Ch25_Capstone (when it
-        // ships in Phase 8 polish).
+        // dictate. The SmartDocs.Api named compositions (docs/compositions.md)
+        // and samples/VerticalSliceVariant show the pattern.
 
         return services;
     }

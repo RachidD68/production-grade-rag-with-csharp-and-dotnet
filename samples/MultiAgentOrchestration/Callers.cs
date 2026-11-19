@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using SmartDocs.Core.Authorization;
 
-namespace RagInDotNet.Samples.Ch19_MultiAgentOrchestration;
+namespace RagInDotNet.Samples.MultiAgentOrchestration;
 
 /// <summary>
 /// The sample's callers. A host builds the <see cref="RetrievalContext"/> once per request

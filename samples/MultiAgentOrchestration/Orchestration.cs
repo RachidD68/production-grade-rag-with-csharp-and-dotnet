@@ -7,7 +7,7 @@ using SmartDocs.Agents.Telemetry;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Authorization;
 
-namespace RagInDotNet.Samples.Ch19_MultiAgentOrchestration;
+namespace RagInDotNet.Samples.MultiAgentOrchestration;
 
 /// <summary>
 /// Builds and runs the Chapter-19 multi-agent research graph with MAF Workflows:

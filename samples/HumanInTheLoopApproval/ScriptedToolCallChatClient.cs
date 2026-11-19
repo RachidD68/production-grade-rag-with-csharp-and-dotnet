@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 
-namespace RagInDotNet.Samples.Ch23_HumanInTheLoopApproval;
+namespace RagInDotNet.Samples.HumanInTheLoopApproval;
 
 /// <summary>
 /// The offline model of the sample. On a user turn that starts with <c>Read</c>,

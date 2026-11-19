@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch09_RerankingEval</RootNamespace>
-    <AssemblyName>Ch09_RerankingEval</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.RerankingEval</RootNamespace>
+    <AssemblyName>RerankingEval</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

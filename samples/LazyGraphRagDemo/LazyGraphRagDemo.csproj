@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch17_LazyGraphRagDemo</RootNamespace>
-    <AssemblyName>Ch17_LazyGraphRagDemo</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.LazyGraphRagDemo</RootNamespace>
+    <AssemblyName>LazyGraphRagDemo</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

@@ -2,7 +2,7 @@ using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using ModelContextProtocol.Client;
 
-namespace RagInDotNet.Samples.Ch18_McpServer;
+namespace RagInDotNet.Samples.McpServer;
 
 /// <summary>
 /// Illustrative MCP <em>client</em> using the Microsoft Agent Framework (MAF)
@@ -50,7 +50,7 @@ internal static class SmartDocsMcpClient
             {
                 Name = "SmartDocs",
                 Command = "dotnet",
-                Arguments = ["run", "--project", "samples/Ch18_McpServer"],
+                Arguments = ["run", "--project", "samples/McpServer"],
             }),
             cancellationToken: cancellationToken).ConfigureAwait(false);
 

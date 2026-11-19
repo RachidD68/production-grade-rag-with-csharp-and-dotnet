@@ -5,7 +5,7 @@ namespace SmartDocs.IntegrationTests.Mcp;
 
 /// <summary>
 /// The MCP boundary end to end, over the Streamable-HTTP sample host
-/// (<c>samples/Ch18_McpHttpServer</c>): each call begins its own
+/// (<c>samples/McpHttpServer</c>): each call begins its own
 /// <c>RetrievalContext</c> scope from the bearer principal
 /// (<c>ClaimsRetrievalScopeFactory</c>), and tool output passes <c>DisclosureGuard</c>
 /// (with <c>TenantGuard</c>) over the durable registry's lock-free reader. The host

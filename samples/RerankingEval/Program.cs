@@ -1,4 +1,4 @@
-// Run: dotnet run --project samples/Ch09_RerankingEval
+// Run: dotnet run --project samples/RerankingEval
 //
 // Chapter 9 — Reranking.
 //
@@ -22,7 +22,7 @@
 using System.Globalization;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
-using RagInDotNet.Samples.Ch09_RerankingEval;
+using RagInDotNet.Samples.RerankingEval;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 using SmartDocs.Evaluation;

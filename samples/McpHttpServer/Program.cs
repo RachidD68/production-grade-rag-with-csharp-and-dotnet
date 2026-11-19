@@ -1,6 +1,6 @@
 // Chapter 18 — Model Context Protocol — Streamable HTTP MCP server (prod).
 //
-// The production sibling of the stdio server (samples/Ch18_McpServer): the same
+// The production sibling of the stdio server (samples/McpServer): the same
 // SmartDocs pipeline and the same tools, exposed over the Streamable HTTP
 // transport at a single /mcp endpoint, behind JWT bearer authentication.
 //
@@ -25,14 +25,14 @@
 // /mcp endpoint to route requests to.
 //
 // Run:
-//   dotnet run --project samples/Ch18_McpHttpServer
+//   dotnet run --project samples/McpHttpServer
 // Configure Mcp:Authority / Mcp:Audience (appsettings or env) to point at your
 // OAuth authorization server. Mcp:EntitlementsFile switches the entitlement source
 // from the token's claims to a revocable server-side file.
 
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using ModelContextProtocol.AspNetCore;
-using RagInDotNet.Samples.Ch18_McpServer; // shared offline pipeline (linked)
+using RagInDotNet.Samples.McpServer; // shared offline pipeline (linked)
 using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Generations;
 using SmartDocs.Ingestion.Registry;

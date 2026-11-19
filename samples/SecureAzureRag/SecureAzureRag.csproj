@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch23_SecureAzureRag</RootNamespace>
-    <AssemblyName>Ch23_SecureAzureRag</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.SecureAzureRag</RootNamespace>
+    <AssemblyName>SecureAzureRag</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,5 +1,5 @@
 using Microsoft.Extensions.AI;
-using RagInDotNet.Samples.Ch02_SkToMafMigration;
+using RagInDotNet.Samples.SkToMafMigration;
 
 namespace SmartDocs.UnitTests.Samples;
 

@@ -26,13 +26,13 @@ carries no tenant or ownership stamps. It is not a multi-tenant host and must no
 be deployed as one. The second edition's MCP boundary — one `RetrievalContext`
 scope per tool call, tenant-qualified `get_chunk`, the guard on every tool output,
 `ingest` stamping the caller's tenant — lives in `SmartDocs.Mcp` and is composed by
-the two Chapter 18 hosts (`samples/Ch18_McpServer` over stdio,
-`samples/Ch18_McpHttpServer` over Streamable HTTP). This sample shows only the AOT
+the two Chapter 18 hosts (`samples/McpServer` over stdio,
+`samples/McpHttpServer` over Streamable HTTP). This sample shows only the AOT
 publishing path.
 
 ## The AOT toggles (the part the chapter prints)
 
-In `Ch21_AotMcpServer.csproj`:
+In `AotMcpServer.csproj`:
 
 ```xml
 <PublishAot>true</PublishAot>
@@ -52,7 +52,7 @@ warnings.
 ## Publishing it
 
 ```bash
-dotnet publish samples/Ch21_AotMcpServer/Ch21_AotMcpServer.csproj \
+dotnet publish samples/AotMcpServer/AotMcpServer.csproj \
     -c Release -r win-x64 -p:PublishAot=true
 ```
 
@@ -74,7 +74,7 @@ On the authoring machine (June 2026, .NET SDK 10.0.301):
   That is an **environment prerequisite** (the `link.exe` native linker), not a
   code problem — see <https://aka.ms/nativeaot-prerequisites>. Install the
   "Desktop development with C++" workload and the publish produces a single
-  native `Ch21_AotMcpServer.exe`.
+  native `AotMcpServer.exe`.
 
 So: the AOT path is **real and analyses clean**, and is **documented rather than
 shipped as a prebuilt native binary** because the CI/authoring box does not have

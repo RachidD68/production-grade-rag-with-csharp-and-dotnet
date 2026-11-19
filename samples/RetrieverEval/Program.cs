@@ -14,15 +14,15 @@
 // legs are unaffected.
 //
 // Run (offline, default):
-//   dotnet run --project samples/Ch08_RetrieverEval
+//   dotnet run --project samples/RetrieverEval
 //
 // Run with a real embedder:
-//   CH08_USE_OLLAMA=1 dotnet run --project samples/Ch08_RetrieverEval
+//   CH08_USE_OLLAMA=1 dotnet run --project samples/RetrieverEval
 
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using OllamaSharp;
-using RagInDotNet.Samples.Ch08_RetrieverEval;
+using RagInDotNet.Samples.RetrieverEval;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 using SmartDocs.Evaluation;

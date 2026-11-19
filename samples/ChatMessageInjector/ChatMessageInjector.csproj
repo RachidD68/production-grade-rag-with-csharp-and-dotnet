@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch15_ChatMessageInjector</RootNamespace>
-    <AssemblyName>Ch15_ChatMessageInjector</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.ChatMessageInjector</RootNamespace>
+    <AssemblyName>ChatMessageInjector</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

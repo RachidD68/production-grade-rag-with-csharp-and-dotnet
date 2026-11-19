@@ -11,8 +11,8 @@
 // stamped rows, an AuthorizedVectorStore, and one ambient RetrievalContext per
 // request. Set the provider to Ollama to answer with a local model.
 
-using RagInDotNet.Samples.Ch25_VerticalSliceVariant.Features.Ask;
-using RagInDotNet.Samples.Ch25_VerticalSliceVariant.Features.Health;
+using RagInDotNet.Samples.VerticalSliceVariant.Features.Ask;
+using RagInDotNet.Samples.VerticalSliceVariant.Features.Health;
 using SmartDocs.Core.DependencyInjection;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -27,7 +27,7 @@ AskFeature.MapEndpoints(app);
 
 app.Run();
 
-namespace RagInDotNet.Samples.Ch25_VerticalSliceVariant
+namespace RagInDotNet.Samples.VerticalSliceVariant
 {
     public partial class Program;
 }

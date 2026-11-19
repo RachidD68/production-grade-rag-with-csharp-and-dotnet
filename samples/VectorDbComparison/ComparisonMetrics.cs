@@ -1,4 +1,4 @@
-namespace RagInDotNet.Samples.Ch06_VectorDbComparison;
+namespace RagInDotNet.Samples.VectorDbComparison;
 
 /// <summary>
 /// Measurement helpers for the vector-DB comparison: recall@k against a gold

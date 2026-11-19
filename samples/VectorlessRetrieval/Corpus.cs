@@ -1,4 +1,4 @@
-namespace RagInDotNet.Samples.Ch16_VectorlessRetrieval;
+namespace RagInDotNet.Samples.VectorlessRetrieval;
 
 /// <summary>The kind of query, used to bucket recall in the comparison table.</summary>
 internal enum QueryKind

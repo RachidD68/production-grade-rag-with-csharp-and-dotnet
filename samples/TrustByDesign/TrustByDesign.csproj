@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch24_TrustByDesign</RootNamespace>
-    <AssemblyName>Ch24_TrustByDesign</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.TrustByDesign</RootNamespace>
+    <AssemblyName>TrustByDesign</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

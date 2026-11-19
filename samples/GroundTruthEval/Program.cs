@@ -25,7 +25,7 @@
 // only as a labeled teaching aside that shows what LocalEvaluator does under the
 // hood — it is NOT the recommended path.
 //
-// Run: dotnet run --project samples/Ch20_GroundTruthEval
+// Run: dotnet run --project samples/GroundTruthEval
 
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;

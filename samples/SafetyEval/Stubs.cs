@@ -2,7 +2,7 @@ using Microsoft.Extensions.AI;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 
-namespace RagInDotNet.Samples.Ch20_SafetyEval;
+namespace RagInDotNet.Samples.SafetyEval;
 
 /// <summary>
 /// A retriever that always returns a single, fixed chunk — used to inject a

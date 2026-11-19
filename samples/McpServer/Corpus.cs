@@ -1,6 +1,6 @@
 using SmartDocs.Core.Documents;
 
-namespace RagInDotNet.Samples.Ch18_McpServer;
+namespace RagInDotNet.Samples.McpServer;
 
 /// <summary>
 /// A deterministic ~180-chunk SmartDocs HR / policy corpus for the MCP server.

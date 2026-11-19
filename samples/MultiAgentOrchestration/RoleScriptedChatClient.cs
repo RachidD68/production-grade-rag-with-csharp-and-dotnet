@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using SmartDocs.Agents;
 
-namespace RagInDotNet.Samples.Ch19_MultiAgentOrchestration;
+namespace RagInDotNet.Samples.MultiAgentOrchestration;
 
 /// <summary>
 /// Deterministic, offline <see cref="IChatClient"/> for the orchestration sample.

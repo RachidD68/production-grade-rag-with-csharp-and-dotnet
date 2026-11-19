@@ -1,6 +1,6 @@
 using Microsoft.Extensions.AI;
 
-namespace RagInDotNet.Samples.Ch20_MeaiEvaluation;
+namespace RagInDotNet.Samples.MeaiEvaluation;
 
 /// <summary>
 /// A fully deterministic stand-in for the LLM judge the

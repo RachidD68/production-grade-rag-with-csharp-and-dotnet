@@ -14,7 +14,7 @@
 // printed note when nothing is reachable — so it still builds and runs offline.
 //
 // Run:
-//   dotnet run --project samples/Ch04_ChunkingPlayground
+//   dotnet run --project samples/ChunkingPlayground
 
 using Microsoft.Extensions.AI;
 using OllamaSharp;

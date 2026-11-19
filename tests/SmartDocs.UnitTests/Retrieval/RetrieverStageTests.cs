@@ -5,11 +5,11 @@ using SmartDocs.Retrieval;
 namespace SmartDocs.UnitTests.Retrieval;
 
 /// <summary>
-/// Chapter 8 retriever-stage building blocks: MMR diversity selection,
+/// Retriever-stage building blocks (Chapter 10): MMR diversity selection,
 /// the minimum-score abstention filter, and the dense/sparse/hybrid
 /// mode factory.
 /// </summary>
-public sealed class Ch08RetrieverTests
+public sealed class RetrieverStageTests
 {
     private static DocumentChunk Chunk(string id, string text = "x")
     {

@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch22_DriftAdapterMigration</RootNamespace>
-    <AssemblyName>Ch22_DriftAdapterMigration</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.DriftAdapterMigration</RootNamespace>
+    <AssemblyName>DriftAdapterMigration</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

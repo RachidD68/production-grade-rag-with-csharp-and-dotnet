@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 
-namespace RagInDotNet.Samples.Ch08_RetrieverEval;
+namespace RagInDotNet.Samples.RetrieverEval;
 
 /// <summary>
 /// Deterministic bag-of-words <see cref="IEmbeddingGenerator{TInput,TEmbedding}"/>.

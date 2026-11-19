@@ -27,13 +27,13 @@
 // (Value in 1–5) carrying an Interpretation (Rating + Failed). We print each
 // metric's value and rating per question, plus a mean.
 //
-// Run: dotnet run --project samples/Ch20_MeaiEvaluation
+// Run: dotnet run --project samples/MeaiEvaluation
 
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.AI.Evaluation;
 using Microsoft.Extensions.AI.Evaluation.NLP;
 using Microsoft.Extensions.AI.Evaluation.Quality;
-using RagInDotNet.Samples.Ch20_MeaiEvaluation;
+using RagInDotNet.Samples.MeaiEvaluation;
 
 var cases = HrEvalSet.Build();
 

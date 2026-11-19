@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch14_AzureAiSearchAgent</RootNamespace>
-    <AssemblyName>Ch14_AzureAiSearchAgent</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.AzureAiSearchAgent</RootNamespace>
+    <AssemblyName>AzureAiSearchAgent</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

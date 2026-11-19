@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 
-namespace RagInDotNet.Samples.Ch20_MeaiEvaluation;
+namespace RagInDotNet.Samples.MeaiEvaluation;
 
 /// <summary>
 /// The offline model behind the sample's <see cref="AgentJudge"/>. It reads the

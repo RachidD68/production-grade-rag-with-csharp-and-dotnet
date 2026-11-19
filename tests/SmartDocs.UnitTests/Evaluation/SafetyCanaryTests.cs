@@ -1,5 +1,5 @@
 using Microsoft.Extensions.AI;
-using RagInDotNet.Samples.Ch20_SafetyEval;
+using RagInDotNet.Samples.SafetyEval;
 
 namespace SmartDocs.UnitTests.Evaluation;
 

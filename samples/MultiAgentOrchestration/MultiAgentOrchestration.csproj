@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch19_MultiAgentOrchestration</RootNamespace>
-    <AssemblyName>Ch19_MultiAgentOrchestration</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.MultiAgentOrchestration</RootNamespace>
+    <AssemblyName>MultiAgentOrchestration</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

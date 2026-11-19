@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch23_HumanInTheLoopApproval</RootNamespace>
-    <AssemblyName>Ch23_HumanInTheLoopApproval</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.HumanInTheLoopApproval</RootNamespace>
+    <AssemblyName>HumanInTheLoopApproval</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

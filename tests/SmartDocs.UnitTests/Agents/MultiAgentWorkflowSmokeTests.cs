@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
-using RagInDotNet.Samples.Ch19_MultiAgentOrchestration;
+using RagInDotNet.Samples.MultiAgentOrchestration;
 using SmartDocs.Agents;
 using SmartDocs.Agents.Guardrails;
 using SmartDocs.Agents.Telemetry;
@@ -19,7 +19,7 @@ namespace SmartDocs.UnitTests.Agents;
 /// and erasable; compaction keeps the assistant under budget. Also the
 /// <see cref="MultiAgentWorkflow"/> guard tests. Fully offline.
 /// </summary>
-public sealed class Ch19WorkflowSmokeTests
+public sealed class MultiAgentWorkflowSmokeTests
 {
     private const string Question = "How many days a week can I work from home?";
 
@@ -272,11 +272,11 @@ public sealed class Ch19WorkflowSmokeTests
 }
 
 /// <summary>
-/// The Ch19 sample's agents emit activities under <see cref="SmartDocsAgentTelemetry.SourceName"/>.
+/// The MultiAgentOrchestration sample's agents emit activities under <see cref="SmartDocsAgentTelemetry.SourceName"/>.
 /// Runs in the serial telemetry collection: activity listeners are process-wide.
 /// </summary>
 [Collection(AgentTelemetrySerial.Name)]
-public sealed class Ch19TelemetryTests
+public sealed class MultiAgentTelemetryTests
 {
     [Fact]
     public async Task A_workflow_run_emits_activities_from_the_SmartDocs_agents_source()

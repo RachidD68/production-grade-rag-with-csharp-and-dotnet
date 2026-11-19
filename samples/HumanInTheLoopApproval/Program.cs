@@ -21,11 +21,11 @@
 // The run checks its own outcome (which tools ran, how often) and exits 1 on a mismatch.
 // Runs fully offline with a scripted IChatClient — no model or network.
 //
-// Run: dotnet run --project samples/Ch23_HumanInTheLoopApproval
+// Run: dotnet run --project samples/HumanInTheLoopApproval
 
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
-using RagInDotNet.Samples.Ch23_HumanInTheLoopApproval;
+using RagInDotNet.Samples.HumanInTheLoopApproval;
 
 var docOps = new DocOps(new ScriptedToolCallChatClient());
 var agent = docOps.Agent;

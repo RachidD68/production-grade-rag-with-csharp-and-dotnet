@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch18_McpServer</RootNamespace>
-    <AssemblyName>Ch18_McpServer</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.McpServer</RootNamespace>
+    <AssemblyName>McpServer</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

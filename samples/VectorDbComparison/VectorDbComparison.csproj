@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch06_VectorDbComparison</RootNamespace>
-    <AssemblyName>Ch06_VectorDbComparison</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.VectorDbComparison</RootNamespace>
+    <AssemblyName>VectorDbComparison</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

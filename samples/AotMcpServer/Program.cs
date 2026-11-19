@@ -19,7 +19,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using RagInDotNet.Samples.Ch21_AotMcpServer;
+using RagInDotNet.Samples.AotMcpServer;
 
 var builder = Host.CreateApplicationBuilder(args);
 

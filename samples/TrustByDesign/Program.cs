@@ -28,7 +28,7 @@
 // exercised without a model call.
 //
 // Run:
-//   dotnet run --project samples/Ch24_TrustByDesign
+//   dotnet run --project samples/TrustByDesign
 
 // The agent-session store and its keys are [Experimental("MAAI001")] in the agent framework;
 // this sample erases a subject's sessions through them.

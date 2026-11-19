@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Options;
 using SmartDocs.Core.Configuration;
 
-namespace RagInDotNet.Samples.Ch25_VerticalSliceVariant.Features.Health;
+namespace RagInDotNet.Samples.VerticalSliceVariant.Features.Health;
 
 /// <summary>Vertical-Slice "Health" feature: just one endpoint + its response shape.</summary>
 public static class HealthFeature

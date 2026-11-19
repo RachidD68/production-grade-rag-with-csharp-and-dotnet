@@ -38,7 +38,7 @@
 //                  TokenCredential.GetTokenAsync(TokenRequestContext, CancellationToken)
 //                  returns ValueTask<AccessToken>
 //
-// Run: dotnet run --project samples/Ch23_SecureAzureRag
+// Run: dotnet run --project samples/SecureAzureRag
 
 using System.ClientModel.Primitives;
 using System.Net.Http.Headers;

@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch08_RetrieverEval</RootNamespace>
-    <AssemblyName>Ch08_RetrieverEval</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.RetrieverEval</RootNamespace>
+    <AssemblyName>RetrieverEval</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

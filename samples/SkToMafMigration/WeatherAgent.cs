@@ -1,7 +1,7 @@
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 
-namespace RagInDotNet.Samples.Ch02_SkToMafMigration;
+namespace RagInDotNet.Samples.SkToMafMigration;
 
 /// <summary>
 /// The MAF "after" of the migration sample. Lifted out of <c>Program.cs</c>

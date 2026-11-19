@@ -11,7 +11,7 @@
 //   2. The agent autonomously decides when to call the tool.
 //   3. Inline [Source N] citation pattern in the answer.
 //
-// Run:   dotnet run --project samples/Ch14_AzureAiSearchAgent
+// Run:   dotnet run --project samples/AzureAiSearchAgent
 // Stack: a local Ollama provides the chat model (see docs/local-setup.md)
 
 using Microsoft.Agents.AI;

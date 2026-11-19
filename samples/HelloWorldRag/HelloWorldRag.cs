@@ -1,6 +1,6 @@
 using Microsoft.Extensions.AI;
 
-namespace RagInDotNet.Samples.Ch01_HelloWorldRag;
+namespace RagInDotNet.Samples.HelloWorldRag;
 
 /// <summary>
 /// The minimal RAG primitives Chapter 1 walks the reader through. Lifted

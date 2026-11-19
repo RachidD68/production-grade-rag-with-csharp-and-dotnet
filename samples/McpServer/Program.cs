@@ -24,14 +24,14 @@
 // a single stray Console.WriteLine on stdout corrupts the protocol.
 //
 // Run (the host blocks on stdin — that is expected for a stdio server):
-//   dotnet run --project samples/Ch18_McpServer
+//   dotnet run --project samples/McpServer
 // See README.md for the Claude Desktop / VS Code MCP config block.
 
 using System.Collections.Immutable;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using RagInDotNet.Samples.Ch18_McpServer;
+using RagInDotNet.Samples.McpServer;
 using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Generations;
 using SmartDocs.Core.Registry;

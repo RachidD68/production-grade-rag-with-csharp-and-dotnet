@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch03_EmbeddingBenchmarks</RootNamespace>
-    <AssemblyName>Ch03_EmbeddingBenchmarks</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.EmbeddingBenchmarks</RootNamespace>
+    <AssemblyName>EmbeddingBenchmarks</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

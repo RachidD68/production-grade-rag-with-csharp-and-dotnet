@@ -13,7 +13,7 @@ using SmartDocs.Retrieval;
 using SmartDocs.Retrieval.Authorization;
 using SmartDocs.Retrieval.VectorStores;
 
-namespace RagInDotNet.Samples.Ch25_VerticalSliceVariant.Features.Ask;
+namespace RagInDotNet.Samples.VerticalSliceVariant.Features.Ask;
 
 /// <summary>
 /// Vertical-Slice "Ask" feature: request + response + handler + endpoint

@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 
-namespace RagInDotNet.Samples.Ch07_IndexingStrategies;
+namespace RagInDotNet.Samples.IndexingStrategies;
 
 /// <summary>
 /// Deterministic, offline <see cref="IChatClient"/> for the harness. It never

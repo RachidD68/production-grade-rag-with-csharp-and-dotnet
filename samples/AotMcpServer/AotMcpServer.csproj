@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch21_AotMcpServer</RootNamespace>
-    <AssemblyName>Ch21_AotMcpServer</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.AotMcpServer</RootNamespace>
+    <AssemblyName>AotMcpServer</AssemblyName>
 
     <!-- Ch 21 §2.9 — Native AOT. This is the publish-profile toggle the chapter
          shows. PublishAot is honoured by `dotnet publish`; a normal `dotnet

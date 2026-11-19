@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch04_ChunkingPlayground</RootNamespace>
-    <AssemblyName>Ch04_ChunkingPlayground</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.ChunkingPlayground</RootNamespace>
+    <AssemblyName>ChunkingPlayground</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

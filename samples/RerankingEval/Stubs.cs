@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using SmartDocs.Reranking;
 
-namespace RagInDotNet.Samples.Ch09_RerankingEval;
+namespace RagInDotNet.Samples.RerankingEval;
 
 /// <summary>
 /// Deterministic bag-of-words <see cref="IEmbeddingGenerator{TInput,TEmbedding}"/>.

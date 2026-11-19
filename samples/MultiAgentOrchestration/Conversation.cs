@@ -10,7 +10,7 @@ using SmartDocs.Agents.Telemetry;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Authorization;
 
-namespace RagInDotNet.Samples.Ch19_MultiAgentOrchestration;
+namespace RagInDotNet.Samples.MultiAgentOrchestration;
 
 /// <summary>
 /// The conversational side of the sample: one research assistant that keeps a session

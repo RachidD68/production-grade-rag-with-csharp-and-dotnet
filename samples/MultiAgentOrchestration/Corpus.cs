@@ -1,6 +1,6 @@
 using SmartDocs.Core.Documents;
 
-namespace RagInDotNet.Samples.Ch19_MultiAgentOrchestration;
+namespace RagInDotNet.Samples.MultiAgentOrchestration;
 
 /// <summary>
 /// A deterministic ~150-chunk SmartDocs corpus spanning five silos. Each topic

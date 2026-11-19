@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch16_VectorlessRetrieval</RootNamespace>
-    <AssemblyName>Ch16_VectorlessRetrieval</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.VectorlessRetrieval</RootNamespace>
+    <AssemblyName>VectorlessRetrieval</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

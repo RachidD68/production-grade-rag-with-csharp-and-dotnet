@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch01_HelloWorldRag</RootNamespace>
-    <AssemblyName>Ch01_HelloWorldRag</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.HelloWorldRag</RootNamespace>
+    <AssemblyName>HelloWorldRag</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

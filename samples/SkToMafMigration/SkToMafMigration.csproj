@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch02_SkToMafMigration</RootNamespace>
-    <AssemblyName>Ch02_SkToMafMigration</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.SkToMafMigration</RootNamespace>
+    <AssemblyName>SkToMafMigration</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

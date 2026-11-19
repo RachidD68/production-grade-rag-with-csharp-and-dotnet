@@ -21,15 +21,15 @@
 // and summary text remain deterministic.
 //
 // Run (offline, default):
-//   dotnet run --project samples/Ch07_IndexingStrategies
+//   dotnet run --project samples/IndexingStrategies
 //
 // Run with a real embedder:
-//   CH07_USE_OLLAMA=1 dotnet run --project samples/Ch07_IndexingStrategies
+//   CH07_USE_OLLAMA=1 dotnet run --project samples/IndexingStrategies
 
 using System.Diagnostics;
 using Microsoft.Extensions.AI;
 using OllamaSharp;
-using RagInDotNet.Samples.Ch07_IndexingStrategies;
+using RagInDotNet.Samples.IndexingStrategies;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 using SmartDocs.Evaluation;

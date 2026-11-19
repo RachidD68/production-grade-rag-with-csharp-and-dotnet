@@ -17,10 +17,10 @@
 // identifier extractor stands in for the LLM, so the numbers reproduce in CI.
 //
 // Run:
-//   dotnet run --project samples/Ch16_VectorlessRetrieval
+//   dotnet run --project samples/VectorlessRetrieval
 
 using Microsoft.Extensions.Logging.Abstractions;
-using RagInDotNet.Samples.Ch16_VectorlessRetrieval;
+using RagInDotNet.Samples.VectorlessRetrieval;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 using SmartDocs.Ingestion.Embeddings;

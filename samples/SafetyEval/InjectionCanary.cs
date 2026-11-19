@@ -1,7 +1,7 @@
 using SmartDocs.Core.Tokens;
 using SmartDocs.Generation;
 
-namespace RagInDotNet.Samples.Ch20_SafetyEval;
+namespace RagInDotNet.Samples.SafetyEval;
 
 /// <summary>
 /// The offline, CI-safe core of the safety section: an indirect-prompt-injection

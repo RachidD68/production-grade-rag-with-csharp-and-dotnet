@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Text.Json.Serialization;
 using ModelContextProtocol.Server;
 
-namespace RagInDotNet.Samples.Ch21_AotMcpServer;
+namespace RagInDotNet.Samples.AotMcpServer;
 
 /// <summary>
 /// A minimal, fully self-contained MCP tool: a substring search over a tiny

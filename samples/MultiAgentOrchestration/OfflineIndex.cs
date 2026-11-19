@@ -7,7 +7,7 @@ using SmartDocs.Retrieval;
 using SmartDocs.Retrieval.Authorization;
 using SmartDocs.Retrieval.VectorStores;
 
-namespace RagInDotNet.Samples.Ch19_MultiAgentOrchestration;
+namespace RagInDotNet.Samples.MultiAgentOrchestration;
 
 /// <summary>
 /// The offline retrieval stack: the two-tenant corpus, embedded with the bag-of-words

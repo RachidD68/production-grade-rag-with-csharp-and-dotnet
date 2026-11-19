@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch20_GroundTruthEval</RootNamespace>
-    <AssemblyName>Ch20_GroundTruthEval</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.GroundTruthEval</RootNamespace>
+    <AssemblyName>GroundTruthEval</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

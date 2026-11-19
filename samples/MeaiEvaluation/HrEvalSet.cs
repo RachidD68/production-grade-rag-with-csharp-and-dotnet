@@ -1,4 +1,4 @@
-namespace RagInDotNet.Samples.Ch20_MeaiEvaluation;
+namespace RagInDotNet.Samples.MeaiEvaluation;
 
 /// <summary>One labeled evaluation case for the SmartDocs HR corpus.</summary>
 /// <param name="Question">The user's question.</param>

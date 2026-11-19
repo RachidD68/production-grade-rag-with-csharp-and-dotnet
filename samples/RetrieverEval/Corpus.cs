@@ -1,7 +1,7 @@
 using SmartDocs.Core.Documents;
 using SmartDocs.Evaluation;
 
-namespace RagInDotNet.Samples.Ch08_RetrieverEval;
+namespace RagInDotNet.Samples.RetrieverEval;
 
 /// <summary>
 /// A deterministic SmartDocs-style corpus and a 50-query gold set for the

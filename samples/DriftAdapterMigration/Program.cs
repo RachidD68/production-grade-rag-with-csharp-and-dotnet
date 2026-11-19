@@ -29,7 +29,7 @@
 // printed numbers reproduce run to run with no model or API key.
 //
 // Run:
-//   dotnet run --project samples/Ch22_DriftAdapterMigration
+//   dotnet run --project samples/DriftAdapterMigration
 
 using System.Text.RegularExpressions;
 using SmartDocs.Operations;

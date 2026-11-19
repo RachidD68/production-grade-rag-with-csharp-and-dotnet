@@ -1,7 +1,7 @@
 using SmartDocs.Core.Documents;
 using SmartDocs.Evaluation;
 
-namespace RagInDotNet.Samples.Ch07_IndexingStrategies;
+namespace RagInDotNet.Samples.IndexingStrategies;
 
 /// <summary>
 /// A small, deterministic HR/policy corpus plus a hand-labeled gold query

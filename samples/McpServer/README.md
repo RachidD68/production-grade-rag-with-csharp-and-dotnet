@@ -45,7 +45,7 @@ The corpus is published for two tenants: `contoso-demo` owns all of it, and
 `fabrikam` owns its own `hr-vacation` document with the **same id**. The demo
 subject's `get_chunk("hr-vacation#0")` always returns the `contoso-demo` row.
 
-The HTTP host (`samples/Ch18_McpHttpServer`) builds the scope from the bearer
+The HTTP host (`samples/McpHttpServer`) builds the scope from the bearer
 token instead (`ClaimsRetrievalScopeFactory`) and reads the durable registry.
 
 > **stdio gotcha:** stdout is the JSON-RPC wire. All logging goes to **stderr**
@@ -55,7 +55,7 @@ token instead (`ClaimsRetrievalScopeFactory`) and reads the durable registry.
 ## Run it
 
 ```bash
-dotnet run --project samples/Ch18_McpServer
+dotnet run --project samples/McpServer
 ```
 
 The server blocks on stdin — that is expected for a stdio server. A host
@@ -73,7 +73,7 @@ Add to `claude_desktop_config.json` (Settings → Developer → Edit Config):
       "args": [
         "run",
         "--project",
-        "C:\\Users\\Dahir\\Documents\\Mastering RAG\\RAG-in-DotNet\\samples\\Ch18_McpServer"
+        "C:\\Users\\Dahir\\Documents\\Mastering RAG\\RAG-in-DotNet\\samples\\McpServer"
       ]
     }
   }
@@ -90,7 +90,7 @@ Add to `.vscode/mcp.json` in your workspace:
     "smartdocs": {
       "type": "stdio",
       "command": "dotnet",
-      "args": ["run", "--project", "samples/Ch18_McpServer"]
+      "args": ["run", "--project", "samples/McpServer"]
     }
   }
 }

@@ -13,7 +13,7 @@ namespace SmartDocs.IntegrationTests.Mcp;
 
 /// <summary>
 /// Offline smoke test for the Streamable-HTTP MCP server
-/// (<c>samples/Ch18_McpHttpServer</c>). It boots the host in-process with
+/// (<c>samples/McpHttpServer</c>). It boots the host in-process with
 /// <see cref="WebApplicationFactory{TEntryPoint}"/>, replaces JWT bearer with an
 /// always-authenticated TEST scheme (no real token), connects a real
 /// <see cref="McpClient"/> over the in-memory <see cref="HttpClient"/>, and runs

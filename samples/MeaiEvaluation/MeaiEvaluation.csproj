@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch20_MeaiEvaluation</RootNamespace>
-    <AssemblyName>Ch20_MeaiEvaluation</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.MeaiEvaluation</RootNamespace>
+    <AssemblyName>MeaiEvaluation</AssemblyName>
     <!-- The NLP evaluators (BLEU) ship preview-only on the 10.7 line; nothing
          in this project uses an [Experimental("AIEVAL001")] evaluator, but the
          NoWarn keeps the door open for swapping in RTC without a build break. -->

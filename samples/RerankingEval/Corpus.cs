@@ -1,7 +1,7 @@
 using SmartDocs.Core.Documents;
 using SmartDocs.Evaluation;
 
-namespace RagInDotNet.Samples.Ch09_RerankingEval;
+namespace RagInDotNet.Samples.RerankingEval;
 
 /// <summary>
 /// A small, deterministic SmartDocs/Contoso corpus and a gold query set for the

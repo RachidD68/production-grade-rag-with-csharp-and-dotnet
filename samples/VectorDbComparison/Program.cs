@@ -8,10 +8,10 @@
 // approximate ANN stores trade a little recall for speed at scale.
 //
 // Run (InMemory only — no Docker needed):
-//   dotnet run --project samples/Ch06_VectorDbComparison
+//   dotnet run --project samples/VectorDbComparison
 //
 // Run with Qdrant (native qdrant.exe on localhost:6334 — see docs/local-setup.md):
-//   RUN_QDRANT_INTEGRATION=1 dotnet run --project samples/Ch06_VectorDbComparison
+//   RUN_QDRANT_INTEGRATION=1 dotnet run --project samples/VectorDbComparison
 //
 // Run with Azure AI Search (set all three):
 //   AZURE_SEARCH_ENDPOINT=https://<svc>.search.windows.net
@@ -21,7 +21,7 @@
 using System.Diagnostics;
 using Azure;
 using Qdrant.Client;
-using RagInDotNet.Samples.Ch06_VectorDbComparison;
+using RagInDotNet.Samples.VectorDbComparison;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 using SmartDocs.Retrieval.VectorStores;

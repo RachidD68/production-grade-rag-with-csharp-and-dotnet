@@ -5,7 +5,7 @@ using SmartDocs.Agents.Approvals;
 using SmartDocs.Agents.Guardrails;
 using SmartDocs.Core.Authorization;
 
-namespace RagInDotNet.Samples.Ch23_HumanInTheLoopApproval;
+namespace RagInDotNet.Samples.HumanInTheLoopApproval;
 
 /// <summary>
 /// The document-operations agent of the sample: three tools, one permission table, and

@@ -16,7 +16,7 @@
 // Both differ from MAF's IChatMessageInjector, whose injection happens MID
 // function-loop (while the agent runs), not as a pre-turn preamble.
 //
-// Run: dotnet run --project samples/Ch15_ChatMessageInjector
+// Run: dotnet run --project samples/ChatMessageInjector
 
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;

@@ -40,7 +40,7 @@ public sealed class PerformanceWiringTests
     }
 
     [Fact]
-    public void AddResilientLlmHttpClient_configures_the_Ch25_standard_profile()
+    public void AddResilientLlmHttpClient_configures_the_standard_profile()
     {
         var services = new ServiceCollection();
         services.AddResilientLlmHttpClient("llm");

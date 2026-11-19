@@ -20,7 +20,7 @@
 // traversal under a RetrievalContext never crosses tenants.
 //
 // Run:
-//   dotnet run --project samples/Ch17_LazyGraphRagDemo
+//   dotnet run --project samples/LazyGraphRagDemo
 
 using Microsoft.Extensions.AI;
 using SmartDocs.Core.Authorization;

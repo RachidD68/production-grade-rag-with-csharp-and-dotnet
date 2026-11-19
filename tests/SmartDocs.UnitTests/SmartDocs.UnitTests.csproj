@@ -18,29 +18,29 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\SmartDocs.Core\SmartDocs.Core.csproj" />
-    <ProjectReference Include="..\..\src\SmartDocs.Ingestion\SmartDocs.Ingestion.csproj" />
-    <ProjectReference Include="..\..\src\SmartDocs.Retrieval\SmartDocs.Retrieval.csproj" />
-    <ProjectReference Include="..\..\src\SmartDocs.Reranking\SmartDocs.Reranking.csproj" />
-    <ProjectReference Include="..\..\src\SmartDocs.Reranking.Onnx\SmartDocs.Reranking.Onnx.csproj" />
-    <ProjectReference Include="..\..\src\SmartDocs.Generation\SmartDocs.Generation.csproj" />
-    <ProjectReference Include="..\..\src\SmartDocs.Routing\SmartDocs.Routing.csproj" />
-    <ProjectReference Include="..\..\src\SmartDocs.Mcp\SmartDocs.Mcp.csproj" />
-    <ProjectReference Include="..\..\src\SmartDocs.Agents\SmartDocs.Agents.csproj" />
-    <ProjectReference Include="..\..\src\SmartDocs.Evaluation\SmartDocs.Evaluation.csproj" />
-    <ProjectReference Include="..\..\src\SmartDocs.Performance\SmartDocs.Performance.csproj" />
-    <ProjectReference Include="..\..\src\SmartDocs.Operations\SmartDocs.Operations.csproj" />
-    <ProjectReference Include="..\..\src\SmartDocs.Security\SmartDocs.Security.csproj" />
-    <ProjectReference Include="..\..\samples\Ch01_HelloWorldRag\Ch01_HelloWorldRag.csproj" />
-    <ProjectReference Include="..\..\samples\Ch02_SkToMafMigration\Ch02_SkToMafMigration.csproj" />
-    <ProjectReference Include="..\..\samples\Ch06_VectorDbComparison\Ch06_VectorDbComparison.csproj" />
-    <ProjectReference Include="..\..\samples\Ch19_MultiAgentOrchestration\Ch19_MultiAgentOrchestration.csproj" />
-    <ProjectReference Include="..\..\samples\Ch20_MeaiEvaluation\Ch20_MeaiEvaluation.csproj" />
-    <ProjectReference Include="..\..\samples\Ch20_SafetyEval\Ch20_SafetyEval.csproj" />
-    <ProjectReference Include="..\..\samples\ContextualRetrievalDemo\ContextualRetrievalDemo.csproj" />
     <ProjectReference Include="..\..\samples\AuthorizationBoundaries\AuthorizationBoundaries.csproj" />
+    <ProjectReference Include="..\..\samples\ContextualRetrievalDemo\ContextualRetrievalDemo.csproj" />
+    <ProjectReference Include="..\..\samples\HelloWorldRag\HelloWorldRag.csproj" />
+    <ProjectReference Include="..\..\samples\MeaiEvaluation\MeaiEvaluation.csproj" />
     <ProjectReference Include="..\..\samples\MeasuredBaseline\MeasuredBaseline.csproj" />
+    <ProjectReference Include="..\..\samples\MultiAgentOrchestration\MultiAgentOrchestration.csproj" />
     <ProjectReference Include="..\..\samples\ReliableIngestion\ReliableIngestion.csproj" />
+    <ProjectReference Include="..\..\samples\SafetyEval\SafetyEval.csproj" />
+    <ProjectReference Include="..\..\samples\SkToMafMigration\SkToMafMigration.csproj" />
+    <ProjectReference Include="..\..\samples\VectorDbComparison\VectorDbComparison.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Agents\SmartDocs.Agents.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Core\SmartDocs.Core.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Evaluation\SmartDocs.Evaluation.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Generation\SmartDocs.Generation.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Ingestion\SmartDocs.Ingestion.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Mcp\SmartDocs.Mcp.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Operations\SmartDocs.Operations.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Performance\SmartDocs.Performance.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Reranking.Onnx\SmartDocs.Reranking.Onnx.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Reranking\SmartDocs.Reranking.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Retrieval\SmartDocs.Retrieval.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Routing\SmartDocs.Routing.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Security\SmartDocs.Security.csproj" />
     <ProjectReference Include="..\..\tools\generate-dataset\GenerateDataset.csproj" />
     <ProjectReference Include="..\SmartDocs.TestSupport\SmartDocs.TestSupport.csproj" />
   </ItemGroup>

@@ -20,11 +20,11 @@
 // Fully offline and deterministic: a bag-of-words FNV embedder + the in-memory
 // vector store + a role-scripted chat client. No model, no API key.
 //
-// Run: dotnet run --project samples/Ch19_MultiAgentOrchestration
+// Run: dotnet run --project samples/MultiAgentOrchestration
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using RagInDotNet.Samples.Ch19_MultiAgentOrchestration;
+using RagInDotNet.Samples.MultiAgentOrchestration;
 using SmartDocs.Agents.Guardrails;
 using SmartDocs.Agents.Telemetry;
 using SmartDocs.Agents.Workflows;

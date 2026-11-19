@@ -1,4 +1,4 @@
-using RagInDotNet.Samples.Ch06_VectorDbComparison;
+using RagInDotNet.Samples.VectorDbComparison;
 
 namespace SmartDocs.UnitTests.Samples;
 

@@ -1,5 +1,5 @@
 using Microsoft.Extensions.AI;
-using RagInDotNet.Samples.Ch01_HelloWorldRag;
+using RagInDotNet.Samples.HelloWorldRag;
 
 namespace SmartDocs.UnitTests.Samples;
 

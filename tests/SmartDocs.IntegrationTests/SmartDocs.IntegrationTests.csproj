@@ -22,7 +22,7 @@
     <ProjectReference Include="..\..\src\SmartDocs.Api\SmartDocs.Api.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Retrieval\SmartDocs.Retrieval.csproj" />
     <ProjectReference Include="..\SmartDocs.TestSupport\SmartDocs.TestSupport.csproj" />
-    <ProjectReference Include="..\..\samples\Ch18_McpHttpServer\Ch18_McpHttpServer.csproj" Aliases="McpHttp" />
+    <ProjectReference Include="..\..\samples\McpHttpServer\McpHttpServer.csproj" Aliases="McpHttp" />
   </ItemGroup>
 
 </Project>

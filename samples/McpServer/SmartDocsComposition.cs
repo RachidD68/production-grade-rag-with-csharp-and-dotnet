@@ -16,7 +16,7 @@ using SmartDocs.Security.Abstractions;
 using SmartDocs.Security.Authorization;
 using SmartDocs.Security.Retrieval;
 
-namespace RagInDotNet.Samples.Ch18_McpServer;
+namespace RagInDotNet.Samples.McpServer;
 
 /// <summary>
 /// Registers the offline SmartDocs pipeline the MCP tools depend on, shared by the stdio

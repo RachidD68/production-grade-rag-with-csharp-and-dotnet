@@ -1,6 +1,6 @@
 # Ch18 — SmartDocs MCP Server (Streamable HTTP, prod)
 
-The production sibling of [`Ch18_McpServer`](../Ch18_McpServer/README.md): the
+The production sibling of [`McpServer`](../McpServer/README.md): the
 same SmartDocs pipeline and the same tools, exposed over the **Streamable HTTP**
 transport at a single `/mcp` endpoint, behind **JWT bearer** authentication.
 
@@ -38,7 +38,7 @@ transport at a single `/mcp` endpoint, behind **JWT bearer** authentication.
 ## Run it
 
 ```bash
-dotnet run --project samples/Ch18_McpHttpServer
+dotnet run --project samples/McpHttpServer
 ```
 
 Set the authorization server coordinates (appsettings or environment):

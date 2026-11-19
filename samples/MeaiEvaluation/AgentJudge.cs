@@ -6,7 +6,7 @@ using Microsoft.Extensions.AI;
 using SmartDocs.Core.Documents;
 using SmartDocs.Evaluation;
 
-namespace RagInDotNet.Samples.Ch20_MeaiEvaluation;
+namespace RagInDotNet.Samples.MeaiEvaluation;
 
 /// <summary>
 /// A faithfulness judge that is an agent: a <see cref="ChatClientAgent"/> with judge

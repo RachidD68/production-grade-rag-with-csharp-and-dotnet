@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <RootNamespace>RagInDotNet.Samples.Ch20_SafetyEval</RootNamespace>
-    <AssemblyName>Ch20_SafetyEval</AssemblyName>
+    <RootNamespace>RagInDotNet.Samples.SafetyEval</RootNamespace>
+    <AssemblyName>SafetyEval</AssemblyName>
     <!-- ContentHarmEvaluator / ProtectedMaterialEvaluator and their
          ContentSafetyServiceConfiguration surface are gated behind the
          AIEVAL001 experimental diagnostic. We reference them (build-verified)

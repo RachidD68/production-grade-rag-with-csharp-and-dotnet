@@ -1,6 +1,6 @@
 using SmartDocs.Core.Documents;
 
-namespace RagInDotNet.Samples.Ch06_VectorDbComparison;
+namespace RagInDotNet.Samples.VectorDbComparison;
 
 /// <summary>
 /// Builds the synthetic SmartDocs corpus and gold query set for the

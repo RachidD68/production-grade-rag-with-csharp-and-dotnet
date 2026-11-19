@@ -3,13 +3,13 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.AI.Evaluation;
 using Microsoft.Extensions.AI.Evaluation.NLP;
 using Microsoft.Extensions.AI.Evaluation.Quality;
-using RagInDotNet.Samples.Ch20_MeaiEvaluation;
+using RagInDotNet.Samples.MeaiEvaluation;
 
 namespace SmartDocs.UnitTests.Evaluation;
 
 /// <summary>
 /// Verifies the Microsoft.Extensions.AI.Evaluation wiring used by the
-/// Ch20_MeaiEvaluation sample runs offline: a CompositeEvaluator of the three
+/// MeaiEvaluation sample runs offline: a CompositeEvaluator of the three
 /// RAG Quality evaluators, judged by a deterministic stub IChatClient through
 /// ChatConfiguration, plus the deterministic NLP BLEU evaluator. These tests
 /// pin the exact verified API surface so the manuscript can match it.

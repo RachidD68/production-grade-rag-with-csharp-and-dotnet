@@ -18,14 +18,14 @@
 //   IChatCompletionService.GetChat...Async  |  agent.RunAsync(...) / RunStreamingAsync(...)
 //
 // Run:
-//   dotnet run --project samples/Ch02_SkToMafMigration
+//   dotnet run --project samples/SkToMafMigration
 
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using RagInDotNet.Samples.Ch02_SkToMafMigration;
+using RagInDotNet.Samples.SkToMafMigration;
 using SmartDocs.Core.DependencyInjection;
 
 // Pin ContentRoot to the binary directory so `dotnet run --project ...`

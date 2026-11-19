@@ -11,13 +11,13 @@
 // Set SmartDocs__Llm__Provider=AzureOpenAI plus the matching values to swap.
 //
 // Run:
-//   dotnet run --project samples/Ch01_HelloWorldRag
+//   dotnet run --project samples/HelloWorldRag
 
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using RagInDotNet.Samples.Ch01_HelloWorldRag;
+using RagInDotNet.Samples.HelloWorldRag;
 using SmartDocs.Core.DependencyInjection;
 
 // Pin ContentRoot to the binary directory so `dotnet run --project ...`
