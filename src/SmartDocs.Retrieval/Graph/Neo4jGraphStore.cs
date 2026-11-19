@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Neo4j.Driver;
 
 namespace SmartDocs.Retrieval.Graph;
@@ -11,8 +12,20 @@ namespace SmartDocs.Retrieval.Graph;
 /// / <c>ExecuteWriteAsync</c>) so the driver applies its built-in retry on
 /// transient failures and leader switches.
 /// </summary>
-public sealed class Neo4jGraphStore : IGraphStore, IAsyncDisposable
+/// <remarks>
+/// As an <see cref="IGraphReader"/> it streams <c>MATCH (e:Entity)</c> and
+/// <c>MATCH (a:Entity)-[r]-&gt;(b:Entity)</c> in pages of <see cref="ReadPageSize"/>
+/// (<c>ORDER BY … SKIP … LIMIT</c>), one read transaction per page. The tenant
+/// filter runs in process over <see cref="GraphProvenance.TenantOf(GraphEntity)"/>,
+/// because ownership is the agreement of every provenance record, which a single
+/// property predicate cannot express. A relation read back carries the stored
+/// (sanitized) relationship type.
+/// </remarks>
+public sealed class Neo4jGraphStore : IGraphStore, IGraphReader, IAsyncDisposable
 {
+    /// <summary>Rows fetched per page by the <see cref="IGraphReader"/> methods.</summary>
+    public const int ReadPageSize = 500;
+
     private readonly IDriver _driver;
 
     public Neo4jGraphStore(IDriver driver)
@@ -120,19 +133,87 @@ public sealed class Neo4jGraphStore : IGraphStore, IAsyncDisposable
         var entities = new List<GraphEntity>();
         foreach (var row in rows)
         {
-            if (row["n"] is not INode node)
+            if (row["n"] is INode node)
             {
-                continue;
+                entities.Add(ToEntity(node));
             }
-            var props = node.Properties.Where(p => p.Key is not ("id" or "name" or "type"))
-                .ToDictionary(p => p.Key, p => p.Value?.ToString() ?? string.Empty);
-            entities.Add(new GraphEntity(
-                Id: node.Properties.GetValueOrDefault("id")?.ToString() ?? "",
-                Type: node.Properties.GetValueOrDefault("type")?.ToString() ?? "",
-                Name: node.Properties.GetValueOrDefault("name")?.ToString() ?? "",
-                Properties: props));
         }
         return entities;
+    }
+
+    /// <inheritdoc />
+    public async IAsyncEnumerable<GraphEntity> ReadEntitiesAsync(
+        string? tenantId = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        for (var skip = 0; ; skip += ReadPageSize)
+        {
+            var rows = await QueryAsync(
+                "MATCH (e:Entity) RETURN e ORDER BY e.id SKIP $skip LIMIT $limit",
+                new Dictionary<string, object> { ["skip"] = skip, ["limit"] = ReadPageSize },
+                cancellationToken).ConfigureAwait(false);
+            foreach (var row in rows)
+            {
+                if (row["e"] is INode node)
+                {
+                    var entity = ToEntity(node);
+                    if (tenantId is null || string.Equals(GraphProvenance.TenantOf(entity), tenantId, StringComparison.Ordinal))
+                    {
+                        yield return entity;
+                    }
+                }
+            }
+            if (rows.Count < ReadPageSize)
+            {
+                yield break;
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public async IAsyncEnumerable<GraphRelation> ReadRelationsAsync(
+        string? tenantId = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        for (var skip = 0; ; skip += ReadPageSize)
+        {
+            var rows = await QueryAsync(
+                "MATCH (a:Entity)-[r]->(b:Entity) RETURN a.id AS fromId, b.id AS toId, r " +
+                "ORDER BY a.id, b.id, type(r) SKIP $skip LIMIT $limit",
+                new Dictionary<string, object> { ["skip"] = skip, ["limit"] = ReadPageSize },
+                cancellationToken).ConfigureAwait(false);
+            foreach (var row in rows)
+            {
+                if (row["r"] is not IRelationship rel)
+                {
+                    continue;
+                }
+                var relation = new GraphRelation(
+                    FromId: row["fromId"]?.ToString() ?? "",
+                    ToId: row["toId"]?.ToString() ?? "",
+                    Type: rel.Type,
+                    Properties: rel.Properties.ToDictionary(p => p.Key, p => p.Value?.ToString() ?? string.Empty, StringComparer.Ordinal));
+                if (tenantId is null || string.Equals(GraphProvenance.TenantOf(relation), tenantId, StringComparison.Ordinal))
+                {
+                    yield return relation;
+                }
+            }
+            if (rows.Count < ReadPageSize)
+            {
+                yield break;
+            }
+        }
+    }
+
+    private static GraphEntity ToEntity(INode node)
+    {
+        var props = node.Properties.Where(p => p.Key is not ("id" or "name" or "type"))
+            .ToDictionary(p => p.Key, p => p.Value?.ToString() ?? string.Empty, StringComparer.Ordinal);
+        return new GraphEntity(
+            Id: node.Properties.GetValueOrDefault("id")?.ToString() ?? "",
+            Type: node.Properties.GetValueOrDefault("type")?.ToString() ?? "",
+            Name: node.Properties.GetValueOrDefault("name")?.ToString() ?? "",
+            Properties: props);
     }
 
     public ValueTask DisposeAsync() => _driver.DisposeAsync();

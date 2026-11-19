@@ -26,6 +26,13 @@ namespace SmartDocs.Retrieval.Graph;
 /// <see cref="MixedScope"/>, which no office- or silo-scoped filter matches.
 /// </para>
 /// <para>
+/// Tenancy follows the same rule. <see cref="TenantKey"/> (<c>sd_tenant</c>) records
+/// the tenant of the sources, and <see cref="DeriveMetadata"/> sets
+/// <see cref="DocumentMetadata.TenantId"/> only when every source agrees. A node that
+/// two tenants both wrote facts about has an unknown owner, so a result built from
+/// it is denied under every <c>RetrievalContext</c>: it is withheld, never shared.
+/// </para>
+/// <para>
 /// Provenance is monotonic across ingest runs. Besides the aggregate keys of
 /// the latest write, <see cref="Stamp"/> writes one
 /// <c>sd_src:{chunkId}</c> key per source chunk. A store that merges properties
@@ -60,13 +67,22 @@ public static class GraphProvenance
     /// <summary>Latest <c>LastModified</c> among the sources (ISO <c>yyyy-MM-dd</c>).</summary>
     public const string LastModifiedKey = "sd_lastModified";
 
+    /// <summary>
+    /// The owning tenant of the sources (<see cref="DocumentMetadata.TenantId"/>), or
+    /// <see cref="MixedScope"/> when they disagree or when only some carry one. Absent
+    /// when no source carries a tenant (an unstamped, pre-tenancy source).
+    /// </summary>
+    public const string TenantKey = "sd_tenant";
+
     /// <summary>Ordinal-sorted, <c>|</c>-separated source chunk ids.</summary>
     public const string SourceChunksKey = "sd_sourceChunkIds";
 
     /// <summary>
     /// Prefix of the per-source keys (<c>sd_src:{chunkId}</c>), whose value is
-    /// <c>level|office|silo|fiscalYear|yyyy-MM-dd</c> for that one chunk. These
-    /// keys survive an additive property merge, which is what keeps the label
+    /// <c>level|office|silo|fiscalYear|yyyy-MM-dd|tenant</c> for that one chunk (the
+    /// tenant part is empty for an unstamped source; a five-part value written before
+    /// tenants existed still parses, with an unknown tenant). These keys survive an
+    /// additive property merge, which is what keeps the label and the tenant
     /// monotonic across ingest runs.
     /// </summary>
     public const string SourceKeyPrefix = "sd_src:";
@@ -135,6 +151,10 @@ public static class GraphProvenance
             .ToString(CultureInfo.InvariantCulture);
         result[LastModifiedKey] = (metas.Count == 0 ? DateOnly.MinValue : metas.Max(m => m.LastModified))
             .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        if (metas.Any(m => m.TenantId is not null))
+        {
+            result[TenantKey] = Agreed(metas.Select(m => m.TenantId));
+        }
         result[SourceChunksKey] = string.Join(ListSeparator,
             sources.Select(s => s.ChunkId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
         foreach (var source in sources)
@@ -143,7 +163,8 @@ public static class GraphProvenance
             result[SourceKeyPrefix + source.ChunkId] = string.Join(ListSeparator,
                 m.ConfidentialityLevel, m.Office, m.Silo,
                 m.FiscalYear.ToString(CultureInfo.InvariantCulture),
-                m.LastModified.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                m.LastModified.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                m.TenantId ?? string.Empty);
         }
         return result;
     }
@@ -156,7 +177,33 @@ public static class GraphProvenance
     public static IReadOnlyList<string> SourceChunkIds(GraphEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
-        var props = OrEmpty(entity.Properties);
+        return SourceChunkIdsOf(entity.Properties);
+    }
+
+    /// <summary>
+    /// The owning tenant of <paramref name="entity"/>: the tenant every provenance
+    /// record agrees on (the aggregate <see cref="TenantKey"/> of the latest write and
+    /// every per-source record accumulated across runs), or <see langword="null"/>
+    /// when the records disagree, when one has no tenant, or when there is no
+    /// provenance at all. <see langword="null"/> is unknown ownership, which every
+    /// <c>RetrievalContext</c> denies.
+    /// </summary>
+    public static string? TenantOf(GraphEntity entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        return TenantOf(Records(entity.Properties));
+    }
+
+    /// <summary>Same as <see cref="TenantOf(GraphEntity)"/>, for a relation's provenance.</summary>
+    public static string? TenantOf(GraphRelation relation)
+    {
+        ArgumentNullException.ThrowIfNull(relation);
+        return TenantOf(Records(relation.Properties));
+    }
+
+    internal static IReadOnlyList<string> SourceChunkIdsOf(IReadOnlyDictionary<string, string>? properties)
+    {
+        var props = OrEmpty(properties);
         var ids = new SortedSet<string>(StringComparer.Ordinal);
         if (props.TryGetValue(SourceChunksKey, out var raw) && !string.IsNullOrEmpty(raw))
         {
@@ -192,7 +239,7 @@ public static class GraphProvenance
         string title)
     {
         ArgumentNullException.ThrowIfNull(entities);
-        var records = entities.SelectMany(Records).ToList();
+        var records = entities.SelectMany(e => Records(e.Properties)).ToList();
 
         var fiscalYear = records
             .Select(r => int.TryParse(r.FiscalYear, NumberStyles.Integer, CultureInfo.InvariantCulture, out var y) ? y : 0)
@@ -212,7 +259,11 @@ public static class GraphProvenance
             FiscalYear: fiscalYear,
             Author: author,
             LastModified: lastModified,
-            Title: title);
+            Title: title)
+        {
+            // Only when every record names the same tenant; otherwise unknown ownership.
+            TenantId = TenantOf(records),
+        };
     }
 
     /// <summary>
@@ -230,9 +281,9 @@ public static class GraphProvenance
     // with neither yields a single all-null record, which MostRestrictive maps
     // to Confidential and Agreed maps to MixedScope (fail-closed). A per-source
     // value that does not parse also yields nulls, for the same reason.
-    private static IEnumerable<ProvenanceRecord> Records(GraphEntity entity)
+    private static IEnumerable<ProvenanceRecord> Records(IReadOnlyDictionary<string, string>? properties)
     {
-        var props = OrEmpty(entity.Properties);
+        var props = OrEmpty(properties);
         string? Get(string key) => props.TryGetValue(key, out var v) ? v : null;
 
         var any = false;
@@ -240,7 +291,7 @@ public static class GraphProvenance
         {
             any = true;
             yield return new ProvenanceRecord(Get(ConfidentialityKey), Get(OfficeKey), Get(SiloKey),
-                Get(FiscalYearKey), Get(LastModifiedKey));
+                Get(FiscalYearKey), Get(LastModifiedKey), Get(TenantKey));
         }
         foreach (var (key, value) in props)
         {
@@ -249,19 +300,33 @@ public static class GraphProvenance
                 continue;
             }
             any = true;
-            var parts = (value ?? string.Empty).Split(ListSeparator);
-            yield return parts.Length == 5
-                ? new ProvenanceRecord(parts[0], parts[1], parts[2], parts[3], parts[4])
-                : new ProvenanceRecord(null, null, null, null, null);
+            // The tenant is the last part and takes the rest of the value; a five-part
+            // value predates tenancy and has an unknown tenant.
+            var parts = (value ?? string.Empty).Split(ListSeparator, 6);
+            yield return parts.Length switch
+            {
+                5 => new ProvenanceRecord(parts[0], parts[1], parts[2], parts[3], parts[4], null),
+                6 => new ProvenanceRecord(parts[0], parts[1], parts[2], parts[3], parts[4],
+                    parts[5].Length == 0 ? null : parts[5]),
+                _ => new ProvenanceRecord(null, null, null, null, null, null),
+            };
         }
         if (!any)
         {
-            yield return new ProvenanceRecord(null, null, null, null, null);
+            yield return new ProvenanceRecord(null, null, null, null, null, null);
         }
     }
 
     private readonly record struct ProvenanceRecord(
-        string? Level, string? Office, string? Silo, string? FiscalYear, string? LastModified);
+        string? Level, string? Office, string? Silo, string? FiscalYear, string? LastModified, string? Tenant);
+
+    // The tenant every record agrees on; null (unknown) otherwise. MixedScope is never
+    // a tenant, so a record already marked mixed denies the whole set.
+    private static string? TenantOf(IEnumerable<ProvenanceRecord> records)
+    {
+        var tenant = Agreed(records.Select(r => r.Tenant));
+        return string.Equals(tenant, MixedScope, StringComparison.Ordinal) ? null : tenant;
+    }
 
     // The single value every source agrees on; MixedScope when they differ,
     // when one is missing, or when there are no sources.
