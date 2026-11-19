@@ -1,4 +1,4 @@
-// Chapter 3 — Embeddings — Turning Text into Vectors.
+// Chapter 4 — Embeddings — Turning Text into Vectors.
 //
 // Benchmarks one or more local Ollama embedding models on a fixed set of
 // 50 passages drawn from the Contoso HR silo. For each model:

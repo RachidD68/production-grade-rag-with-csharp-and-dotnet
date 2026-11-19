@@ -1,4 +1,4 @@
-// Chapter 24 — Trust by Design.
+// Chapter 27 — Trust by Design.
 //
 // End-to-end "trust by design" walkthrough wired to the real production types in
 // src/SmartDocs.Operations/Compliance/*. The flow mirrors the chapter:

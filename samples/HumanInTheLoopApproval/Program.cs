@@ -1,4 +1,4 @@
-// Ch 23 — Human-in-the-loop tool approval as testable permissions.
+// Ch 26 — Human-in-the-loop tool approval as testable permissions.
 //
 // Three document tools, one permission table (SmartDocs.Agents.Approvals):
 //   • read_document   — ToolRisk.ReadOnly:    runs without approval.

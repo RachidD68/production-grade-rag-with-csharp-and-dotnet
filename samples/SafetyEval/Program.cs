@@ -1,4 +1,4 @@
-// Ch 20 — Evaluating for safety, not just quality.
+// Ch 23 — Evaluating for safety, not just quality.
 //
 // Quality metrics (recall, faithfulness, relevance) say nothing about whether a
 // RAG system can be steered into harmful or non-compliant behavior through its

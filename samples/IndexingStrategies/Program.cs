@@ -1,4 +1,4 @@
-// Chapter 7 — Indexing Strategies.
+// Chapter 9 — Indexing Strategies.
 //
 // A recall@k comparison harness for the four real indexing strategies in
 // SmartDocs.Ingestion.Indexing: chunk, sub-chunk, summary, and query. Each

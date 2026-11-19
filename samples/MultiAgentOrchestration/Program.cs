@@ -1,4 +1,4 @@
-// Ch 19 — Multi-agent orchestration with the MAF Workflows graph API
+// Ch 22 — Multi-agent orchestration with the MAF Workflows graph API
 //
 // A Researcher → Analyst → FactChecker → Writer graph, wired with the real
 // WorkflowBuilder edge API and AI-agents-as-executors, run end-to-end against an

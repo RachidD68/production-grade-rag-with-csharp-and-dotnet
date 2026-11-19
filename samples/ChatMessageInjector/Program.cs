@@ -1,4 +1,4 @@
-// Ch 15 — Loading retrieved context into an agent BEFORE the first turn
+// Ch 18 — Loading retrieved context into an agent BEFORE the first turn
 //
 // Two ways to ground a MAF 1.20.0 ChatClientAgent in already-retrieved chunks,
 // both shown here against the offline stub chat client:

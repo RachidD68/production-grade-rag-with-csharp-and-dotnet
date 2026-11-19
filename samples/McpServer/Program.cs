@@ -1,4 +1,4 @@
-// Chapter 18 — Model Context Protocol — stdio MCP server (dev).
+// Chapter 21 — Model Context Protocol — stdio MCP server (dev).
 //
 // A runnable, OFFLINE Model Context Protocol server that exposes the SmartDocs
 // retrieval pipeline as MCP tools and resources over the stdio transport — the

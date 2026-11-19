@@ -1,4 +1,4 @@
-// Chapter 25 — Vertical Slice Architecture variant.
+// Chapter 29 — Vertical Slice Architecture variant.
 //
 // Same retrieval pipeline as SmartDocs.Api but organized by feature folder
 // instead of by horizontal layer. Each "feature" (Ask, Health) owns its

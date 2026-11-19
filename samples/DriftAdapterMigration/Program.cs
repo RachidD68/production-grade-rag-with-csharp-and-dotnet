@@ -1,4 +1,4 @@
-// Chapter 22 — Drift-Adapter Migration (a controlled alignment experiment).
+// Chapter 25 — Drift-Adapter Migration (a controlled alignment experiment).
 //
 // A small SmartDocs corpus is indexed with an "old" embedder. A "new" embedder
 // then replaces it. The new model is deliberately NOT an exact rotation of the old

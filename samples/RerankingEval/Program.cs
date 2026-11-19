@@ -1,6 +1,6 @@
 // Run: dotnet run --project samples/RerankingEval
 //
-// Chapter 9 — Reranking.
+// Chapter 11 — Reranking.
 //
 // A reranking comparison harness. It builds a fixed SmartDocs/Contoso corpus,
 // indexes it into an in-memory vector store with a deterministic bag-of-words

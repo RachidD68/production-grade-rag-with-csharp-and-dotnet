@@ -1,4 +1,4 @@
-// Chapter 16 — Vectorless Retrieval.
+// Chapter 19 — Vectorless Retrieval.
 //
 // An offline, deterministic recall comparison of three retrievers over one
 // hand-shaped GDPR-like corpus:

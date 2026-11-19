@@ -1,4 +1,4 @@
-// Chapter 4 — Chunking Playground.
+// Chapter 6 — Chunking Playground.
 //
 // Loads three reference documents (an HR policy, a legal contract, and a C#
 // source file) and runs every chunking strategy from the chapter side by side:

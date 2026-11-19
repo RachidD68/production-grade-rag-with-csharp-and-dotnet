@@ -1,4 +1,4 @@
-// Chapter 21 — §2.9 Native AOT MCP server (minimal variant).
+// Chapter 24 — §2.9 Native AOT MCP server (minimal variant).
 //
 // A deliberately small, self-contained MCP server over stdio whose only
 // dependency is the MCP SDK + the generic host. It is the AOT TARGET the

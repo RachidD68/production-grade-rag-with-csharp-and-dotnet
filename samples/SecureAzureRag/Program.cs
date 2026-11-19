@@ -1,4 +1,4 @@
-// Ch 23 — Secure Azure RAG: keyless auth + secure Azure AI Search configuration
+// Ch 26 — Secure Azure RAG: keyless auth + secure Azure AI Search configuration
 //
 // Demonstrates the chapter's "no keys in config" posture for a production RAG
 // stack on Azure:

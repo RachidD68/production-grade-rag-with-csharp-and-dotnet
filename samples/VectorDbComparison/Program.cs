@@ -1,4 +1,4 @@
-// Chapter 6 — Vector Database Comparison.
+// Chapter 8 — Vector Database Comparison.
 //
 // Indexes the SAME ~1,000-chunk synthetic SmartDocs corpus into every
 // available IVectorStore backend (InMemory always; Qdrant + Azure AI Search

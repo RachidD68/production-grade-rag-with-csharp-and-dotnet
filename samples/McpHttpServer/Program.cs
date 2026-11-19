@@ -1,4 +1,4 @@
-// Chapter 18 — Model Context Protocol — Streamable HTTP MCP server (prod).
+// Chapter 21 — Model Context Protocol — Streamable HTTP MCP server (prod).
 //
 // The production sibling of the stdio server (samples/McpServer): the same
 // SmartDocs pipeline and the same tools, exposed over the Streamable HTTP

@@ -1,4 +1,4 @@
-// Chapter 8 — The Retriever.
+// Chapter 10 — The Retriever.
 //
 // A recall@10 comparison harness for the three retrievers the chapter teaches:
 // dense (vector search), sparse (in-process BM25), and hybrid (RRF fusion of the

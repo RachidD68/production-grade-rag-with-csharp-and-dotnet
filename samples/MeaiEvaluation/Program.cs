@@ -1,4 +1,4 @@
-// Ch 20 — The .NET-native eval library: Microsoft.Extensions.AI.Evaluation.
+// Ch 23 — The .NET-native eval library: Microsoft.Extensions.AI.Evaluation.
 //
 // This is the first-party answer to "how do I score a RAG answer in .NET?" —
 // the same library MAF's own agent evaluation builds on. It runs offline here.

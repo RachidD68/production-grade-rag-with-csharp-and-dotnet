@@ -1,4 +1,4 @@
-// Chapter 17 — LazyGraphRAG Demo: both GraphRAG modes over ONE graph.
+// Chapter 20 — LazyGraphRAG Demo: both GraphRAG modes over ONE graph.
 //
 // Runs the real library types end-to-end, fully offline (no Neo4j, no API key).
 // One extraction (DocumentToGraphPipeline) writes three classified chunks into one
