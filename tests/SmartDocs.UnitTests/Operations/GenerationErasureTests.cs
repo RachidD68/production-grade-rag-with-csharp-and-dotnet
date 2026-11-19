@@ -1,0 +1,259 @@
+using SmartDocs.Core.Generations;
+using SmartDocs.Core.Registry;
+using SmartDocs.Operations;
+using SmartDocs.Operations.Compliance;
+using SmartDocs.UnitTests.Generations;
+
+namespace SmartDocs.UnitTests.Operations;
+
+/// <summary>
+/// Contracts design section 4.4 (4D): <see cref="GenerationAwareErasureStore"/> erases a
+/// subject's documents in every generation that is not Collected, from the registry
+/// manifests of every revision, tombstones them, logs one <see cref="ErasureTombstone"/>
+/// per document, and reports the per-generation counts on the receipt.
+/// </summary>
+public sealed class GenerationErasureTests
+{
+    private const string Subject = "subject-4711";
+    private const string Erased = "The medical leave of employee 4711 runs until March.";
+    private const string ErasedV2 = "The medical leave of employee 4711 now runs until May.";
+    private const string Kept = "Remote work is allowed two days a week.";
+
+    private static InMemorySubjectDataInventory Inventory(string? tenant = "tenant-a", params string[] documents)
+    {
+        var inventory = new InMemorySubjectDataInventory();
+        if (tenant is not null)
+        {
+            inventory.SetTenant(Subject, tenant);
+        }
+        foreach (var document in documents.Length == 0 ? ["doc-2"] : documents)
+        {
+            inventory.AddSourceDocument(Subject, document);
+        }
+        return inventory;
+    }
+
+    private static GenerationAwareErasureStore Store(LifecycleHarness harness, ISubjectDataInventory inventory) =>
+        new(harness.Registry, harness.Provisioner, harness.Documents, harness.Erasures, inventory, GenerationFixtures.Vector, time: harness.Time);
+
+    private static ErasureRequest Request(LifecycleHarness harness, string id = "req-1") =>
+        new(id, Subject, "dpo@contoso.example", harness.Time.GetUtcNow());
+
+    private static GdprDeletionPipeline Pipeline(IErasureStore store) => new([store], audit: _ => { });
+
+    // g1 Retired (doc-2 v1), g2 Published (doc-2 v1 superseded by v2), g3 Ready (doc-2 v1).
+    private static async Task<(IndexGeneration G1, IndexGeneration G2, IndexGeneration G3)> ThreeGenerationsAsync(LifecycleHarness harness)
+    {
+        var g1 = await harness.PublishedAsync(Kept, Erased);
+        var (g2, store2) = await harness.PreparingAsync();
+        await GenerationFixtures.SeedDocumentAsync(harness.Documents, store2, g2.Id, "tenant-a", "doc-1", Kept, harness.Time.GetUtcNow());
+        await GenerationFixtures.SeedDocumentAsync(harness.Documents, store2, g2.Id, "tenant-a", "doc-2", Erased, harness.Time.GetUtcNow());
+        await GenerationFixtures.SeedDocumentAsync(harness.Documents, store2, g2.Id, "tenant-a", "doc-2", ErasedV2, harness.Time.GetUtcNow(), sourceSequence: 2);
+        await harness.Lifecycle.ValidateAsync(g2.Id);
+        await harness.Lifecycle.PublishAsync(g2.Id, await harness.Pointer.ReadAsync());
+        var g3 = await harness.ReadyAsync(Kept, Erased);
+        return (await harness.GetAsync(g1.Id), await harness.GetAsync(g2.Id), g3);
+    }
+
+    [Fact]
+    public async Task The_receipt_counts_span_the_retired_published_and_ready_generations()
+    {
+        var harness = new LifecycleHarness();
+        var (g1, g2, g3) = await ThreeGenerationsAsync(harness);
+        Assert.Equal(IndexGenerationState.Retired, g1.State);
+        Assert.Equal(IndexGenerationState.Published, g2.State);
+        Assert.Equal(IndexGenerationState.Ready, g3.State);
+
+        var deletion = await Pipeline(Store(harness, Inventory())).RunAsync(Request(harness));
+
+        Assert.True(deletion.Complete);
+        var line = Assert.Single(deletion.Stores);
+        Assert.Equal(GenerationAwareErasureStore.DefaultName, line.Name);
+        Assert.Equal(4, line.RecordsErased);
+        Assert.Equal(0, line.Remaining);
+        Assert.Equal(
+            [
+                new GenerationErasureCount(g1.Id, IndexGenerationState.Retired, 1),
+                new GenerationErasureCount(g2.Id, IndexGenerationState.Published, 2),
+                new GenerationErasureCount(g3.Id, IndexGenerationState.Ready, 1),
+            ],
+            line.Generations);
+
+        using var signer = EcdsaErasureReceiptSigner.Create("test-key");
+        var generator = new ErasureReceiptGenerator(signer);
+        var json = ErasureReceiptGenerator.ToJson(generator.Build(deletion));
+        Assert.Contains("\"generations\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"Retired\"", json, StringComparison.Ordinal);
+        var parsed = ErasureReceiptGenerator.FromJson(json);
+        Assert.True(generator.Verify(parsed));
+        Assert.Equal(line.Generations, parsed.Stores[0].Generations);
+    }
+
+    [Fact]
+    public async Task A_superseded_revisions_rows_are_deleted_and_every_generation_loses_the_erased_text()
+    {
+        var harness = new LifecycleHarness();
+        var (g1, g2, g3) = await ThreeGenerationsAsync(harness);
+        Assert.Contains(Erased, await harness.TextsAsync(g2));   // the superseded v1 row is still stored
+
+        await Pipeline(Store(harness, Inventory())).RunAsync(Request(harness));
+
+        foreach (var generation in new[] { g1, g2, g3 })
+        {
+            Assert.Equal([Kept], await harness.TextsAsync(generation));
+            var record = await harness.Documents.GetAsync(new DocumentKey(generation.Id, "tenant-a", "doc-2"));
+            Assert.True(record!.Tombstoned);
+            Assert.Null(record.PublishedVersion);
+            Assert.All(record.Revisions, r => Assert.Equal(PublicationState.Collected, r.State));
+        }
+    }
+
+    [Fact]
+    public async Task One_tombstone_per_document_is_logged_under_the_request_id_and_a_rerun_adds_none()
+    {
+        var harness = new LifecycleHarness();
+        await ThreeGenerationsAsync(harness);
+        var pipeline = Pipeline(Store(harness, Inventory("tenant-a", "doc-2", "doc-9")));
+
+        await pipeline.RunAsync(Request(harness, "req-42"));
+        var rerun = await pipeline.RunAsync(Request(harness, "req-42"));
+
+        Assert.True(rerun.Complete);
+        List<ErasureTombstone> log = [];
+        await foreach (var tombstone in harness.Erasures.ReadSinceAsync(0))
+        {
+            log.Add(tombstone);
+        }
+        Assert.Equal(["doc-2", "doc-9"], log.Select(t => t.DocumentId).Order(StringComparer.Ordinal));
+        Assert.All(log, t =>
+        {
+            Assert.Equal("req-42", t.ReceiptId);
+            Assert.Equal("tenant-a", t.TenantId);
+            Assert.Empty(t.ChunkIds);
+        });
+    }
+
+    [Fact]
+    public async Task Rolling_back_to_the_retired_generation_after_the_erasure_does_not_resurrect_the_text()
+    {
+        var harness = new LifecycleHarness();
+        var (g1, _, _) = await ThreeGenerationsAsync(harness);
+        await Pipeline(Store(harness, Inventory())).RunAsync(Request(harness));
+
+        var restored = await harness.Lifecycle.RollbackAsync(g1.Id, (await harness.Pointer.ReadAsync())!.Value);
+
+        Assert.Equal([Kept], await harness.TextsAsync(restored));
+    }
+
+    [Fact]
+    public async Task A_generation_still_preparing_that_writes_the_document_after_the_erasure_cannot_publish_it()
+    {
+        var harness = new LifecycleHarness();
+        await harness.PublishedAsync(Kept, Erased);
+        var (g2, store) = await harness.PreparingAsync();
+        await GenerationFixtures.SeedDocumentAsync(harness.Documents, store, g2.Id, "tenant-a", "doc-1", Kept, harness.Time.GetUtcNow());
+
+        await Pipeline(Store(harness, Inventory())).RunAsync(Request(harness));
+        // The build reaches doc-2 after the erasure (its source was read before the purge).
+        await GenerationFixtures.SeedDocumentAsync(harness.Documents, store, g2.Id, "tenant-a", "doc-2", Erased, harness.Time.GetUtcNow());
+        await harness.Lifecycle.ValidateAsync(g2.Id);
+
+        var published = await harness.Lifecycle.PublishAsync(g2.Id, await harness.Pointer.ReadAsync());
+
+        Assert.Equal([Kept], await harness.TextsAsync(published));
+    }
+
+    [Fact]
+    public async Task Another_tenants_document_with_the_same_id_is_never_touched()
+    {
+        var harness = new LifecycleHarness();
+        var (g2, store) = await harness.PreparingAsync();
+        await GenerationFixtures.SeedDocumentAsync(harness.Documents, store, g2.Id, "tenant-a", "doc-2", Erased, harness.Time.GetUtcNow());
+        await GenerationFixtures.SeedDocumentAsync(harness.Documents, store, g2.Id, "tenant-b", "doc-2", Kept, harness.Time.GetUtcNow());
+        await harness.Lifecycle.ValidateAsync(g2.Id);
+
+        var deletion = await Pipeline(Store(harness, Inventory())).RunAsync(Request(harness));
+
+        Assert.Equal(1, deletion.Stores[0].RecordsErased);
+        Assert.Equal([Kept], await GenerationFixtures.TextsAsync(store));
+        var other = await harness.Documents.GetAsync(new DocumentKey(g2.Id, "tenant-b", "doc-2"));
+        Assert.False(other!.Tombstoned);
+        Assert.NotNull(other.PublishedVersion);
+    }
+
+    [Fact]
+    public async Task A_chunk_about_the_subject_in_someone_elses_document_is_erased_alone()
+    {
+        var harness = new LifecycleHarness();
+        var (g1, store) = await harness.PreparingAsync();
+        await GenerationFixtures.SeedDocumentAsync(harness.Documents, store, g1.Id, "tenant-a", "doc-5", "Team minutes", harness.Time.GetUtcNow(), chunkCount: 3);
+        await harness.Lifecycle.ValidateAsync(g1.Id);
+        var inventory = new InMemorySubjectDataInventory();
+        inventory.SetTenant(Subject, "tenant-a");
+        inventory.AddChunk(Subject, "doc-5#1", "doc-5");
+
+        var deletion = await Pipeline(Store(harness, inventory)).RunAsync(Request(harness));
+
+        Assert.Equal(1, deletion.Stores[0].RecordsErased);
+        Assert.Equal(["Team minutes (part 0)", "Team minutes (part 2)"], (await GenerationFixtures.TextsAsync(store)).Order(StringComparer.Ordinal));
+        var record = await harness.Documents.GetAsync(new DocumentKey(g1.Id, "tenant-a", "doc-5"));
+        Assert.False(record!.Tombstoned);
+        var tombstone = Assert.Single(await ToListAsync(harness.Erasures.ReadSinceAsync(0)));
+        Assert.Equal(["doc-5#1"], tombstone.ChunkIds);
+    }
+
+    [Fact]
+    public async Task Collected_and_discovered_generations_are_skipped()
+    {
+        var harness = new LifecycleHarness();
+        var g1 = await harness.PublishedAsync(Kept, Erased);
+        await harness.PublishedAsync(Kept);
+        harness.Time.Advance(TimeSpan.FromDays(2));
+        await harness.Lifecycle.CollectAsync(g1.Id);
+        var discovered = await harness.Lifecycle.DiscoverAsync(GenerationFixtures.Spec);
+
+        var deletion = await Pipeline(Store(harness, Inventory())).RunAsync(Request(harness));
+
+        Assert.True(deletion.Complete);
+        Assert.DoesNotContain(deletion.Stores[0].Generations!, g => g.GenerationId == g1.Id || g.GenerationId == discovered.Id);
+    }
+
+    [Fact]
+    public async Task A_subject_with_no_tenant_is_refused_and_leaves_the_run_incomplete()
+    {
+        var harness = new LifecycleHarness();
+        await harness.PublishedAsync(Kept, Erased);
+
+        var deletion = await Pipeline(Store(harness, Inventory(tenant: null))).RunAsync(Request(harness));
+
+        Assert.False(deletion.Complete);
+        Assert.False(deletion.Stores[0].Verified);
+        Assert.Contains("tenant", deletion.Stores[0].Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await ToListAsync(harness.Erasures.ReadSinceAsync(0)));
+    }
+
+    [Fact]
+    public async Task Count_remaining_reports_rows_that_came_back_in_any_generation()
+    {
+        var harness = new LifecycleHarness();
+        var (_, _, g3) = await ThreeGenerationsAsync(harness);
+        var store = Store(harness, Inventory());
+        await store.EraseAsync(Subject);
+        Assert.Equal(0, await store.CountRemainingAsync(Subject));
+
+        await GenerationFixtures.SeedDocumentAsync(harness.Documents, harness.Provisioner.Open(g3), g3.Id, "tenant-a", "doc-2", Erased,
+            harness.Time.GetUtcNow(), sourceSequence: 3);
+
+        Assert.True(await store.CountRemainingAsync(Subject) > 0);
+    }
+
+    private static async Task<List<T>> ToListAsync<T>(IAsyncEnumerable<T> source)
+    {
+        List<T> items = [];
+        await foreach (var item in source)
+        {
+            items.Add(item);
+        }
+        return items;
+    }
+}

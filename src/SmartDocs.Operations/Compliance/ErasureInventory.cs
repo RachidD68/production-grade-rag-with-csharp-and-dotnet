@@ -92,6 +92,13 @@ public sealed record SubjectDataFootprint(
     IReadOnlyList<string> GraphEntityIds,
     IReadOnlyList<string> ConversationIds)
 {
+    /// <summary>
+    /// The tenant (controller) whose data subject this is, when the inventory records it.
+    /// Stores that address rows by tenant (<see cref="GenerationAwareErasureStore"/>) need it:
+    /// a document id is unique only within a tenant.
+    /// </summary>
+    public string? TenantId { get; init; }
+
     /// <summary>An empty footprint for a subject the inventory does not know.</summary>
     public static SubjectDataFootprint Empty(string subjectId) => new(subjectId, [], [], [], []);
 }
@@ -124,6 +131,7 @@ public sealed class InMemorySubjectDataInventory : ISubjectDataInventory
         public Dictionary<string, SubjectChunk> Chunks { get; } = new(StringComparer.Ordinal);
         public HashSet<string> Entities { get; } = new(StringComparer.Ordinal);
         public HashSet<string> Conversations { get; } = new(StringComparer.Ordinal);
+        public string? Tenant { get; set; }
     }
 
     private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
@@ -132,6 +140,17 @@ public sealed class InMemorySubjectDataInventory : ISubjectDataInventory
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subjectId);
         return _entries.GetOrAdd(subjectId, _ => new Entry());
+    }
+
+    /// <summary>
+    /// Record the tenant the subject belongs to (one tenant per subject). The footprint
+    /// carries it as <see cref="SubjectDataFootprint.TenantId"/>.
+    /// </summary>
+    public void SetTenant(string subjectId, string tenantId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        var e = For(subjectId);
+        lock (e) { e.Tenant = tenantId; }
     }
 
     /// <summary>Record a document that belongs to the subject.</summary>
@@ -182,7 +201,10 @@ public sealed class InMemorySubjectDataInventory : ISubjectDataInventory
                 [.. e.Documents.Order(StringComparer.Ordinal)],
                 [.. e.Chunks.Values.OrderBy(c => c.ChunkId, StringComparer.Ordinal)],
                 [.. e.Entities.Order(StringComparer.Ordinal)],
-                [.. e.Conversations.Order(StringComparer.Ordinal)]));
+                [.. e.Conversations.Order(StringComparer.Ordinal)])
+            {
+                TenantId = e.Tenant,
+            });
         }
     }
 }

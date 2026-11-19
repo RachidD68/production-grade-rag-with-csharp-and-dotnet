@@ -49,6 +49,13 @@ public sealed record ErasureRequest(
 /// stores and keys the inventory listed, not that the erasure was exhaustive or
 /// legally sufficient.
 /// </para>
+/// <para>
+/// A store that implements <see cref="IReceiptAwareErasureStore"/> (the index
+/// generations, <see cref="GenerationAwareErasureStore"/>) is called with the request
+/// id, which it writes into the erasure tombstone log, and its per-generation counts
+/// are recorded on the result (<see cref="ErasureStoreResult.Generations"/>) and printed
+/// on the receipt.
+/// </para>
 /// </remarks>
 public sealed class GdprDeletionPipeline
 {
@@ -152,9 +159,21 @@ public sealed class GdprDeletionPipeline
                 }
             }
 
-            var affected = await store.EraseAsync(request.SubjectId, cancellationToken).ConfigureAwait(false);
+            int affected;
+            IReadOnlyList<GenerationErasureCount>? generations = null;
+            if (store is IReceiptAwareErasureStore receiptAware)
+            {
+                // The request id becomes the receipt id of the store's durable log entries.
+                var counts = await receiptAware.EraseForReceiptAsync(request.SubjectId, request.RequestId, cancellationToken).ConfigureAwait(false);
+                affected = counts.Sum(c => c.RowsErased);
+                generations = Merge(previous is { Verified: true } ? previous.Generations : null, counts);
+            }
+            else
+            {
+                affected = await store.EraseAsync(request.SubjectId, cancellationToken).ConfigureAwait(false);
+            }
             var remaining = await store.CountRemainingAsync(request.SubjectId, cancellationToken).ConfigureAwait(false);
-            return ErasureStoreResult.For(store, alreadyErased + affected, remaining, _time.GetUtcNow());
+            return ErasureStoreResult.For(store, alreadyErased + affected, remaining, _time.GetUtcNow()) with { Generations = generations };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -163,8 +182,34 @@ public sealed class GdprDeletionPipeline
             return ErasureStoreResult.For(store, alreadyErased, remaining: null, _time.GetUtcNow()) with
             {
                 Error = $"{ex.GetType().Name}: {ex.Message}",
+                Generations = previous is { Verified: true } ? previous.Generations : null,
             };
         }
+    }
+
+    // A resumed run adds what it erased again to the counts journaled for each generation.
+    private static IReadOnlyList<GenerationErasureCount> Merge(
+        IReadOnlyList<GenerationErasureCount>? previous,
+        IReadOnlyList<GenerationErasureCount> current)
+    {
+        if (previous is null || previous.Count == 0)
+        {
+            return current;
+        }
+        var merged = previous.ToList();
+        foreach (var count in current)
+        {
+            var index = merged.FindIndex(p => string.Equals(p.GenerationId, count.GenerationId, StringComparison.Ordinal));
+            if (index < 0)
+            {
+                merged.Add(count);
+            }
+            else
+            {
+                merged[index] = count with { RowsErased = merged[index].RowsErased + count.RowsErased };
+            }
+        }
+        return merged;
     }
 }
 

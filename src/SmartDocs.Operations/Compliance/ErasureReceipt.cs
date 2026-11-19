@@ -36,6 +36,14 @@ public sealed record ErasureStoreResult(
     [JsonPropertyName("error")]
     public string? Error { get; init; }
 
+    /// <summary>
+    /// Per index generation, the rows the store erased (set by an
+    /// <see cref="IReceiptAwareErasureStore"/> such as <see cref="GenerationAwareErasureStore"/>);
+    /// null, and absent from the receipt JSON, for every other store.
+    /// </summary>
+    [JsonPropertyName("generations")]
+    public IReadOnlyList<GenerationErasureCount>? Generations { get; init; }
+
     /// <summary>Build the result line for <paramref name="store"/>.</summary>
     public static ErasureStoreResult For(IErasureStore store, int affected, int? remaining, DateTimeOffset completedAt)
     {
