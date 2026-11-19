@@ -64,8 +64,9 @@ public sealed record ComplianceMetrics(
 /// shows one such row as a <em>replayed</em> answer: its citations go through
 /// <see cref="CitationReauthorizer"/> under the reviewer's current entitlements, against
 /// the cited rows as the store holds them now, read by the evidence identity the row
-/// recorded (<see cref="AuditEntry.RetrievedEvidence"/>). A row erased since, or one the
-/// reviewer may not see, withholds its citation and the answer text.
+/// recorded (<see cref="AuditEntry.RetrievedEvidence"/>). A cited row erased since, or one
+/// the reviewer may not see, withholds its citation and the answer text; a source in the
+/// answer's context that is gone now withholds the answer text even when it was not cited.
 /// </remarks>
 public sealed class ComplianceDashboard
 {
@@ -115,16 +116,29 @@ public sealed class ComplianceDashboard
         }
 
         var replay = await CitationReplays.ReplayAsync(_reauthorizer, reviewer, row.Citations, current, cancellationToken).ConfigureAwait(false);
+
+        // A source the answer had in context and that is gone now (erased, or replaced by a
+        // newer version) withholds the answer too, cited or not.
+        var found = current.Select(r => r.Chunk.StorageKey).ToHashSet();
+        var missing = (row.RetrievedEvidence ?? []).Select(e => e.StorageKey).Distinct().Count(k => !found.Contains(k));
+        var withheld = replay.AnswerWithheld || missing > 0;
+        IReadOnlyList<Citation> citations = withheld && !replay.AnswerWithheld
+            ? [.. replay.Citations.Select(c => c.ClaimText.Length == 0 ? c : c with { ClaimText = string.Empty })]
+            : replay.Citations;
+
         return new AuditReplay(
             QueryId: row.QueryId,
-            Response: replay.AnswerWithheld ? CitationReauthorizer.WithheldAnswer : row.Response,
-            AnswerWithheld: replay.AnswerWithheld,
-            Citations: replay.Citations,
+            Response: withheld ? CitationReauthorizer.WithheldAnswer : row.Response,
+            AnswerWithheld: withheld,
+            Citations: citations,
             AnsweredFrom: row.RetrievedEvidence ?? [],
             IndexGeneration: row.IndexGeneration,
             AclChangedSinceAnswer: row.AclPolicyVersion is { } then && !string.Equals(then, reviewer.AclPolicyVersion, StringComparison.Ordinal),
-            WithheldCount: replay.Citations.Count(c => c.Status == CitationStatus.Withheld),
-            ChangedCount: replay.Citations.Count(c => c.Status == CitationStatus.ChangedSinceAnswer));
+            WithheldCount: citations.Count(c => c.Status == CitationStatus.Withheld),
+            ChangedCount: citations.Count(c => c.Status == CitationStatus.ChangedSinceAnswer))
+        {
+            MissingEvidenceCount = missing,
+        };
     }
 
     // The keys the answer saw: the recorded evidence identities, plus the keys the
@@ -184,7 +198,7 @@ public sealed class ComplianceDashboard
 /// </summary>
 /// <param name="QueryId">The row's query id.</param>
 /// <param name="Response">The answer text, or <see cref="CitationReauthorizer.WithheldAnswer"/> when <paramref name="AnswerWithheld"/>.</param>
-/// <param name="AnswerWithheld">True when any cited or supplied row is gone or denied to the reviewer (fail closed).</param>
+/// <param name="AnswerWithheld">True when a cited row is withheld, a supplied row is denied, or a source of the answer's context is gone (fail closed).</param>
 /// <param name="Citations">The replayed citations (withheld, changed since the answer, or as recorded).</param>
 /// <param name="AnsweredFrom">The evidence identity the row recorded for each source in context.</param>
 /// <param name="IndexGeneration">The generation the answer was pinned to.</param>
@@ -200,4 +214,12 @@ public sealed record AuditReplay(
     string? IndexGeneration,
     bool AclChangedSinceAnswer,
     int WithheldCount,
-    int ChangedCount);
+    int ChangedCount)
+{
+    /// <summary>
+    /// How many sources the answer had in context (<see cref="AnsweredFrom"/>) are no
+    /// longer found under their pinned key (erased, or replaced by a newer version). Any
+    /// such source withholds the answer: it may have drawn on it without citing it.
+    /// </summary>
+    public int MissingEvidenceCount { get; init; }
+}

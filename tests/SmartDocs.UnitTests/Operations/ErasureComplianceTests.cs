@@ -273,6 +273,26 @@ public sealed class ErasureComplianceTests
     }
 
     [Fact]
+    public async Task The_dashboard_withholds_an_answer_whose_uncited_source_was_erased()
+    {
+        // The answer cites only the leave row, but the erased budget row was in its context:
+        // an answer can draw on a source it never cites.
+        var (world, alice, budget, leave, _) = await AnsweredAsync();
+        const string text = "Leave is 25 days [Source 1].";
+        var answer = new ExplanationContext(text, 0.9, CitationPipeline.ExtractCitations(text, [Hit(leave), Hit(budget)]), [], "chat-model", "1");
+        var row = AuditRow(alice, answer, leave, budget);
+
+        var replay = await new ComplianceDashboard(reauthorizer: new CitationReauthorizer(world.Guard))
+            .ReplayAsync(alice, row, new InMemoryChunkLookup([leave]));
+
+        Assert.True(replay.AnswerWithheld);
+        Assert.Equal(1, replay.MissingEvidenceCount);
+        Assert.Equal(CitationReauthorizer.WithheldAnswer, replay.Response);
+        Assert.All(replay.Citations, c => Assert.Equal(string.Empty, c.ClaimText));
+        Assert.Equal(0, replay.WithheldCount);
+    }
+
+    [Fact]
     public async Task The_dashboard_never_supplies_another_tenants_row_found_under_the_cited_chunk_id()
     {
         var (world, alice, budget, leave, answer) = await AnsweredAsync();
