@@ -104,6 +104,53 @@ public sealed class CachingActiveGenerationPointerTests
     }
 
     [Fact]
+    public async Task A_read_that_started_before_a_swap_cannot_overwrite_the_refresh_that_followed_it()
+    {
+        var time = new MutableTimeProvider(GenerationFixtures.Start);
+        var inner = new InMemoryActiveGenerationPointer();
+        Assert.True(await inner.TryCompareAndSwapAsync(null, Generation("g-1")));
+        var gated = new GatedPointer(inner);
+        var cached = new CachingActiveGenerationPointer(gated, TimeSpan.FromMinutes(5), time);
+
+        // A slow read captures g-1 and stalls; meanwhile a swap to g-2 refreshes the cache.
+        var release = gated.HoldNextRead();
+        var slowRead = cached.ReadAsync().AsTask();
+        Assert.True(await cached.TryCompareAndSwapAsync(await inner.ReadAsync(), Generation("g-2")));
+        release.SetResult();
+        Assert.Equal("g-1", (await slowRead)!.Value.GenerationId);
+
+        Assert.Equal("g-2", (await cached.ReadAsync())!.Value.GenerationId);
+    }
+
+    /// <summary>A pointer whose next read captures the value at once and returns it only when released.</summary>
+    private sealed class GatedPointer(IActiveGenerationPointer inner) : IActiveGenerationPointer
+    {
+        private TaskCompletionSource? _gate;
+
+        public string Kind => inner.Kind;
+
+        public TaskCompletionSource HoldNextRead()
+        {
+            _gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            return _gate;
+        }
+
+        public async ValueTask<ActiveGeneration?> ReadAsync(CancellationToken cancellationToken = default)
+        {
+            var value = await inner.ReadAsync(cancellationToken);
+            if (_gate is { } gate)
+            {
+                _gate = null;
+                await gate.Task;
+            }
+            return value;
+        }
+
+        public ValueTask<bool> TryCompareAndSwapAsync(ActiveGeneration? expected, IndexGeneration next, CancellationToken cancellationToken = default) =>
+            inner.TryCompareAndSwapAsync(expected, next, cancellationToken);
+    }
+
+    [Fact]
     public void The_default_ttl_is_one_second() =>
         Assert.Equal(TimeSpan.FromSeconds(1), CachingActiveGenerationPointer.DefaultTtl);
 }

@@ -5,7 +5,8 @@ namespace SmartDocs.Ingestion.Generations;
 /// <summary>
 /// Reference: caches <see cref="ReadAsync"/> for at most a TTL (one second by default).
 /// A swap always passes through to the inner pointer and refreshes the cache, whether
-/// it won or lost.
+/// it won or lost. Refreshes are ordered by when their inner read started, so an older
+/// read that completes late never replaces a newer one.
 /// </summary>
 /// <remarks>
 /// The cost is stated, not hidden: for up to one TTL after another process publishes,
@@ -24,6 +25,8 @@ public sealed class CachingActiveGenerationPointer : IActiveGenerationPointer
     private readonly Lock _lock = new();
     private ActiveGeneration? _cached;
     private DateTimeOffset? _cachedAt;
+    private long _issuedTickets;
+    private long _cachedTicket;
 
     /// <summary>Create the cache.</summary>
     /// <param name="inner">The pointer that holds the truth.</param>
@@ -63,13 +66,25 @@ public sealed class CachingActiveGenerationPointer : IActiveGenerationPointer
         return swapped;
     }
 
+    // Each inner read takes a ticket when it starts; only a read newer than the one the cache
+    // holds may replace it. A slow read that started before a swap therefore cannot overwrite
+    // the refresh that followed the swap.
     private async ValueTask<ActiveGeneration?> RefreshAsync(CancellationToken cancellationToken)
     {
+        long ticket;
+        lock (_lock)
+        {
+            ticket = ++_issuedTickets;
+        }
         var value = await _inner.ReadAsync(cancellationToken).ConfigureAwait(false);
         lock (_lock)
         {
-            _cached = value;
-            _cachedAt = _time.GetUtcNow();
+            if (ticket > _cachedTicket)
+            {
+                _cached = value;
+                _cachedAt = _time.GetUtcNow();
+                _cachedTicket = ticket;
+            }
         }
         return value;
     }

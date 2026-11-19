@@ -39,6 +39,7 @@ internal sealed class JsonlJournal<TOp, TState> : IDisposable
     private readonly JsonTypeInfo<JournalSnapshot<TState>> _snapshotInfo;
     private readonly FileStream _lockStream;
     private readonly FileStream _journal;
+    private bool _faulted;
 
     private JsonlJournal(
         string snapshotPath,
@@ -137,14 +138,42 @@ internal sealed class JsonlJournal<TOp, TState> : IDisposable
     }
 
     /// <summary>Append one op, flushed to disk; returns its sequence.</summary>
+    /// <remarks>
+    /// A write that fails part-way is truncated back to the length before the append, so a
+    /// partial line never ends up in the middle of the journal (which the next open would
+    /// reject as corruption). If that truncation fails too, the writer is faulted and every
+    /// later append throws; reopening the journal drops the torn final line.
+    /// </remarks>
     public long Append(TOp op)
     {
         ArgumentNullException.ThrowIfNull(op);
+        if (_faulted)
+        {
+            throw new IOException("The journal writer is faulted after a failed append; reopen the journal to recover.");
+        }
         var sequence = LastSequence + 1;
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new JournalLine<TOp>(sequence, op), _lineInfo);
-        _journal.Write(bytes);
-        _journal.WriteByte((byte)'\n');
-        _journal.Flush(flushToDisk: true);
+        var lengthBefore = _journal.Length;
+        try
+        {
+            _journal.Write(bytes);
+            _journal.WriteByte((byte)'\n');
+            _journal.Flush(flushToDisk: true);
+        }
+        catch (IOException)
+        {
+            try
+            {
+                _journal.SetLength(lengthBefore);
+                _journal.Seek(0, SeekOrigin.End);
+                _journal.Flush(flushToDisk: true);
+            }
+            catch (IOException)
+            {
+                _faulted = true;
+            }
+            throw;
+        }
         LastSequence = sequence;
         OpsSinceSnapshot++;
         return sequence;
