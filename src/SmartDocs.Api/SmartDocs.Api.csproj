@@ -7,6 +7,8 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <!-- Keyless Azure AI Search (managed identity) for the azure-search backend. -->
+    <PackageReference Include="Azure.Identity" />
   </ItemGroup>
 
   <ItemGroup>
@@ -14,6 +16,10 @@
     <ProjectReference Include="..\SmartDocs.Generation\SmartDocs.Generation.csproj" />
     <ProjectReference Include="..\SmartDocs.Ingestion\SmartDocs.Ingestion.csproj" />
     <ProjectReference Include="..\SmartDocs.Retrieval\SmartDocs.Retrieval.csproj" />
+    <!-- SmartDocs:Reranking:Mode, wired once through AddSmartDocsReranking. -->
+    <ProjectReference Include="..\SmartDocs.Reranking\SmartDocs.Reranking.csproj" />
+    <!-- SecurityContext (the caller scope the retriever and the caches use). -->
+    <ProjectReference Include="..\SmartDocs.Routing\SmartDocs.Routing.csproj" />
     <!-- Ch 25 composition: the resilient LLM HttpClient + cost primitives +
          distributed conversation store (Performance), and the budget governor
          (Operations, which transitively brings Security's RateLimiter). -->

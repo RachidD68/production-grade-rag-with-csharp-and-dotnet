@@ -1,34 +1,30 @@
-// SmartDocs.Api — Phase 2 (Ch 10).
+// SmartDocs.Api — Ch 10, hardened in Ch 25.
 //
 // /health             diagnostic; reports active provider + models
-// /api/ask            POST { question }; one-shot grounded answer + citations
-// /api/ask/stream     POST { question }; SSE stream of {sources, token*, done}
+// /api/ask            POST { question }; one-shot answer with its sources in
+//                     context and the citations parsed from the answer
+// /api/ask/stream     POST { question }; SSE stream of {sources, token*, citations, done}
 //                     using ASP.NET Core 10's first-class TypedResults.ServerSentEvents
 //
-// For Phase 2 we seed an in-memory corpus with the Ch 1 HR snippets so
-// the API has something to retrieve from out of the box. Phase 7 (Ch 25
-// capstone) wires real ingestion against Qdrant + Neo4j.
+// The vector store is chosen by SmartDocs:Retrieval:Backend. In Development it
+// defaults to an in-memory store seeded with the Ch 1 HR snippets (DemoCorpus);
+// every other environment must name qdrant or azure-search, and startup fails
+// when it does not. Retrieval is dense (plus the configured reranker); no graph
+// retriever is composed in this host.
 
 using System.Net.ServerSentEvents;
-using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.Diagnostics.HealthChecks;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SmartDocs.Api;
+using SmartDocs.Api.Composition;
 using SmartDocs.Api.HealthChecks;
-using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Configuration;
 using SmartDocs.Core.DependencyInjection;
-using SmartDocs.Core.Documents;
 using SmartDocs.Core.Tokens;
 using SmartDocs.Generation;
-using SmartDocs.Ingestion.Embeddings;
 using SmartDocs.Operations.Budgeting;
 using SmartDocs.Performance;
 using SmartDocs.Performance.Conversations;
-using SmartDocs.Retrieval;
-using SmartDocs.Retrieval.VectorStores;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -69,8 +65,10 @@ else
     builder.Services.AddInMemoryConversationState();
 }
 
-// 3.7 Feature flags / runtime config: the configuration-backed gate. Backed by
-// Azure App Configuration + feature management in a managed deployment.
+// 3.7 Feature flags / runtime config: the configuration-backed gate over the
+// Features section, read per request (Features:reranking.enabled is consumed by
+// the retrieval chain below). Azure App Configuration is not wired in this host:
+// a flag changes when the app's own configuration reloads, not centrally.
 builder.Services.AddFeatureGate();
 
 // 3.3 Health checks: a `self` liveness check (tag `live`) plus the Qdrant /
@@ -78,52 +76,28 @@ builder.Services.AddFeatureGate();
 // offline rather than throwing.
 builder.Services.AddSmartDocsHealthChecks(builder.Configuration);
 
-builder.Services.AddSingleton<IVectorStore>(sp =>
-{
-    var store = new InMemoryVectorStore("smartdocs-api-demo");
-    var embeddings = sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>();
-    // Pass the configured model name so the seeded chunks record real
-    // provenance; this used to be the literal "ollama" regardless of provider.
-    var llm = sp.GetRequiredService<IOptions<LlmClientOptions>>().Value;
-    SeedAsync(store, embeddings, llm.EmbeddingModel).GetAwaiter().GetResult();
-    return store;
-});
-// The retriever embeds the query through IEmbeddingService so it picks up the
-// model's query task prefix (the matching half of the document prefix used at
-// index time). EmbeddingPrompt.None keeps OpenAI/Azure behavior unchanged; an
-// Ollama deployment would pass EmbeddingPrompt.Nomic/Mxbai here.
-builder.Services.AddSingleton<IEmbeddingService>(sp =>
-{
-    var opts = sp.GetRequiredService<IOptions<LlmClientOptions>>().Value;
-    // Dimensions is metadata the dense retrieval path never reads; the real
-    // width comes from the generated vectors. 1 satisfies the positive guard.
-    return new EmbeddingService(
-        sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
-        opts.EmbeddingModel,
-        dimensions: 1,
-        sp.GetRequiredService<ILogger<EmbeddingService>>());
-});
-builder.Services.AddSingleton<IRetriever>(sp =>
-    new DenseRetriever(
-        sp.GetRequiredService<IEmbeddingService>(),
-        sp.GetRequiredService<IVectorStore>()));
-builder.Services.AddSingleton(sp =>
-    new PromptTemplateEngine(sp.GetRequiredService<ITokenCounter>()));
-builder.Services.AddSingleton<RagPipeline>();
-// The IRagPipeline seam (Ch 21): callers depend on the interface so a decorator
-// (e.g. ResponseCache) can wrap the pipeline transparently. Resolves to the same
-// singleton RagPipeline instance registered above.
-builder.Services.AddSingleton<IRagPipeline>(sp => sp.GetRequiredService<RagPipeline>());
+// --- Retrieval and generation (Ch 10, Ch 25) -----------------------------------
 
-// 3.6 Budget enforcement: when the flag is on, decorate the IRagPipeline with the
-// per-tenant governor (spend quota + rate limit + spend circuit-breaker) so a
-// runaway/abusive tenant is BLOCKED — not merely alerted — before any token is
-// spent. The decorator becomes the outermost IRagPipeline layer. Gated by the
-// composition-time feature flag Features:budget.enforcement.enabled.
-if (builder.Configuration.GetValue($"{ConfigurationFeatureGate.SectionName}:budget.enforcement.enabled", false))
-{
-    builder.Services.AddBudgetEnforcement();
-}
+// The caller's SecurityContext, built from the authenticated principal (clearance /
+// office / silo claims). Null for an anonymous request: retrieval stays unfiltered
+// and both caches bypass themselves. The API has no authentication scheme of its
+// own yet; a host that adds one gets per-caller filtering and cache partitions.
+builder.Services.AddSmartDocsCallerScope();
+
+// The vector store comes from SmartDocs:Retrieval:Backend (the setting the Bicep
+// writes): in-memory-demo (seeded, Development only), qdrant or azure-search. An
+// unknown or unsafe selection, or a missing backend setting, fails here at startup.
+builder.Services.AddSmartDocsRetrievalBackend(builder.Configuration, builder.Environment);
+
+// Dense retrieval over that store, then the configured reranker
+// (SmartDocs:Reranking:Mode, wired once through AddSmartDocsReranking), then the
+// optional retrieval cache, then the per-request Features:reranking.enabled switch.
+builder.Services.AddSmartDocsApiRetrieval(builder.Configuration);
+
+// RagPipeline behind IRagPipeline, then the optional response cache, then the budget
+// governor (3.6, Features:budget.enforcement.enabled, metered at the SmartDocs:Pricing
+// price of SmartDocs:Llm:ChatModel), then citation grounding outermost.
+builder.Services.AddSmartDocsApiPipeline(builder.Configuration);
 
 var app = builder.Build();
 
@@ -169,18 +143,12 @@ app.MapHealthChecks("/health/ready", new()
 })
 .WithTags("diagnostics");
 
-app.MapPost("/api/ask", async (AskRequest req, IRagPipeline pipeline, IFeatureGate features, CancellationToken ct) =>
+app.MapPost("/api/ask", async (AskRequest req, IRagPipeline pipeline, CancellationToken ct) =>
 {
     if (string.IsNullOrWhiteSpace(req.Question))
     {
         return Results.BadRequest(new { error = "Question is required." });
     }
-
-    // 3.7 Real request-time feature-gate consumer: when graph retrieval is flagged
-    // on at runtime, the answer is tagged so a caller can observe the active route.
-    // The flag is read per request, so flipping it in configuration (Azure App
-    // Configuration in production) changes behavior with no redeploy.
-    var graphEnabled = features.IsEnabled("graph-retrieval.enabled");
 
     RagResponse response;
     try
@@ -193,16 +161,22 @@ app.MapPost("/api/ask", async (AskRequest req, IRagPipeline pipeline, IFeatureGa
         return Results.StatusCode(StatusCodes.Status429TooManyRequests);
     }
 
+    // Strategy is the one the composed retriever reports (e.g. "dense",
+    // "dense+rerank(llm-as-judge)", "cached:dense" on a response-cache hit).
+    // Sources are every chunk placed in the prompt; Citations are the [Source N]
+    // markers the answer actually used, resolved against those sources.
     return Results.Ok(new AskResponse(
         Answer: response.Answer,
-        Citations: response.Sources.Select((s, i) => new Citation(
+        Sources: response.Sources.Select((s, i) => new SourceReference(
             Index: i + 1,
             ChunkId: s.Chunk.ChunkId,
             DocumentId: s.Chunk.DocumentId,
             Title: s.Chunk.Metadata.Title,
             Score: s.Score)).ToArray(),
+        Citations: response.Citations,
         LatencyMs: response.LatencyMs,
-        Strategy: graphEnabled ? response.Strategy + "+graph" : response.Strategy));
+        Strategy: response.Strategy,
+        QueryId: response.QueryId));
 })
 .WithName("Ask")
 .WithTags("rag");
@@ -237,38 +211,14 @@ static async IAsyncEnumerable<SseItem<string>> StreamSseAsync(
                 System.Text.Json.JsonSerializer.Serialize(ev.Sources?.Select(s => s.Chunk.ChunkId).ToArray() ?? []),
                 "sources"),
             RagStreamEventKind.Token => new SseItem<string>(ev.Token ?? "", "token"),
+            RagStreamEventKind.Citations => new SseItem<string>(
+                System.Text.Json.JsonSerializer.Serialize(ev.Citations ?? [], System.Text.Json.JsonSerializerOptions.Web),
+                "citations"),
             RagStreamEventKind.Error => new SseItem<string>(ev.Token ?? "", "error"),
             RagStreamEventKind.Done => new SseItem<string>("", "done"),
             _ => new SseItem<string>("", "unknown"),
         };
     }
-}
-
-static async Task SeedAsync(
-    InMemoryVectorStore store,
-    IEmbeddingGenerator<string, Embedding<float>> embeddings,
-    string embeddingModel)
-{
-    string[] hrSnippets =
-    [
-        "Employees at the Montreal office receive 20 paid vacation days per fiscal year, accrued monthly.",
-        "Sick leave is unlimited for employees in good standing; please notify your manager within 24 hours.",
-        "Remote work is allowed up to 3 days per week with prior manager approval.",
-        "Annual performance reviews occur in March; salary adjustments take effect on May 1.",
-        "Parental leave provides 18 weeks of fully paid time off, available to all primary and secondary caregivers.",
-    ];
-    var meta = new DocumentMetadata("hr-001", "hr-policies", "HR", "Montreal", "Internal", "Policy",
-        2026, "Author", new DateOnly(2026, 1, 1), "HR Policy Snippets");
-    var emb = await embeddings.GenerateAsync(hrSnippets);
-    var chunks = new List<EmbeddedChunk>();
-    for (int i = 0; i < hrSnippets.Length; i++)
-    {
-        var chunk = new DocumentChunk($"hr-001#{i}", "hr-001", i, hrSnippets[i], 0, hrSnippets[i].Length, meta);
-        // Record the model actually configured, not a literal: an Azure OpenAI
-        // run was writing "ollama" as the embedding-model provenance.
-        chunks.Add(new EmbeddedChunk(chunk, emb[i].Vector, embeddingModel));
-    }
-    await store.UpsertAsync(chunks);
 }
 
 namespace SmartDocs.Api
@@ -278,8 +228,24 @@ namespace SmartDocs.Api
         string Endpoint, string TokenCounterEncoding, string ChatClientType, string EmbeddingGeneratorType);
 
     public sealed record AskRequest(string Question);
-    public sealed record Citation(int Index, string ChunkId, string DocumentId, string Title, double Score);
-    public sealed record AskResponse(string Answer, IReadOnlyList<Citation> Citations, long LatencyMs, string Strategy);
+
+    /// <summary>One chunk placed in the prompt, numbered as the prompt numbers it (<c>[Source N]</c>).</summary>
+    public sealed record SourceReference(int Index, string ChunkId, string DocumentId, string Title, double Score);
+
+    /// <summary>The /api/ask response.</summary>
+    /// <param name="Answer">The generated answer.</param>
+    /// <param name="Sources">Every source in context, cited or not.</param>
+    /// <param name="Citations">The citations parsed from the answer (see <see cref="SmartDocs.Generation.Citations.Citation"/>).</param>
+    /// <param name="LatencyMs">Wall-clock time of the pipeline run.</param>
+    /// <param name="Strategy">The strategy the composed retriever reported.</param>
+    /// <param name="QueryId">The audit key of this answer.</param>
+    public sealed record AskResponse(
+        string Answer,
+        IReadOnlyList<SourceReference> Sources,
+        IReadOnlyList<SmartDocs.Generation.Citations.Citation> Citations,
+        long LatencyMs,
+        string Strategy,
+        string? QueryId);
 
     public partial class Program;
 }
