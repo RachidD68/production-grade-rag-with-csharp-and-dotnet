@@ -46,7 +46,9 @@ namespace SmartDocs.Retrieval.Graph;
 /// <para>
 /// Provenance is monotonic across ingest runs. Besides the aggregate keys of
 /// the latest write, <see cref="Stamp"/> writes one
-/// <c>sd_src:{chunkId}</c> key per source chunk. A store that merges properties
+/// <c>sd_src:{tenantId}/{chunkId}</c> key per source chunk (tenant-qualified, because
+/// chunk ids collide across tenants; a bare <c>sd_src:{chunkId}</c> for an unstamped
+/// source). A store that merges properties
 /// additively (Neo4j's <c>SET e += $props</c>) keeps the facts of an earlier
 /// run AND that run's per-source keys, while a later run overwrites the
 /// aggregate keys; <see cref="DeriveMetadata"/> and
@@ -89,12 +91,15 @@ public static class GraphProvenance
     public const string SourceChunksKey = "sd_sourceChunkIds";
 
     /// <summary>
-    /// Prefix of the per-source keys (<c>sd_src:{chunkId}</c>), whose value is
+    /// Prefix of the per-source keys (<c>sd_src:{tenantId}/{chunkId}</c>, or
+    /// <c>sd_src:{chunkId}</c> for an unstamped source), whose value is
     /// <c>level|office|silo|fiscalYear|yyyy-MM-dd|tenant</c> for that one chunk (the
     /// tenant part is empty for an unstamped source; a five-part value written before
     /// tenants existed still parses, with an unknown tenant). These keys survive an
     /// additive property merge, which is what keeps the label and the tenant
-    /// monotonic across ingest runs.
+    /// monotonic across ingest runs. The tenant qualifier matters because chunk ids collide
+    /// across tenants: two tenants' sources with the same chunk id keep two records, so the
+    /// node becomes mixed instead of changing owner.
     /// </summary>
     public const string SourceKeyPrefix = "sd_src:";
 
@@ -171,7 +176,7 @@ public static class GraphProvenance
         foreach (var source in sources)
         {
             var m = source.Metadata;
-            result[SourceKeyPrefix + source.ChunkId] = string.Join(ListSeparator,
+            result[SourceKeyPrefix + SourceRef(m.TenantId, source.ChunkId)] = string.Join(ListSeparator,
                 m.ConfidentialityLevel, m.Office, m.Silo,
                 m.FiscalYear.ToString(CultureInfo.InvariantCulture),
                 m.LastModified.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
@@ -220,14 +225,41 @@ public static class GraphProvenance
         {
             ids.UnionWith(raw.Split(ListSeparator, StringSplitOptions.RemoveEmptyEntries));
         }
-        foreach (var key in props.Keys)
+        foreach (var (key, value) in props)
         {
             if (key.StartsWith(SourceKeyPrefix, StringComparison.Ordinal) && key.Length > SourceKeyPrefix.Length)
             {
-                ids.Add(key[SourceKeyPrefix.Length..]);
+                ids.Add(ChunkIdOf(key[SourceKeyPrefix.Length..], value));
             }
         }
         return [.. ids];
+    }
+
+    // The per-source key is qualified by the source's tenant ({tenant}/{chunkId}): chunk ids
+    // are {DocumentId}#{ChunkIndex} and collide across tenants, so an unqualified key would let
+    // one tenant's write replace another tenant's record under an additive merge (and take
+    // over the node). TenantId never contains '/', so the qualified form is unambiguous. An
+    // unstamped source keeps the bare chunk id.
+    private static string SourceRef(string? tenantId, string chunkId) =>
+        tenantId is null ? chunkId : tenantId + "/" + chunkId;
+
+    // The chunk id of a per-source key: the tenant qualifier (the value's tenant part) is
+    // removed; a key written before tenant qualification is already a bare chunk id.
+    private static string ChunkIdOf(string sourceRef, string? value)
+    {
+        var tenant = TenantPart(value);
+        return tenant is not null
+               && sourceRef.Length > tenant.Length + 1
+               && sourceRef.StartsWith(tenant, StringComparison.Ordinal)
+               && sourceRef[tenant.Length] == '/'
+            ? sourceRef[(tenant.Length + 1)..]
+            : sourceRef;
+    }
+
+    private static string? TenantPart(string? value)
+    {
+        var parts = (value ?? string.Empty).Split(ListSeparator, 6);
+        return parts.Length == 6 && parts[5].Length > 0 ? parts[5] : null;
     }
 
     /// <summary>

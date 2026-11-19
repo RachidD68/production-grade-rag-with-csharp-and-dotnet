@@ -329,6 +329,42 @@ public sealed class GraphUnificationTests
         Assert.Empty(hits);
     }
 
+    [Fact]
+    public async Task The_same_chunk_id_in_two_tenants_never_hands_one_tenants_facts_to_the_other()
+    {
+        // Chunk ids are {DocumentId}#{ChunkIndex}: two tenants can both own "report#0".
+        var store = new InMemoryGraphStore();
+        var ingest = new DocumentToGraphPipeline(new EntityExtractor(new StubChatClient(Extract)), store);
+        await ingest.IngestAsync([Chunk("report", "Acme is a manufacturing client.", tenant: "tenant-a")]);
+        var summarizer = new PromptRecorder();
+        var eager = new GraphRagPipeline(ingest, store, summarizer);
+
+        // Tenant B ingests different text under the same chunk id, mentioning the same entity.
+        var indexedForB = await eager.IndexAsync([Chunk("report", "Acme signed the MSA 2026.", tenant: "tenant-b")]);
+
+        var acme = store.Entities.Single(e => e.Id == "acme");
+        Assert.Null(GraphProvenance.TenantOf(acme));   // two tenants wrote it: unknown owner
+        var readForB = new List<GraphEntity>();
+        await foreach (var e in store.ReadEntitiesAsync("tenant-b"))
+        {
+            readForB.Add(e);
+        }
+        Assert.DoesNotContain(readForB, e => e.Id == "acme");
+        Assert.DoesNotContain(indexedForB, c => c.Members.Any(m => m.Properties.ContainsKey("industry")));
+        Assert.DoesNotContain(summarizer.Prompts, p => p.Contains("manufacturing", StringComparison.Ordinal));
+
+        var lazyChat = new PromptRecorder();
+        var lazy = new LazyGraphRagRetriever(new EntityExtractor(new StubChatClient(Extract)), store,
+            lazyChat, contextAccessor: new AmbientRetrievalContextAccessor());
+        IReadOnlyList<RetrievalResult> hits;
+        using (AmbientRetrievalContextAccessor.Begin(AuthorizationFixtures.Context(tenant: "tenant-b")))
+        {
+            hits = await lazy.RetrieveAsync("Tell me about Acme", 1);
+        }
+        Assert.DoesNotContain(hits, h => h.Chunk.Text.Contains("manufacturing", StringComparison.Ordinal));
+        Assert.DoesNotContain(lazyChat.Prompts, p => p.Contains("manufacturing", StringComparison.Ordinal));
+    }
+
     // --------------------------------------------------------------- doubles ---
 
     /// <summary>Chat client for the extractor that counts every call and the calls mentioning a text.</summary>
