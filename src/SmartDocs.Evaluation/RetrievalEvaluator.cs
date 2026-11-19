@@ -25,9 +25,10 @@ public sealed record GoldenItem(
 /// Number of queries the averages are taken over — the queries that have at
 /// least one relevant document.
 /// </param>
-/// <param name="ExcludedQueryCount">
-/// Number of queries left out of the averages because their gold set is empty
-/// (no relevant document exists, so recall and nDCG are undefined for them).
+/// <param name="UnscoredQueries">
+/// Number of queries reported separately and left out of the averages because
+/// their gold set is empty (no relevant document exists, so recall and nDCG are
+/// undefined for them). Averaging them in as zero would understate every metric.
 /// </param>
 public sealed record RetrievalMetrics(
     double RecallAtK,
@@ -36,7 +37,7 @@ public sealed record RetrievalMetrics(
     double NdcgAtK,
     int K,
     int QueryCount,
-    int ExcludedQueryCount = 0);
+    int UnscoredQueries = 0);
 
 /// <summary>
 /// Computes retrieval metrics — Recall@K, Precision@K, MRR and nDCG@K — over a
@@ -55,9 +56,9 @@ public sealed record RetrievalMetrics(
 /// clamping.
 /// </para>
 /// <para>
-/// <b>Unlabeled queries.</b> A query whose gold set is empty has no defined
-/// recall or nDCG. It is excluded from every average and counted in
-/// <see cref="RetrievalMetrics.ExcludedQueryCount"/> instead of being
+/// <b>Unscored queries.</b> A query whose gold set is empty has no defined
+/// recall or nDCG. It is excluded from every average and reported separately
+/// in <see cref="RetrievalMetrics.UnscoredQueries"/> instead of being
 /// averaged in as zero.
 /// </para>
 /// <para>
@@ -151,6 +152,6 @@ public static class RetrievalEvaluator
             NdcgAtK: ndcg / scored,
             K: k,
             QueryCount: scored,
-            ExcludedQueryCount: excluded);
+            UnscoredQueries: excluded);
     }
 }

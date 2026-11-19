@@ -146,9 +146,9 @@ internal static class EvalCommand
             $"  {"hit-rate@" + report.K,-26} {Pct(report.HitRate)}   " +
             $"95% CI {PctCi(StatisticalSignificance.WilsonInterval(report.HitCount, report.Answerable.Count))} " +
             $"(Wilson, n={report.Answerable.Count} answerable)");
-        if (r.ExcludedQueryCount > 0)
+        if (r.UnscoredQueries > 0)
         {
-            output.WriteLine($"  ({r.ExcludedQueryCount} case(s) without gold documents excluded from retrieval averages)");
+            output.WriteLine($"  ({r.UnscoredQueries} case(s) without gold documents excluded from retrieval averages)");
         }
         output.WriteLine();
 

@@ -46,6 +46,14 @@ public sealed class GenerationEvaluator
     }
 
     /// <summary>
+    /// When <see langword="true"/>, a verdict that is none of SUPPORTED,
+    /// PARTIALLY_SUPPORTED or NOT_SUPPORTED throws <see cref="FormatException"/>
+    /// instead of counting as partial support, so a caller can record the case
+    /// as a judge error rather than as a score. Default <see langword="false"/>.
+    /// </summary>
+    public bool RejectUnparsableVerdicts { get; init; }
+
+    /// <summary>
     /// Grade <paramref name="answer"/> against <paramref name="sources"/>. An
     /// empty or whitespace answer is not sent to the judge: it is returned as
     /// unanswered (<see cref="FaithfulnessAssessment.IsAnswered"/> =
@@ -94,9 +102,14 @@ public sealed class GenerationEvaluator
             {
                 notSupported++;
             }
-            else
+            else if (!RejectUnparsableVerdicts || verdict.StartsWith("PARTIALLY_SUPPORTED", StringComparison.Ordinal))
             {
                 partial++;
+            }
+            else
+            {
+                throw new FormatException(
+                    $"The judge returned '{Shorten(verdict)}', which is not SUPPORTED, PARTIALLY_SUPPORTED or NOT_SUPPORTED.");
             }
         }
         var total = sentences.Count;
@@ -117,6 +130,8 @@ public sealed class GenerationEvaluator
             ? 0
             : (double)assessments.Count(a => a.IsAnswered) / assessments.Count;
     }
+
+    private static string Shorten(string verdict) => verdict.Length <= 40 ? verdict : verdict[..40] + "...";
 
     private static List<string> SplitSentences(string text) =>
         [.. text

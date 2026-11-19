@@ -125,7 +125,7 @@ public sealed class RetrievalEvaluatorTests
         Assert.Equal(1.0, metrics.Mrr, precision: 6);
         Assert.Equal(1.0, metrics.NdcgAtK, precision: 6);
         Assert.Equal(1, metrics.QueryCount);
-        Assert.Equal(1, metrics.ExcludedQueryCount);
+        Assert.Equal(1, metrics.UnscoredQueries);
     }
 
     [Fact]
@@ -134,7 +134,7 @@ public sealed class RetrievalEvaluatorTests
         var metrics = RetrievalEvaluator.Evaluate([(Gold(), [Hit("A")])], k: 3);
 
         Assert.Equal(0, metrics.QueryCount);
-        Assert.Equal(1, metrics.ExcludedQueryCount);
+        Assert.Equal(1, metrics.UnscoredQueries);
         Assert.Equal(0.0, metrics.NdcgAtK);
     }
 

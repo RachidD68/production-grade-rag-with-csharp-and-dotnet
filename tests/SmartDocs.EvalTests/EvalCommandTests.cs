@@ -182,7 +182,7 @@ public sealed class EvalCommandTests
             report.Answerable.Where(c => !c.Hit).Select(c => c.CaseId).Order(StringComparer.Ordinal));
         Assert.All(report.Cases.Where(c => c.Answered), c => Assert.Contains("[Source ", c.Answer, StringComparison.Ordinal));
         Assert.InRange(report.Retrieval.NdcgAtK, 0.0, 1.0);
-        Assert.Equal(4, report.Retrieval.ExcludedQueryCount);
+        Assert.Equal(4, report.Retrieval.UnscoredQueries);
     }
 
     [Fact]
