@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The Chapter 28 failure labs. Three tests per in-solution lab: the selected
+    variant keeps the invariant (green in CI, red when SMARTDOCS_LAB_<NAME>=broken),
+    the broken variant reproduces the failure with its evidence, and the fixed
+    variant restores the invariant. VersionPairLabTests builds and runs the
+    out-of-solution version-pair lab in both pin sets; it is gated by RUN_BUILD_LABS=1.
+  -->
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\samples\FailureLabs\FailureLabs.csproj" />
+    <ProjectReference Include="..\SmartDocs.TestSupport\SmartDocs.TestSupport.csproj" />
+  </ItemGroup>
+
+</Project>
