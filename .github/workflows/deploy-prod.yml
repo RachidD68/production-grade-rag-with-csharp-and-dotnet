@@ -14,21 +14,27 @@ name: deploy-prod
 # selected by `github.event_name` and the dispatch `target` input.
 #
 # ─────────────────────────────────────────────────────────────────────────────
-# EXPECTED TO FAIL IN THIS REPOSITORY.
+# WHAT RUNS GREEN HERE, AND WHAT CANNOT.
 #
-# This is the book's reference pipeline (Chapter 25), published so readers can
-# read it. It is NOT wired to a live Azure subscription: the repo has no Azure
-# credentials, so `azure/login` has nothing to authenticate with and the deploy
-# jobs fail on every push to main.
+# This is the book's reference pipeline (Chapter 25). `build`, `eval-gate` and
+# `red-team-gate` need nothing outside the repository: they run the same
+# restore, tests, offline eval gate and red-team suite as `ci`.
 #
-# That failure is configuration, not a defect — the workflow is exactly what
-# Chapter 25 describes. To make it green, either point it at your own Azure
-# subscription (federated OIDC credential + the `AZURE_CLIENT_ID`,
-# `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` variables, plus `prod`/`staging`
-# GitHub Environments), or drop the `push:` trigger below so it only ever runs
-# on manual dispatch.
+# The two deploy jobs cannot pass in this repository as published: they need an
+# Azure subscription it does not have. Specifically, `azure/login` reads the
+# repository secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
+# `AZURE_SUBSCRIPTION_ID` (none are set) for a federated OIDC credential, and
+# the jobs target the `staging` and `prod` GitHub Environments (`prod` with
+# required reviewers) and the resource groups `rg-smartdocs-staging` /
+# `rg-smartdocs-prod`. Without them, `deploy-staging` fails at "Azure login" on
+# every push to main; `deploy-prod` only runs on a manual dispatch.
 #
-# `ci` is the workflow that actually gates this repository, and it is green.
+# That failure is configuration, not a defect. To make it green, point it at
+# your own subscription (the three secrets, the two Environments and the
+# resource groups), or drop the `push:` trigger below so it only runs on manual
+# dispatch.
+#
+# `ci` is the workflow that gates pull requests in this repository.
 # ─────────────────────────────────────────────────────────────────────────────
 
 on:
@@ -112,8 +118,9 @@ jobs:
           if-no-files-found: error
 
   # ----------------------------------------------------------------------------
-  # 2. eval-gate: block the deploy if retrieval/faithfulness regress past the
-  #    allowed delta. Runs the REAL eval runner at tools/eval-runner.
+  # 2. eval-gate: block the deploy if retrieval, answer rate, faithfulness or
+  #    reference correctness regress against the committed eval-baseline.json
+  #    (tools/eval-runner; same offline gate as the `eval-gate` job in ci.yml).
   # ----------------------------------------------------------------------------
   eval-gate:
     name: eval gate
@@ -130,10 +137,11 @@ jobs:
 
       - name: Run eval gate
         run: >-
-          dotnet run --project tools/eval-runner --
+          dotnet run --project tools/eval-runner -c Release --
           --gate
-          --recall-threshold 0.02
-          --faithfulness-threshold 0.03
+          --max-hit-rate-drop 0.02
+          --max-faithfulness-drop 0.03
+          --max-correctness-drop 0.03
 
   # ----------------------------------------------------------------------------
   # 3. red-team-gate: block the deploy if any adversarial / security case fails.

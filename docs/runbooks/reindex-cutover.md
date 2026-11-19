@@ -68,7 +68,7 @@ This is the cutover gate. Run the offline eval (Chapter 20) against the shadow i
 dotnet run --project tools/eval-runner -- --gate \
   --index smartdocs-next \
   --baseline eval-baseline.json \
-  --recall-threshold 0.02 --faithfulness-threshold 0.03
+  --max-hit-rate-drop 0.02 --max-faithfulness-drop 0.03 --max-correctness-drop 0.03
 ```
 
 A non-zero exit means the new model regressed retrieval — stop, investigate (chunking, dimension, normalization), and do **not** cut over.

@@ -1,4 +1,5 @@
 using RagInDotNet.Tools.EvalRunner;
+using static SmartDocs.EvalTests.TestSupport;
 
 namespace SmartDocs.EvalTests;
 
@@ -67,5 +68,32 @@ public sealed class EvalOptionsTests
 
         Assert.Equal(ClientKind.Configured, o.Generator);
         Assert.Equal(ClientKind.Configured, o.Judge);
+    }
+
+    [Theory]
+    [InlineData("ci.yml")]
+    [InlineData("deploy-prod.yml")]
+    public void Workflow_eval_gate_commands_parse_without_deprecated_options(string workflow)
+    {
+        const string command = "dotnet run --project tools/eval-runner";
+        var text = File.ReadAllText(Path.Combine(RepoRoot(), ".github", "workflows", workflow));
+        // The first occurrence that is a step, not a comment quoting the command.
+        var start = text.IndexOf(command, StringComparison.Ordinal);
+        while (start >= 0 && text[(text.LastIndexOf('\n', start) + 1)..start].TrimStart().StartsWith('#'))
+        {
+            start = text.IndexOf(command, start + command.Length, StringComparison.Ordinal);
+        }
+        Assert.True(start >= 0, $"{workflow} does not run the eval runner");
+
+        // The folded `run: >-` block ends at the next step or a blank line.
+        var block = text[start..];
+        var end = new[] { block.IndexOf("\n      - ", StringComparison.Ordinal), block.IndexOf("\n\n", StringComparison.Ordinal) }
+            .Where(i => i > 0).DefaultIfEmpty(block.Length).Min();
+        var tokens = block[..end].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var args = tokens.SkipWhile(t => t != "--").Skip(1).ToArray();
+
+        Assert.True(EvalOptions.TryParse(args, out var options, out var error), error);
+        Assert.True(options.Gate);
+        Assert.Empty(options.Warnings);
     }
 }

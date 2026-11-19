@@ -40,7 +40,7 @@ customMetrics
 ```bash
 # Re-run the offline eval gate against the current baseline to quantify the regression
 dotnet run --project tools/eval-runner -- --gate \
-  --recall-threshold 0.02 --faithfulness-threshold 0.03
+  --max-hit-rate-drop 0.02 --max-faithfulness-drop 0.03 --max-correctness-drop 0.03
 
 # What model version is prod actually resolving right now?
 az cognitiveservices account deployment list \
