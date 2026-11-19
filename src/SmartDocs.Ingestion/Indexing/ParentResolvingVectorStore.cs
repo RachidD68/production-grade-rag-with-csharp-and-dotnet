@@ -10,7 +10,7 @@ namespace SmartDocs.Ingestion.Indexing;
 /// representation is its own row, see <see cref="IndexedRepresentation"/>);
 /// <see cref="SearchAsync"/> over-fetches, folds the hits back onto their
 /// parent chunks with <see cref="IndexedRepresentation.CollapseToParents"/>,
-/// and returns up to <c>topK</c> distinct parents. Without it, a chunk with
+/// and returns up to <c>topK</c> distinct parents (per tenant and version). Without it, a chunk with
 /// three matching questions would fill three of the K slots with the same
 /// passage.
 /// </summary>
@@ -87,4 +87,13 @@ public sealed class ParentResolvingVectorStore : IVectorStore
     /// <inheritdoc cref="IVectorStore.DeleteAsync" />
     public Task DeleteAsync(IEnumerable<string> chunkIds, CancellationToken cancellationToken = default) =>
         _inner.DeleteAsync(chunkIds, cancellationToken);
+
+    /// <summary>
+    /// Delete rows by storage key: passes straight through, so stamped (tenant or version)
+    /// representation rows are deleted by the inner store. Pass the representation rows'
+    /// keys, not just the parent's.
+    /// </summary>
+    /// <inheritdoc cref="IVectorStore.DeleteByStorageKeyAsync" />
+    public Task DeleteByStorageKeyAsync(IEnumerable<StorageKey> keys, CancellationToken cancellationToken = default) =>
+        _inner.DeleteByStorageKeyAsync(keys, cancellationToken);
 }

@@ -116,12 +116,20 @@ public static partial class IndexedRepresentation
     }
 
     /// <summary>
-    /// Fold search hits back onto their parent chunks: one result per parent,
+    /// Fold search hits back onto their parent chunks: one result per parent row,
     /// scored by its best-matching representation (max), carrying the parent's
     /// <see cref="DocumentChunk.ChunkId"/>, ordered by score descending (ties
     /// keep first-seen order). Plain chunk hits pass through unchanged apart
     /// from de-duplication.
     /// </summary>
+    /// <remarks>
+    /// A parent is identified by (<see cref="DocumentMetadata.TenantId"/>, parent chunk id,
+    /// <see cref="DocumentMetadata.DocumentVersion"/>), the components of its
+    /// <see cref="StorageKey"/>: two tenants can both own <c>doc-1#0</c>, and two versions
+    /// of it coexist between publish and collect, so folding by the chunk id alone would
+    /// merge rows that are different evidence. Only the chunk id is parsed; a
+    /// <see cref="StorageKey"/> is a struct and cannot be passed where a chunk id is expected.
+    /// </remarks>
     /// <param name="hits">Raw hits from a vector store, in any order.</param>
     /// <param name="topK">Optional cap on the number of parents returned.</param>
     public static IReadOnlyList<RetrievalResult> CollapseToParents(IEnumerable<RetrievalResult> hits, int? topK = null)
@@ -132,21 +140,22 @@ public static partial class IndexedRepresentation
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(k);
         }
 
-        var best = new Dictionary<string, (RetrievalResult Result, int FirstSeen)>(StringComparer.Ordinal);
+        var best = new Dictionary<StorageKey, (RetrievalResult Result, int FirstSeen)>();
         var seen = 0;
         foreach (var hit in hits)
         {
             var parentId = ParentChunkIdOf(hit.Chunk.ChunkId);
-            if (best.TryGetValue(parentId, out var current))
+            var parentKey = new StorageKey(hit.Chunk.Metadata.TenantId, parentId, hit.Chunk.Metadata.DocumentVersion);
+            if (best.TryGetValue(parentKey, out var current))
             {
                 if (hit.Score > current.Result.Score)
                 {
-                    best[parentId] = (ToParent(hit, parentId), current.FirstSeen);
+                    best[parentKey] = (ToParent(hit, parentId), current.FirstSeen);
                 }
             }
             else
             {
-                best[parentId] = (ToParent(hit, parentId), seen);
+                best[parentKey] = (ToParent(hit, parentId), seen);
             }
             seen++;
         }
