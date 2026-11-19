@@ -596,7 +596,7 @@ public sealed class ComplianceTests
     {
         var received = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
         var deletion = new DeletionAuditEntry(
-            "usr-alice", [], [], "dpo", received.AddDays(45)); // beyond 30-day SLA
+            "usr-alice", [], [], "dpo", received.AddDays(45)); // beyond the one-month deadline
         var gen = new ErasureReceiptGenerator(ErasureReceiptGenerator.HmacSigner(Key));
         var receipt = gen.Build("req-1", received, deletion);
         Assert.False(receipt.SlaMet);

@@ -23,12 +23,19 @@ public sealed record ErasureStoreResult(
 /// per-store record counts) with a detached signature over the receipt's
 /// canonical bytes, so the receipt is tamper-evident. JSON shape matches the
 /// chapter:
-/// <c>{ requestId, subjectId, receivedAt, completedAt, slaMet, stores[], signature }</c>.
+/// <c>{ requestId, subjectId, receivedAt, dueAt, extended, extensionReason?, completedAt, slaMet, stores[], signature }</c>.
+/// <see cref="DueAt"/> is the response deadline the injected
+/// <see cref="IErasureDeadlinePolicy"/> computed, <see cref="Extended"/> says
+/// whether an extension notice moved it (with <see cref="ExtensionReason"/>), and <see cref="SlaMet"/> compares
+/// completion against that applicable date.
 /// </summary>
 public sealed record ErasureReceipt(
     [property: JsonPropertyName("requestId")] string RequestId,
     [property: JsonPropertyName("subjectId")] string SubjectId,
     [property: JsonPropertyName("receivedAt")] DateTimeOffset ReceivedAt,
+    [property: JsonPropertyName("dueAt")] DateTimeOffset DueAt,
+    [property: JsonPropertyName("extended")] bool Extended,
+    [property: JsonPropertyName("extensionReason")] string? ExtensionReason,
     [property: JsonPropertyName("completedAt")] DateTimeOffset CompletedAt,
     [property: JsonPropertyName("slaMet")] bool SlaMet,
     [property: JsonPropertyName("stores")] IReadOnlyList<ErasureStoreResult> Stores,
@@ -39,8 +46,11 @@ public sealed record ErasureReceipt(
 /// <see cref="DeletionAuditEntry"/>. The signature is computed over the
 /// receipt's canonical JSON with the <c>signature</c> field blanked, using an
 /// injected signer (HMAC-SHA256 hex by default), mirroring the Ch 23 provenance
-/// convention. SLA is met when completion lands within the configured window of
-/// receipt.
+/// convention. The deadline comes from an injected
+/// <see cref="IErasureDeadlinePolicy"/> (default
+/// <see cref="CalendarMonthDeadlinePolicy"/>: one calendar month, three when an
+/// extension notice was sent in time); the SLA is met when completion lands on
+/// or before that date.
 /// </summary>
 public sealed class ErasureReceiptGenerator
 {
@@ -57,13 +67,18 @@ public sealed class ErasureReceiptGenerator
     };
 
     private readonly Func<byte[], string> _sign;
-    private readonly TimeSpan _sla;
+    private readonly IErasureDeadlinePolicy _deadlinePolicy;
 
-    public ErasureReceiptGenerator(Func<byte[], string> sign, TimeSpan? sla = null)
+    /// <summary>Create a generator.</summary>
+    /// <param name="sign">Signer over the receipt's canonical bytes.</param>
+    /// <param name="deadlinePolicy">
+    /// Deadline rule; defaults to <see cref="CalendarMonthDeadlinePolicy"/>.
+    /// </param>
+    public ErasureReceiptGenerator(Func<byte[], string> sign, IErasureDeadlinePolicy? deadlinePolicy = null)
     {
         ArgumentNullException.ThrowIfNull(sign);
         _sign = sign;
-        _sla = sla ?? TimeSpan.FromDays(30); // GDPR's one-month default.
+        _deadlinePolicy = deadlinePolicy ?? CalendarMonthDeadlinePolicy.Instance;
     }
 
     /// <summary>HMAC-SHA256 signer over the canonical bytes (lowercase hex).</summary>
@@ -83,12 +98,15 @@ public sealed class ErasureReceiptGenerator
     /// request; <paramref name="receivedAt"/> is when the request arrived (used
     /// for the SLA check). <paramref name="redactedAuditRecords"/> optionally adds
     /// an audit-log redaction line for PII scrubbed rather than hard-deleted.
+    /// <paramref name="extension"/> is the extension notice sent to the subject,
+    /// with its reason (null when there was none).
     /// </summary>
     public ErasureReceipt Build(
         string requestId,
         DateTimeOffset receivedAt,
         DeletionAuditEntry deletion,
-        int redactedAuditRecords = 0)
+        int redactedAuditRecords = 0,
+        ErasureExtension? extension = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(requestId);
         ArgumentNullException.ThrowIfNull(deletion);
@@ -103,7 +121,8 @@ public sealed class ErasureReceiptGenerator
             stores.Add(new("audit-log", RecordsErased: null, RecordsRedacted: redactedAuditRecords, deletion.CompletedUtc));
         }
 
-        var slaMet = deletion.CompletedUtc - receivedAt <= _sla;
+        var deadline = _deadlinePolicy.Compute(receivedAt, extension);
+        var slaMet = deletion.CompletedUtc <= deadline.DueAt;
 
         // Sign the receipt with an empty signature placeholder so the signed
         // bytes are deterministic and independent of the signature itself.
@@ -111,6 +130,9 @@ public sealed class ErasureReceiptGenerator
             RequestId: requestId,
             SubjectId: deletion.SubjectId,
             ReceivedAt: receivedAt,
+            DueAt: deadline.DueAt,
+            Extended: deadline.Extended,
+            ExtensionReason: deadline.ExtensionReason,
             CompletedAt: deletion.CompletedUtc,
             SlaMet: slaMet,
             Stores: stores,
