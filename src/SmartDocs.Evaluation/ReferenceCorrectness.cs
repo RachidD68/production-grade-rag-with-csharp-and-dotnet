@@ -10,7 +10,12 @@ namespace SmartDocs.Evaluation;
 /// ("twenty paid vacation days" → paid, vacation, day). Two quantities are about
 /// the same thing when their contexts share a word.
 /// </param>
-public sealed record Quantity(decimal Value, IReadOnlySet<string> Context)
+/// <param name="Clause">
+/// The other content words of the number's clause, units and the number itself
+/// excluded ("submit the form within 3 days" gives submit, form). Used only when
+/// the contexts share nothing but a unit word such as "day".
+/// </param>
+public sealed record Quantity(decimal Value, IReadOnlySet<string> Context, IReadOnlySet<string> Clause)
 {
     /// <summary>The value in invariant form, e.g. <c>1500</c>.</summary>
     public string Display => ReferenceCorrectness.Canonical(Value);
@@ -44,11 +49,21 @@ public sealed record CorrectnessAssessment(double TokenF1, bool NumbersConsisten
 ///   the answer, counting repeated tokens.</item>
 ///   <item><b>Number consistency</b>: every number the answer states is paired
 ///   with the reference numbers whose following words overlap with its own
-///   ("thirty days" with "twenty days"). If there are such reference numbers
-///   and none has the same value, the answer contradicts the reference and the
-///   score is 0, however many words match. Numbers the reference says nothing
-///   comparable about are not judged.</item>
+///   ("thirty days" with "twenty days"). When the only shared word is a bare
+///   unit ("day", "week", "dollar"...), the two clauses must also share another
+///   content word, unless one of them has none: "submit the form within 3 days"
+///   is not compared with "twenty paid vacation days". If there are comparable
+///   reference numbers and none has the same value, the answer contradicts the
+///   reference and the score is 0, however many words match. Numbers the
+///   reference says nothing comparable about are not judged. "One" used as a
+///   pronoun ("no one", "any one", "one of") is a word, not a number.</item>
 /// </list>
+/// <para>Known limit (a false negative): an answer number is cleared by
+/// <em>any</em> comparable reference number with the same value, even one the
+/// reference states about something else. Against "twenty paid vacation days;
+/// up to thirty days total with carry-over", the answer "you get thirty days"
+/// passes. The check catches a quantity the reference never states, not every
+/// misattributed one.</para>
 /// <para>Word overlap with the <em>sources</em> (faithfulness) cannot see a wrong
 /// quantity: "thirty paid vacation days" shares every word but one with a
 /// passage that says twenty. This check compares against the reference instead,
@@ -70,16 +85,61 @@ public static partial class ReferenceCorrectness
 
     private static readonly Dictionary<string, int> Units = new(StringComparer.Ordinal)
     {
-        ["zero"] = 0, ["one"] = 1, ["two"] = 2, ["three"] = 3, ["four"] = 4, ["five"] = 5, ["six"] = 6,
-        ["seven"] = 7, ["eight"] = 8, ["nine"] = 9, ["ten"] = 10, ["eleven"] = 11, ["twelve"] = 12,
-        ["thirteen"] = 13, ["fourteen"] = 14, ["fifteen"] = 15, ["sixteen"] = 16, ["seventeen"] = 17,
-        ["eighteen"] = 18, ["nineteen"] = 19, ["twenty"] = 20, ["thirty"] = 30, ["forty"] = 40,
-        ["fifty"] = 50, ["sixty"] = 60, ["seventy"] = 70, ["eighty"] = 80, ["ninety"] = 90,
+        ["zero"] = 0,
+        ["one"] = 1,
+        ["two"] = 2,
+        ["three"] = 3,
+        ["four"] = 4,
+        ["five"] = 5,
+        ["six"] = 6,
+        ["seven"] = 7,
+        ["eight"] = 8,
+        ["nine"] = 9,
+        ["ten"] = 10,
+        ["eleven"] = 11,
+        ["twelve"] = 12,
+        ["thirteen"] = 13,
+        ["fourteen"] = 14,
+        ["fifteen"] = 15,
+        ["sixteen"] = 16,
+        ["seventeen"] = 17,
+        ["eighteen"] = 18,
+        ["nineteen"] = 19,
+        ["twenty"] = 20,
+        ["thirty"] = 30,
+        ["forty"] = 40,
+        ["fifty"] = 50,
+        ["sixty"] = 60,
+        ["seventy"] = 70,
+        ["eighty"] = 80,
+        ["ninety"] = 90,
     };
 
     private static readonly Dictionary<string, long> Scales = new(StringComparer.Ordinal)
     {
-        ["hundred"] = 100, ["thousand"] = 1_000, ["million"] = 1_000_000, ["billion"] = 1_000_000_000,
+        ["hundred"] = 100,
+        ["thousand"] = 1_000,
+        ["million"] = 1_000_000,
+        ["billion"] = 1_000_000_000,
+    };
+
+    /// <summary>Unit words: sharing only one of these does not make two quantities comparable on its own.</summary>
+    private static readonly HashSet<string> UnitWords = new(StringComparer.Ordinal)
+    {
+        "day", "week", "month", "year", "hour", "minute", "time", "dollar", "cent", "percent",
+    };
+
+    /// <summary>Words that carry no topic in a clause (pronouns, modals, common verbs), singularized.</summary>
+    private static readonly HashSet<string> ClauseStopwords = new(StringComparer.Ordinal)
+    {
+        "you", "your", "i", "we", "our", "they", "their", "it", "its", "this", "that", "can", "may",
+        "must", "will", "should", "shall", "do", "doe", "not", "no", "get", "have", "ha", "need", "only",
+    };
+
+    /// <summary>Words before "one" that make it a pronoun ("no one", "any one").</summary>
+    private static readonly HashSet<string> PronounDeterminers = new(StringComparer.Ordinal)
+    {
+        "no", "any", "every", "some", "each", "which", "this", "that",
     };
 
     /// <summary>Token F1, number consistency and the combined score of <paramref name="answer"/> against <paramref name="reference"/>.</summary>
@@ -96,7 +156,7 @@ public static partial class ReferenceCorrectness
         var contradictions = new List<string>();
         foreach (var q in Quantities(answerTokens))
         {
-            var comparable = referenceQuantities.Where(r => r.Context.Overlaps(q.Context)).ToList();
+            var comparable = referenceQuantities.Where(r => Comparable(q, r)).ToList();
             if (comparable.Count > 0 && !comparable.Any(r => r.Value == q.Value))
             {
                 contradictions.Add(
@@ -105,6 +165,25 @@ public static partial class ReferenceCorrectness
             }
         }
         return new CorrectnessAssessment(f1, contradictions.Count == 0, contradictions);
+    }
+
+    /// <summary>
+    /// Two quantities are about the same thing when their following words share
+    /// a word; when the shared words are all units, their clauses must also share
+    /// a content word (or one clause must have none to compare).
+    /// </summary>
+    private static bool Comparable(Quantity answer, Quantity reference)
+    {
+        var shared = answer.Context.Intersect(reference.Context, StringComparer.Ordinal).ToList();
+        if (shared.Count == 0)
+        {
+            return false;
+        }
+        if (shared.Any(w => !UnitWords.Contains(w)))
+        {
+            return true;
+        }
+        return answer.Clause.Count == 0 || reference.Clause.Count == 0 || answer.Clause.Overlaps(reference.Clause);
     }
 
     /// <summary>Token-level F1 between the normalized texts; 0 when either side has no tokens.</summary>
@@ -190,7 +269,7 @@ public static partial class ReferenceCorrectness
         int i = 0;
         while (i < raw.Count)
         {
-            if (!IsNumberWord(raw[i]) || Scales.ContainsKey(raw[i].Text))
+            if (!IsNumberWord(raw[i]) || Scales.ContainsKey(raw[i].Text) || IsPronounOne(raw, i))
             {
                 result.Add(raw[i]);
                 i++;
@@ -233,6 +312,18 @@ public static partial class ReferenceCorrectness
     private static bool JoinsRun(List<Token> raw, int i, long current) =>
         raw[i] is { Kind: Kind.Word, Text: "and" } && current > 0 && i + 1 < raw.Count && IsNumberWord(raw[i + 1]);
 
+    /// <summary>"no one", "any one", "one of": a standalone "one" that is a pronoun, not a count.</summary>
+    private static bool IsPronounOne(List<Token> raw, int i)
+    {
+        if (raw[i] is not { Kind: Kind.Word, Text: "one" } || (i + 1 < raw.Count && IsNumberWord(raw[i + 1])))
+        {
+            return false;
+        }
+        bool afterDeterminer = i > 0 && raw[i - 1].Kind == Kind.Word && PronounDeterminers.Contains(raw[i - 1].Text);
+        bool beforeOf = i + 1 < raw.Count && raw[i + 1] is { Kind: Kind.Word, Text: "of" };
+        return afterDeterminer || beforeOf;
+    }
+
     private static bool IsNumberWord(Token t) =>
         t.Kind == Kind.Word && (Units.ContainsKey(t.Text) || Scales.ContainsKey(t.Text));
 
@@ -260,9 +351,33 @@ public static partial class ReferenceCorrectness
                     context.Add(Singular(tokens[j].Text));
                 }
             }
-            quantities.Add(new Quantity(tokens[i].Value, context));
+            quantities.Add(new Quantity(tokens[i].Value, context, ClauseWords(tokens, i)));
         }
         return quantities;
+    }
+
+    /// <summary>The content words between the boundaries around token <paramref name="index"/>, units and numbers excluded.</summary>
+    private static HashSet<string> ClauseWords(List<Token> tokens, int index)
+    {
+        int start = index;
+        while (start > 0 && tokens[start - 1].Kind != Kind.Boundary)
+        {
+            start--;
+        }
+        var words = new HashSet<string>(StringComparer.Ordinal);
+        for (int j = start; j < tokens.Count && tokens[j].Kind != Kind.Boundary; j++)
+        {
+            if (tokens[j].Kind != Kind.Word)
+            {
+                continue;
+            }
+            var w = Singular(tokens[j].Text);
+            if (!ContextFillers.Contains(tokens[j].Text) && !ClauseStopwords.Contains(w) && !UnitWords.Contains(w))
+            {
+                words.Add(w);
+            }
+        }
+        return words;
     }
 
     private static string Singular(string word) =>

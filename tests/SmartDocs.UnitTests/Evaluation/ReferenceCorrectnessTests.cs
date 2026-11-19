@@ -98,6 +98,48 @@ public sealed class ReferenceCorrectnessTests
         Assert.True(ReferenceCorrectness.Assess(answer, reference).NumbersConsistent);
     }
 
+    [Theory]
+    [InlineData("No one may carry more than 5 days.", "Up to five days carry over.")]
+    [InlineData("Any one of the ten days can be moved.", "Up to ten days can be moved.")]
+    public void One_used_as_a_pronoun_is_not_a_number(string answer, string reference)
+    {
+        var a = ReferenceCorrectness.Assess(answer, reference);
+
+        Assert.True(a.NumbersConsistent, string.Join("; ", a.Contradictions));
+        Assert.DoesNotContain(ReferenceCorrectness.ExtractQuantities(answer), q => q.Value == 1);
+    }
+
+    [Theory]
+    [InlineData("Submit the form within 3 days. You get twenty vacation days.", "Employees get twenty paid vacation days per fiscal year.")]
+    [InlineData("Submit the form within 3 days. You get twenty vacation days.", "twenty paid vacation days")]
+    [InlineData("Receipts are due within 30 days; you get twenty vacation days.", "Employees get twenty paid vacation days per fiscal year.")]
+    public void A_bare_shared_unit_in_an_unrelated_clause_is_not_a_contradiction(string answer, string reference)
+    {
+        var a = ReferenceCorrectness.Assess(answer, reference);
+
+        Assert.True(a.NumbersConsistent, string.Join("; ", a.Contradictions));
+    }
+
+    [Theory]
+    [InlineData("You get thirty days.", "You get twenty days.")]
+    [InlineData("Thirty days.", "Employees get twenty paid vacation days per fiscal year.")]
+    public void A_bare_unit_still_contradicts_when_the_clause_says_nothing_else(string answer, string reference)
+    {
+        Assert.False(ReferenceCorrectness.Assess(answer, reference).NumbersConsistent);
+    }
+
+    [Fact]
+    public void Known_limit_a_value_the_reference_states_elsewhere_clears_the_answer()
+    {
+        // Documented false negative: any comparable reference number with the same
+        // value clears the answer, even one the reference states about something else.
+        var a = ReferenceCorrectness.Assess(
+            "You get thirty days.",
+            "Employees get twenty paid vacation days per fiscal year; up to thirty days total with carry-over.");
+
+        Assert.True(a.NumbersConsistent);
+    }
+
     [Fact]
     public void A_contradiction_names_both_numbers()
     {

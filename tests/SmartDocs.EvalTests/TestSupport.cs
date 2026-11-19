@@ -109,12 +109,30 @@ internal static class TestSupport
     {
         private static readonly Dictionary<string, string> Swaps = new(StringComparer.OrdinalIgnoreCase)
         {
-            ["one"] = "two", ["two"] = "four", ["three"] = "five", ["four"] = "six", ["five"] = "seven",
-            ["six"] = "eight", ["seven"] = "nine", ["eight"] = "eleven", ["nine"] = "twelve",
-            ["ten"] = "twelve", ["eleven"] = "fourteen", ["twelve"] = "eighteen", ["fourteen"] = "nineteen",
-            ["fifteen"] = "nineteen", ["sixteen"] = "six", ["eighteen"] = "eight", ["twenty"] = "thirty",
-            ["thirty"] = "sixty", ["forty"] = "eighty", ["forty-five"] = "eighty", ["sixty"] = "ninety",
-            ["seventy-five"] = "ninety", ["ninety"] = "sixty", ["hundred"] = "thousand",
+            ["one"] = "two",
+            ["two"] = "four",
+            ["three"] = "five",
+            ["four"] = "six",
+            ["five"] = "seven",
+            ["six"] = "eight",
+            ["seven"] = "nine",
+            ["eight"] = "eleven",
+            ["nine"] = "twelve",
+            ["ten"] = "twelve",
+            ["eleven"] = "fourteen",
+            ["twelve"] = "eighteen",
+            ["fourteen"] = "nineteen",
+            ["fifteen"] = "nineteen",
+            ["sixteen"] = "six",
+            ["eighteen"] = "eight",
+            ["twenty"] = "thirty",
+            ["thirty"] = "sixty",
+            ["forty"] = "eighty",
+            ["forty-five"] = "eighty",
+            ["sixty"] = "ninety",
+            ["seventy-five"] = "ninety",
+            ["ninety"] = "sixty",
+            ["hundred"] = "thousand",
         };
 
         private readonly OfflineExtractiveGenerator _inner = new();
