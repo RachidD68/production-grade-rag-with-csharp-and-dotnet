@@ -25,6 +25,7 @@
     <Project Path="samples/Ch23_HumanInTheLoopApproval/Ch23_HumanInTheLoopApproval.csproj" />
     <Project Path="samples/Ch24_TrustByDesign/Ch24_TrustByDesign.csproj" />
     <Project Path="samples/ContextualRetrievalDemo/ContextualRetrievalDemo.csproj" />
+    <Project Path="samples/AuthorizationBoundaries/AuthorizationBoundaries.csproj" />
     <Project Path="samples/MeasuredBaseline/MeasuredBaseline.csproj" />
     <Project Path="samples/ReliableIngestion/ReliableIngestion.csproj" />
   </Folder>

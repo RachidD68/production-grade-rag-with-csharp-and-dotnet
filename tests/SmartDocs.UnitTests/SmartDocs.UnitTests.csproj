@@ -38,6 +38,7 @@
     <ProjectReference Include="..\..\samples\Ch20_MeaiEvaluation\Ch20_MeaiEvaluation.csproj" />
     <ProjectReference Include="..\..\samples\Ch20_SafetyEval\Ch20_SafetyEval.csproj" />
     <ProjectReference Include="..\..\samples\ContextualRetrievalDemo\ContextualRetrievalDemo.csproj" />
+    <ProjectReference Include="..\..\samples\AuthorizationBoundaries\AuthorizationBoundaries.csproj" />
     <ProjectReference Include="..\..\samples\MeasuredBaseline\MeasuredBaseline.csproj" />
     <ProjectReference Include="..\..\samples\ReliableIngestion\ReliableIngestion.csproj" />
     <ProjectReference Include="..\..\tools\generate-dataset\GenerateDataset.csproj" />
