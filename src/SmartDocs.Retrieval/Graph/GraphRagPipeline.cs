@@ -91,7 +91,7 @@ public sealed class GraphRagPipeline
     public int MaxPromptChars { get; }
 
     /// <summary>One community summary keyed by an arbitrary community id.</summary>
-    /// <param name="CommunityId">Ordinal id, <c>community-{n}</c>.</param>
+    /// <param name="CommunityId">Ordinal id: <c>community-{n}</c> for a whole-graph read, <c>{tenantId}/community-{n}</c> for a tenant-scoped one.</param>
     /// <param name="Members">
     /// Every member entity (not only those that fit in the prompt), with the
     /// <see cref="GraphProvenance"/> of its source chunks and of the community

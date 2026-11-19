@@ -44,7 +44,7 @@ var chunks = new[]
     Chunk("acme-msa", "Acme signed the MSA 2026, valued at 1.2M.", "Restricted"),
 };
 
-// --- Index time (eager): ingest once, then summarize every community. ---
+// --- Index time (eager): ingest once, then summarize the communities the ingested chunks reached, one tenant at a time. ---
 var communities = await eager.IndexAsync(chunks).ConfigureAwait(false);
 var extractionCalls = llm.ExtractionCalls;
 var communityCalls = llm.CommunityCalls;
