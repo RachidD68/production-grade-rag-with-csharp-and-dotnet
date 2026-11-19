@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>RagInDotNet.Samples.MeasuredBaseline</RootNamespace>
+    <AssemblyName>MeasuredBaseline</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.AI" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SmartDocs.Core\SmartDocs.Core.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Ingestion\SmartDocs.Ingestion.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Retrieval\SmartDocs.Retrieval.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Generation\SmartDocs.Generation.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Evaluation\SmartDocs.Evaluation.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SmartDocs.UnitTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The HR gold set and its manifest are data, copied next to the sample. -->
+    <None Include="..\..\data\eval-sets\smartdocs-hr.jsonl" Link="eval-sets\smartdocs-hr.jsonl" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\data\eval-sets\smartdocs-hr.manifest.json" Link="eval-sets\smartdocs-hr.manifest.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
