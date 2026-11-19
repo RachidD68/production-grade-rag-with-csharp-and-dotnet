@@ -33,6 +33,17 @@ namespace SmartDocs.Retrieval.Graph;
 /// it is denied under every <c>RetrievalContext</c>: it is withheld, never shared.
 /// </para>
 /// <para>
+/// Known limitations. Entity ids are not namespaced by tenant: when two tenants
+/// extract the same id (say <c>acme</c>), both write to one node, which becomes
+/// mixed and is then dropped for BOTH tenants. Nothing leaks (the rule fails
+/// closed), but tenant B can make tenant A's entity disappear from A's results just
+/// by mentioning it, a cross-tenant denial of service. A deployment that shares one
+/// graph across tenants should prefix entity ids with the tenant at extraction time
+/// (or keep one graph per tenant). Also, <see cref="MixedScope"/> is a reserved
+/// value: a real tenant whose id is the literal <c>Mixed</c> is read as unknown
+/// ownership and denied.
+/// </para>
+/// <para>
 /// Provenance is monotonic across ingest runs. Besides the aggregate keys of
 /// the latest write, <see cref="Stamp"/> writes one
 /// <c>sd_src:{chunkId}</c> key per source chunk. A store that merges properties
@@ -264,6 +275,19 @@ public static class GraphProvenance
             // Only when every record names the same tenant; otherwise unknown ownership.
             TenantId = TenantOf(records),
         };
+    }
+
+    /// <summary>
+    /// Whether any provenance record of <paramref name="entities"/> names a tenant
+    /// (including <see cref="MixedScope"/>). Together with a <see langword="null"/>
+    /// <see cref="DocumentMetadata.TenantId"/> from <see cref="DeriveMetadata"/>, this
+    /// marks content that tenants share: it must be withheld, not summarized.
+    /// Content with no tenant at all predates tenancy and is left to the caller.
+    /// </summary>
+    internal static bool CarriesTenant(IEnumerable<GraphEntity> entities)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        return entities.SelectMany(e => Records(e.Properties)).Any(r => r.Tenant is not null);
     }
 
     /// <summary>

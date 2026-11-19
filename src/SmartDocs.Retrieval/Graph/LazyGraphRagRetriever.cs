@@ -50,6 +50,17 @@ namespace SmartDocs.Retrieval.Graph;
 /// derived tenant for the store-exit check.
 /// </para>
 /// <para>
+/// Residual risk: the tenant filter runs on the RESULT of
+/// <see cref="IGraphStore.TraverseAsync"/>, not inside the walk, because
+/// <see cref="IGraphStore"/> has no tenant parameter. The breadth-first walk itself
+/// still crosses other tenants' nodes and edges: with <c>P(A) -[B]- Q(B) -[B]- R(A)</c>,
+/// tenant A's query on P returns R, which A can reach only through tenant B's facts.
+/// No B content is shown, but the presence of R reveals that B's graph connects them
+/// (an inference side channel). Closing it needs a tenant-aware traversal on the store
+/// (filter nodes and edges per hop), which is left to a later change of
+/// <see cref="IGraphStore"/>; until then, keep one graph per tenant where that matters.
+/// </para>
+/// <para>
 /// At most ONE result is returned per query, whatever <c>topK</c> is.
 /// </para>
 /// </remarks>

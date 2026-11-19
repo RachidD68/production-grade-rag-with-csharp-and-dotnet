@@ -19,7 +19,10 @@ namespace SmartDocs.Retrieval.Graph;
 /// filter runs in process over <see cref="GraphProvenance.TenantOf(GraphEntity)"/>,
 /// because ownership is the agreement of every provenance record, which a single
 /// property predicate cannot express. A relation read back carries the stored
-/// (sanitized) relationship type.
+/// (sanitized) relationship type. Relations are ordered by endpoint ids, type and
+/// <c>elementId(r)</c>, so parallel relationships of one type keep a stable order.
+/// Pages are separate transactions, not a snapshot: see the remarks on
+/// <see cref="IGraphReader"/>.
 /// </remarks>
 public sealed class Neo4jGraphStore : IGraphStore, IGraphReader, IAsyncDisposable
 {
@@ -179,7 +182,7 @@ public sealed class Neo4jGraphStore : IGraphStore, IGraphReader, IAsyncDisposabl
         {
             var rows = await QueryAsync(
                 "MATCH (a:Entity)-[r]->(b:Entity) RETURN a.id AS fromId, b.id AS toId, r " +
-                "ORDER BY a.id, b.id, type(r) SKIP $skip LIMIT $limit",
+                "ORDER BY a.id, b.id, type(r), elementId(r) SKIP $skip LIMIT $limit",
                 new Dictionary<string, object> { ["skip"] = skip, ["limit"] = ReadPageSize },
                 cancellationToken).ConfigureAwait(false);
             foreach (var row in rows)
@@ -218,8 +221,11 @@ public sealed class Neo4jGraphStore : IGraphStore, IGraphReader, IAsyncDisposabl
 
     public ValueTask DisposeAsync() => _driver.DisposeAsync();
 
-    /// <summary>Allow only [A-Za-z0-9_] in label / relation names — the rest of Cypher is parameterized.</summary>
-    private static string Sanitize(string name)
+    /// <summary>
+    /// Allow only [A-Za-z0-9_] in label / relation names — the rest of Cypher is
+    /// parameterized. <see cref="InMemoryGraphStore"/> merges relations on the same value.
+    /// </summary>
+    internal static string Sanitize(string name)
     {
         var span = name.AsSpan();
         Span<char> buf = stackalloc char[span.Length];

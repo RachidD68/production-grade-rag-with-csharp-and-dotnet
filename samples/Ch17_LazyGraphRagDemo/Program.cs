@@ -4,8 +4,9 @@
 // One extraction (DocumentToGraphPipeline) writes three classified chunks into one
 // InMemoryGraphStore. Both modes then read that same graph:
 //
-//   * eager — GraphRagPipeline.IndexAsync ingests the chunks and summarizes every
-//     community up front, reading the graph back through IGraphReader;
+//   * eager — GraphRagPipeline.IndexAsync ingests the chunks and summarizes, up
+//     front, the communities they reached, one tenant at a time, reading the graph
+//     back through IGraphReader (a community two tenants share is withheld);
 //   * lazy  — LazyGraphRagRetriever traverses the same store and summarizes only
 //     the subgraph a question reaches, at query time, with a summary cache.
 //
@@ -86,10 +87,10 @@ Console.WriteLine();
 await AskAsync("Query 3 (after the edit)", "What is the contract value with Acme?").ConfigureAwait(false);
 
 // Eager summaries were written at index time, so they are stale now. Refreshing
-// them reads the graph again: one summarize call per community, no extraction.
+// them reads the tenant's graph again: one summarize call per community, no extraction.
 var extractionBefore = llm.ExtractionCalls;
 var communityBefore = llm.CommunityCalls;
-var refreshed = await eager.SummarizeCommunitiesAsync().ConfigureAwait(false);
+var refreshed = await eager.SummarizeCommunitiesAsync("contoso").ConfigureAwait(false);
 Console.WriteLine($"--- Eager refresh after the edit: {refreshed.Count} community, " +
     $"{llm.CommunityCalls - communityBefore} summarize call(s), {llm.ExtractionCalls - extractionBefore} extraction call(s) ---");
 Console.WriteLine($"  \"{refreshed[0].Summary}\"");

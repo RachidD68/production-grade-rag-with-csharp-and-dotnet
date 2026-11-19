@@ -13,7 +13,9 @@ namespace SmartDocs.Retrieval.Graph;
 /// downstream security filters see the classification of its source chunks.
 /// When constructed with an <see cref="IRetrievalContextAccessor"/>, only nodes
 /// owned by the current context's tenant alone are returned, and a call without a
-/// context is denied, as in <see cref="LazyGraphRagRetriever"/>.
+/// context is denied, as in <see cref="LazyGraphRagRetriever"/>. The filter runs on
+/// the traversal's result, so the walk may still pass through another tenant's nodes
+/// and edges; see the residual-risk remark on <see cref="LazyGraphRagRetriever"/>.
 /// </summary>
 public sealed class GraphRetriever : IRetriever
 {

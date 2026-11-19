@@ -33,9 +33,16 @@ namespace SmartDocs.Retrieval.Graph;
 /// that of every relation of the community that touches them (the edge is a fact
 /// shown in the prompt), so a persisted summary inherits the most restrictive
 /// classification of every chunk whose entities or relations reached its prompt,
-/// and a tenant only when every one of those chunks belongs to it. A community
-/// that mixes tenants is denied under every <c>RetrievalContext</c>; read one
-/// tenant's communities with <c>SummarizeCommunitiesAsync(tenantId)</c>.
+/// and a tenant only when every one of those chunks belongs to it.
+/// </para>
+/// <para>
+/// Tenancy: a community whose provenance names a tenant but no single owner (two
+/// tenants wrote facts about it) is WITHHELD: it is never sent to the chat client
+/// and no summary is returned for it, so one prompt never mixes two tenants' facts.
+/// A community with no tenant provenance at all (pre-tenancy, unstamped sources) is
+/// still summarized, labelled with no tenant, which every <c>RetrievalContext</c>
+/// denies. <see cref="IndexAsync"/> summarizes one tenant at a time, the tenants of
+/// the chunks it ingests, and only the communities those chunks reached.
 /// </para>
 /// <para>
 /// Connected components on a real corpus often produce one giant component.
@@ -99,9 +106,14 @@ public sealed class GraphRagPipeline
 
     /// <summary>
     /// Eager mode: ingest <paramref name="chunks"/> (one extraction, written to the
-    /// <see cref="IGraphStore"/>), then summarize the communities of the whole graph
-    /// read back through <see cref="IGraphReader"/>. The prompts include excerpts of
-    /// these chunks; sources from earlier runs appear as members and relations only.
+    /// <see cref="IGraphStore"/>), then summarize the communities those chunks
+    /// reached, read back through <see cref="IGraphReader"/> one tenant at a time:
+    /// one pass per distinct <see cref="DocumentMetadata.TenantId"/> of the chunks
+    /// (a tenant-scoped read for a stamped tenant, the whole graph for unstamped
+    /// chunks). Communities no ingested chunk reached are neither re-summarized nor
+    /// returned, so the cost is bounded by what was ingested, not by the graph. The
+    /// prompts include excerpts of these chunks; sources from earlier runs appear as
+    /// members and relations only. A community that mixes tenants is withheld.
     /// </summary>
     public async Task<IReadOnlyList<CommunitySummary>> IndexAsync(
         IEnumerable<DocumentChunk> chunks,
@@ -111,12 +123,20 @@ public sealed class GraphRagPipeline
         var list = chunks.ToList();
         await _ingest.IngestAsync(list, cancellationToken).ConfigureAwait(false);
 
-        var excerpts = new Dictionary<string, DocumentChunk>(StringComparer.Ordinal);
-        foreach (var chunk in list)
+        var summaries = new List<CommunitySummary>();
+        // Ordinal tenant order, unstamped chunks (null) first: a stable output order.
+        foreach (var group in list
+            .GroupBy(c => c.Metadata.TenantId, StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal))
         {
-            excerpts.TryAdd(chunk.ChunkId, chunk);
+            var excerpts = new Dictionary<string, DocumentChunk>(StringComparer.Ordinal);
+            foreach (var chunk in group)
+            {
+                excerpts.TryAdd(chunk.ChunkId, chunk);
+            }
+            summaries.AddRange(await SummarizeAsync(group.Key, excerpts, cancellationToken).ConfigureAwait(false));
         }
-        return await SummarizeAsync(null, excerpts, cancellationToken).ConfigureAwait(false);
+        return summaries;
     }
 
     /// <summary>
@@ -126,9 +146,10 @@ public sealed class GraphRagPipeline
     /// and relations but no excerpts.
     /// </summary>
     /// <param name="tenantId">
-    /// Summarize only this tenant's entities and relations; <see langword="null"/>
-    /// summarizes the whole graph (a community that mixes tenants is then labelled
-    /// with no tenant, and denied under every <c>RetrievalContext</c>).
+    /// Summarize only this tenant's entities and relations (community ids are then
+    /// <c>{tenantId}/community-{n}</c>); <see langword="null"/> summarizes the whole
+    /// graph (ids <c>community-{n}</c>), and a community that mixes tenants is then
+    /// withheld: no summary, and no call to the chat client.
     /// </param>
     /// <param name="cancellationToken">Cancels the read and the summary calls.</param>
     public Task<IReadOnlyList<CommunitySummary>> SummarizeCommunitiesAsync(
@@ -136,6 +157,8 @@ public sealed class GraphRagPipeline
         CancellationToken cancellationToken = default) =>
         SummarizeAsync(tenantId, excerpts: null, cancellationToken);
 
+    // excerpts: null => every community, no excerpts (SummarizeCommunitiesAsync);
+    // otherwise only the communities with a member sourced from one of these chunks.
     private async Task<IReadOnlyList<CommunitySummary>> SummarizeAsync(
         string? tenantId,
         Dictionary<string, DocumentChunk>? excerpts,
@@ -205,6 +228,16 @@ public sealed class GraphRagPipeline
             var members = communities[i]
                 .Select(id => WithRelationProvenance(entitiesById[id], internalRelations))
                 .ToList();
+            if (excerpts is not null &&
+                !members.SelectMany(GraphProvenance.SourceChunkIds).Any(excerpts.ContainsKey))
+            {
+                continue; // not reached by the chunks just ingested
+            }
+            if (GraphProvenance.CarriesTenant(members) &&
+                GraphProvenance.DeriveMetadata(members, "community", "GraphSummary", "graph-rag", "community").TenantId is null)
+            {
+                continue; // tenants share it: unknown owner, withheld (never prompted)
+            }
             List<DocumentChunk> sources = excerpts is null
                 ? []
                 : [.. members.SelectMany(GraphProvenance.SourceChunkIds)
@@ -216,7 +249,7 @@ public sealed class GraphRagPipeline
             var prompt = BuildPrompt(members, internalRelations, sources, entitiesById);
             var response = await _chat.GetResponseAsync(prompt, cancellationToken: cancellationToken).ConfigureAwait(false);
             summaries.Add(new CommunitySummary(
-                CommunityId: $"community-{i}",
+                CommunityId: tenantId is null ? $"community-{i}" : $"{tenantId}/community-{i}",
                 Members: members,
                 Summary: (response.Text ?? string.Empty).Trim())
             {

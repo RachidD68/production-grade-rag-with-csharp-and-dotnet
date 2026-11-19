@@ -13,7 +13,11 @@ namespace SmartDocs.Retrieval.Graph;
 /// Cypher's <c>SET e += $props</c> (new keys added, existing keys overwritten,
 /// absent keys kept; name and type take the latest write), and a relation is kept
 /// only when both endpoint ids already exist (the adapter MATCHes both). A relation
-/// is merged on <c>(from, to, type)</c> the same way. So
+/// is merged on <c>(from, to, sanitized type)</c> the same way and stored with the
+/// sanitized type, as Neo4j stores and returns it (only <c>[A-Za-z0-9_]</c> is kept,
+/// and a type with none of them becomes <c>Unknown</c>), so two types that differ only
+/// in stripped characters are one relation in both stores. Entity ids are compared
+/// ordinally (case-sensitive), as Neo4j compares the <c>id</c> property. So
 /// <see cref="GraphProvenance"/> stays monotonic here exactly as it does in Neo4j.
 /// </para>
 /// <para>
@@ -110,10 +114,11 @@ public sealed class InMemoryGraphStore : IGraphStore, IGraphReader
                 _droppedRelations++;
                 return Task.CompletedTask;
             }
-            var key = (relation.FromId, relation.ToId, relation.Type ?? string.Empty);
+            var type = Neo4jGraphStore.Sanitize(relation.Type ?? string.Empty);
+            var key = (relation.FromId, relation.ToId, type);
             _relations[key] = _relations.TryGetValue(key, out var stored)
-                ? relation with { Properties = SetPlus(stored.Properties, relation.Properties) }
-                : relation with { Properties = SetPlus(null, relation.Properties) };
+                ? relation with { Type = type, Properties = SetPlus(stored.Properties, relation.Properties) }
+                : relation with { Type = type, Properties = SetPlus(null, relation.Properties) };
         }
         return Task.CompletedTask;
     }

@@ -147,16 +147,89 @@ public sealed class GraphUnificationTests
         var ingest = new DocumentToGraphPipeline(new EntityExtractor(new StubChatClient(Extract)), store);
         await ingest.IngestAsync([Chunk("acme-profile", "Acme is a manufacturing client.", tenant: "tenant-a")]);
         await ingest.IngestAsync([Chunk("acme-msa", "Acme signed the MSA 2026.", tenant: "tenant-b")]);
-        var eager = new GraphRagPipeline(ingest, store, new StubChatClient(Extract));
+        var summarizer = new PromptRecorder();
+        var eager = new GraphRagPipeline(ingest, store, summarizer);
 
-        var community = Assert.Single(await eager.SummarizeCommunitiesAsync());
-        var meta = GraphProvenance.DeriveMetadata(community.Members, "community/x", "GraphSummary", "graph-rag", "t");
+        var wholeGraph = await eager.SummarizeCommunitiesAsync();
+        var forA = await eager.SummarizeCommunitiesAsync("tenant-a");
+        var forB = await eager.SummarizeCommunitiesAsync("tenant-b");
 
-        // Unknown ownership: no tenant, so every RetrievalContext denies it.
-        Assert.Null(meta.TenantId);
-        Assert.False(AuthorizationFixtures.Context(tenant: "tenant-a").Permits(meta));
-        Assert.False(AuthorizationFixtures.Context(tenant: "tenant-b").Permits(meta));
+        // The shared node has an unknown owner, so its community is never summarized:
+        // no summary is produced, and the summarizer never sees the two tenants' facts.
         Assert.Null(GraphProvenance.TenantOf(store.Entities.Single(e => e.Id == "acme")));
+        Assert.Empty(wholeGraph);
+        Assert.DoesNotContain(forA, c => c.Members.Any(m => m.Id == "acme"));
+        Assert.DoesNotContain(forB, c => c.Members.Any(m => m.Id == "acme"));
+        Assert.DoesNotContain(summarizer.Prompts, p =>
+            p.Contains("manufacturing", StringComparison.Ordinal) && p.Contains("MSA 2026", StringComparison.Ordinal));
+        Assert.DoesNotContain(summarizer.Prompts, p => p.Contains("Acme", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Index_time_summaries_withhold_a_community_that_mixes_tenants()
+    {
+        var store = new InMemoryGraphStore();
+        var ingest = new DocumentToGraphPipeline(new EntityExtractor(new StubChatClient(Extract)), store);
+        var summarizer = new PromptRecorder();
+        var eager = new GraphRagPipeline(ingest, store, summarizer);
+
+        var first = await eager.IndexAsync([Chunk("acme-profile", "Acme is a manufacturing client.", tenant: "tenant-a")]);
+        var second = await eager.IndexAsync([Chunk("acme-msa", "Acme signed the MSA 2026.", tenant: "tenant-b")]);
+
+        // Tenant A's own community is summarized; once tenant B writes facts about the
+        // same node, no community holding it is sent to the LLM. Tenant B still gets
+        // a summary of the node only it wrote about.
+        Assert.Equal(["acme"], Assert.Single(first).Members.Select(m => m.Id));
+        Assert.Equal(["msa-2026"], Assert.Single(second).Members.Select(m => m.Id));
+        Assert.Equal(2, summarizer.Prompts.Count);
+        Assert.DoesNotContain(summarizer.Prompts, p =>
+            p.Contains("manufacturing", StringComparison.Ordinal) && p.Contains("MSA 2026", StringComparison.Ordinal));
+        Assert.DoesNotContain("SIGNED_BY", summarizer.Prompts[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Index_time_summaries_cover_only_the_ingested_chunks_tenants()
+    {
+        var store = new InMemoryGraphStore();
+        var ingest = new DocumentToGraphPipeline(new EntityExtractor(new StubChatClient(Extract)), store);
+        var summarizer = new PromptRecorder();
+        var eager = new GraphRagPipeline(ingest, store, summarizer);
+
+        _ = await eager.IndexAsync([Chunk("hr", "HR policy text.", tenant: "tenant-b")]);
+        var forA = await eager.IndexAsync([Chunk("acme-msa", "Acme signed the MSA 2026.", tenant: "tenant-a")]);
+
+        // Ingesting tenant A neither re-summarizes nor returns tenant B's community.
+        var community = Assert.Single(forA);
+        Assert.Equal(["acme", "msa-2026"], community.Members.Select(m => m.Id).Order(StringComparer.Ordinal));
+        Assert.Equal("tenant-a",
+            GraphProvenance.DeriveMetadata(community.Members, "community/x", "GraphSummary", "graph-rag", "t").TenantId);
+        Assert.Equal(2, summarizer.Prompts.Count);
+        Assert.DoesNotContain("HR", summarizer.Prompts[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task One_index_call_over_two_tenants_summarizes_each_tenant_apart()
+    {
+        var store = new InMemoryGraphStore();
+        var ingest = new DocumentToGraphPipeline(new EntityExtractor(new StubChatClient(Extract)), store);
+        var summarizer = new PromptRecorder();
+        var eager = new GraphRagPipeline(ingest, store, summarizer);
+
+        var summaries = await eager.IndexAsync(
+        [
+            Chunk("hr", "HR policy text.", tenant: "tenant-b"),
+            Chunk("acme-msa", "Acme signed the MSA 2026.", tenant: "tenant-a"),
+        ]);
+
+        Assert.Equal(2, summaries.Count);
+        Assert.Equal(2, summaries.Select(s => s.CommunityId).Distinct(StringComparer.Ordinal).Count());
+        var tenants = summaries
+            .Select(s => GraphProvenance.DeriveMetadata(s.Members, "community/" + s.CommunityId, "GraphSummary", "graph-rag", "t").TenantId)
+            .Order(StringComparer.Ordinal);
+        Assert.Equal(["tenant-a", "tenant-b"], tenants);
+        Assert.Equal(2, summarizer.Prompts.Count);
+        Assert.DoesNotContain(summarizer.Prompts, p =>
+            p.Contains("HR", StringComparison.Ordinal) && p.Contains("Acme", StringComparison.Ordinal));
     }
 
     [Fact]

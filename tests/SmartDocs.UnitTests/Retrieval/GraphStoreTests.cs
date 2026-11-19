@@ -55,6 +55,24 @@ public sealed class GraphStoreTests
     }
 
     [Fact]
+    public async Task A_relation_type_is_sanitized_and_merged_like_the_Neo4j_adapter()
+    {
+        // Neo4j MERGEs on the sanitized relationship type ([A-Za-z0-9_] only) and reads
+        // that type back, so "SIGNED-BY" and "SIGNED BY" are one relationship there.
+        var store = new InMemoryGraphStore();
+        await store.UpsertEntityAsync(new GraphEntity("a", "T", "A", Props()));
+        await store.UpsertEntityAsync(new GraphEntity("b", "T", "B", Props()));
+        await store.UpsertRelationAsync(new GraphRelation("a", "b", "SIGNED-BY", Props(("k", "1"))));
+        await store.UpsertRelationAsync(new GraphRelation("a", "b", "SIGNED BY", Props(("j", "2"))));
+        await store.UpsertRelationAsync(new GraphRelation("a", "b", "!!", Props()));
+
+        Assert.Equal(["SIGNEDBY", "Unknown"], store.Relations.Select(r => r.Type).Order(StringComparer.Ordinal));
+        var signed = store.Relations.Single(r => r.Type == "SIGNEDBY");
+        Assert.Equal("1", signed.Properties["k"]);
+        Assert.Equal("2", signed.Properties["j"]);
+    }
+
+    [Fact]
     public async Task Traverse_follows_relations_up_to_max_hops_in_both_directions()
     {
         var store = new InMemoryGraphStore();
