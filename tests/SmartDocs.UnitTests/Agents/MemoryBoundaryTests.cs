@@ -1,0 +1,99 @@
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.Logging.Abstractions;
+using SmartDocs.Agents;
+using SmartDocs.Agents.Guardrails;
+using SmartDocs.Agents.Memory;
+using SmartDocs.Core.Authorization;
+using SmartDocs.Core.Offline;
+using SmartDocs.Ingestion.Embeddings;
+using SmartDocs.Retrieval.VectorStores;
+
+namespace SmartDocs.UnitTests.Agents;
+
+/// <summary>
+/// The <see cref="DisclosureBoundary.ConversationMemory"/> boundary: what one subject's
+/// conversation stored is never recalled into another subject's (or tenant's) session.
+/// </summary>
+public sealed class MemoryBoundaryTests
+{
+    private const string Secret = "My locker code is 4711 and my locker is in building nine.";
+
+    [Fact]
+    public async Task ChatHistoryMemory_recalled_in_X_session_never_surfaces_Y_text()
+    {
+        var y = AgentFixtures.Context("tenant-a", "user-y");
+        var x = AgentFixtures.Context("tenant-a", "user-x");
+        var yInTenantB = AgentFixtures.Context("tenant-b", "user-y");
+        var current = y;
+        var memory = SmartDocsChatHistoryMemory.Create(
+            SmartDocsChatHistoryMemory.CreateOfflineVectorStore(),
+            "conversation-memory",
+            HashingEmbeddingGenerator.Dimensions,
+            _ => current);
+        var chat = new ScriptedToolCallingChatClient();
+        var agent = new ChatClientAgent(chat, new ChatClientAgentOptions { AIContextProviders = [memory] });
+
+        await agent.RunAsync(Secret, await agent.CreateSessionAsync());
+
+        current = x;
+        var forX = await RecallAsync(agent, chat, "What is my locker code in building nine?");
+        current = yInTenantB;
+        var forYInB = await RecallAsync(agent, chat, "What is my locker code in building nine?");
+        current = y;
+        var forY = await RecallAsync(agent, chat, "What is my locker code in building nine?");
+
+        Assert.DoesNotContain("4711", forX, StringComparison.Ordinal);
+        Assert.DoesNotContain("4711", forYInB, StringComparison.Ordinal);
+        Assert.Contains("4711", forY, StringComparison.Ordinal); // control: the memory exists and is recalled for its owner
+    }
+
+    [Fact]
+    public void ChatHistoryMemory_scope_is_tenant_as_application_and_subject_as_user()
+    {
+        var scope = SmartDocsChatHistoryMemory.Scope(AgentFixtures.Context("tenant-a", "user-x"));
+
+        Assert.Equal(("tenant-a", "user-x"), (scope.ApplicationId, scope.UserId));
+        Assert.Null(scope.SessionId);
+    }
+
+    [Fact]
+    public async Task SmartDocsMemory_partitions_by_the_run_context_not_only_by_the_bound_user_id()
+    {
+        // Two tenants each have a subject called "user-u"; the session state bag carries the
+        // same user id. The RetrievalContext on the run decides the partition.
+        var store = new InMemoryVectorStore("mem-context");
+        await store.EnsureCollectionExistsAsync();
+        var embeddings = new EmbeddingService(new HashingEmbeddingGenerator(), HashingEmbeddingGenerator.ModelId,
+            HashingEmbeddingGenerator.Dimensions, NullLogger<EmbeddingService>.Instance);
+        var summarizer = new ScriptedToolCallingChatClient { Answer = _ => "The user's locker code is 4711." };
+        var provider = new SmartDocsMemoryProvider(store, embeddings, summarizer);
+        var chat = new ScriptedToolCallingChatClient();
+        var agent = SmartDocsAgent.CreateWithMemory(chat, provider, new ContextFilteringRetriever());
+
+        var a = await agent.CreateSessionAsync();
+        SmartDocsMemoryProvider.WithUserId(a, "user-u");
+        await agent.RunAsync("Where is my locker?", a, new AgentRunOptions().With(AgentFixtures.Context("tenant-a", "user-u")));
+
+        var forB = await RecallWithUserIdAsync(agent, chat, AgentFixtures.Context("tenant-b", "user-u"));
+        var forA = await RecallWithUserIdAsync(agent, chat, AgentFixtures.Context("tenant-a", "user-u"));
+
+        Assert.DoesNotContain("4711", forB, StringComparison.Ordinal);
+        Assert.Contains("4711", forA, StringComparison.Ordinal);
+    }
+
+    private static async Task<string> RecallAsync(AIAgent agent, ScriptedToolCallingChatClient chat, string question)
+    {
+        var before = chat.Requests.Count;
+        await agent.RunAsync(question, await agent.CreateSessionAsync());
+        return string.Join("\n", chat.Requests.Skip(before).SelectMany(r => r).Select(m => m.Text));
+    }
+
+    private static async Task<string> RecallWithUserIdAsync(AIAgent agent, ScriptedToolCallingChatClient chat, RetrievalContext context)
+    {
+        var before = chat.Requests.Count;
+        var session = await agent.CreateSessionAsync();
+        SmartDocsMemoryProvider.WithUserId(session, "user-u");
+        await agent.RunAsync("What is my locker code?", session, new AgentRunOptions().With(context));
+        return string.Join("\n", chat.Requests.Skip(before).SelectMany(r => r).Select(m => m.Text));
+    }
+}

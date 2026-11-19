@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using SmartDocs.Agents.Guardrails;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 
@@ -27,6 +28,13 @@ namespace SmartDocs.Agents.Memory;
 /// <c>userId</c> is written into the chunk's <see cref="DocumentMetadata.Author"/>
 /// silo marker and into the chunk id, and recall filters on it. User B's similar
 /// question can never surface user A's facts.
+/// </para>
+///
+/// <para>
+/// <b>Caller context.</b> When the run carries a <c>RetrievalContext</c> (ambient, or on the
+/// run's options), the partition is <c>{tenant}/{subject}</c> from that context, not the id
+/// bound on the session, and stored memories are stamped with the tenant. The same user id
+/// in two tenants therefore never shares memories.
 /// </para>
 ///
 /// <para>
@@ -268,7 +276,11 @@ public sealed class SmartDocsMemoryProvider : AIContextProvider
             FiscalYear: 2026,
             Author: userId,
             LastModified: DateOnly.FromDateTime(DateTime.UtcNow),
-            Title: "User memory");
+            Title: "User memory")
+        {
+            // Stamp the owning tenant when the partition came from a RetrievalContext.
+            TenantId = AgentRetrievalContext.Current()?.TenantId,
+        };
 
         var chunk = new DocumentChunk(
             ChunkId: chunkId,
@@ -282,8 +294,17 @@ public sealed class SmartDocsMemoryProvider : AIContextProvider
         return await _embeddings.EmbedAsync(chunk, cancellationToken).ConfigureAwait(false);
     }
 
+    // The partition of the caller. A RetrievalContext (ambient, or on the run's options) is
+    // trusted host input and wins over the id bound on the session: the partition is then
+    // "{tenant}/{subject}", so the same user id in two tenants never shares memories.
     private static bool TryGetUserId(AgentSession session, out string userId)
     {
+        if (AgentRetrievalContext.Current() is { } retrievalContext)
+        {
+            userId = retrievalContext.TenantId + "/" + retrievalContext.SubjectId;
+            return true;
+        }
+
         if (session.StateBag.TryGetValue<string>(UserIdStateKey, out var value) &&
             !string.IsNullOrWhiteSpace(value))
         {

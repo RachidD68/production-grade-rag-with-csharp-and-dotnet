@@ -90,8 +90,14 @@
   <ItemGroup Label="Microsoft.Extensions.VectorData — abstractions">
     <!-- 10.10.0 is the floor MAF 1.27.0 declares; 10.11.0 matches the MEAI line. -->
     <PackageVersion Include="Microsoft.Extensions.VectorData.Abstractions" Version="10.11.0" />
-    <!-- SmartDocs implements its own IVectorStore adapters over the vendor SDKs; the
+    <!-- SmartDocs implements its own IVectorStore adapters over the vendor SDKs. The one
+         CommunityToolkit connector pinned here is the in-memory MEVD VectorStore: MAF's
+         TextSearchProvider and ChatHistoryMemoryProvider take a
+         Microsoft.Extensions.VectorData VectorStore, not a SmartDocs IVectorStore, and the
+         offline tests and samples need one without a server. MIT-licensed; the package sets
+         requireLicenseAcceptance, accepted by the author (Lot 3, Q1). The other
          CommunityToolkit.VectorData.* connectors are not used. -->
+    <PackageVersion Include="CommunityToolkit.VectorData.InMemory" Version="1.0.1" />
   </ItemGroup>
 
   <ItemGroup Label="Microsoft.Extensions.* — hosting, configuration, DI, resilience">
