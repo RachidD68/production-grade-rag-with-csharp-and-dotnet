@@ -18,6 +18,18 @@ are AOT/trim-annotated; including them would bury the example in third-party
 trim warnings that say nothing about your code. The lean server is the honest,
 publishable target.
 
+## Out of scope: tenancy and the disclosure boundary
+
+This server is **standalone**: it has no SmartDocs project reference, no
+`RetrievalContext`, no `DisclosureGuard` and no `TenantGuard`, and its corpus
+carries no tenant or ownership stamps. It is not a multi-tenant host and must not
+be deployed as one. The second edition's MCP boundary — one `RetrievalContext`
+scope per tool call, tenant-qualified `get_chunk`, the guard on every tool output,
+`ingest` stamping the caller's tenant — lives in `SmartDocs.Mcp` and is composed by
+the two Chapter 18 hosts (`samples/Ch18_McpServer` over stdio,
+`samples/Ch18_McpHttpServer` over Streamable HTTP). This sample shows only the AOT
+publishing path.
+
 ## The AOT toggles (the part the chapter prints)
 
 In `Ch21_AotMcpServer.csproj`:

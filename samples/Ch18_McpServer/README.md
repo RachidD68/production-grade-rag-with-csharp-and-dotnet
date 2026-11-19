@@ -4,9 +4,10 @@ A runnable, **offline** Model Context Protocol server that exposes the SmartDocs
 retrieval pipeline as MCP tools and a resource over the **stdio** transport — the
 transport Claude Desktop, VS Code, and Cursor use to launch a local server.
 
-Everything is deterministic and key-free: an FNV bag-of-words embedder, an
-in-memory vector store seeded from a ~180-chunk HR/policy corpus, a base dense
-retriever, a no-op reranker, and a stub LazyGraphRAG retriever.
+Everything is deterministic and key-free: an FNV bag-of-words embedder, a
+~180-chunk HR/policy corpus **published** (prepare → validate → publish) into one
+generation of an in-memory vector store and an in-memory document registry, a
+no-op reranker, and a LazyGraphRAG retriever over an in-memory graph.
 
 ## Tools and resources
 
@@ -15,14 +16,37 @@ retriever, a no-op reranker, and a stub LazyGraphRAG retriever.
 | `search` | tool (read-only) | Top-K vector search. |
 | `search_and_rerank` | tool (read-only) | Retrieve broadly, rerank precisely — the default. |
 | `graph_search` | tool (read-only) | LazyGraphRAG subgraph summaries. |
-| `get_chunk` | tool (read-only) | By-id chunk lookup, clearance-scoped. |
-| `ingest` | tool (**WRITE**) | Queues content; widens the security surface. Flagged `ReadOnly = false`. |
-| `smartdocs://chunk/{id}` | resource template | Chunk text by id, clearance-scoped. |
+| `get_chunk` | tool (read-only) | By-id chunk lookup, tenant-qualified: `(tenant, chunk id, published version)`. |
+| `ingest` | tool (**WRITE**) | Queues content for the caller's tenant; widens the security surface. Flagged `ReadOnly = false`. |
+| `smartdocs://chunk/{id}` | resource template | Chunk text by id, tenant-qualified like `get_chunk`. |
 
-All read results are scoped to the caller's clearance at the server boundary
-(Option A — reuses Chapter 11's `SecurityContext`/`MetadataFilter`). The stdio
-host uses a full-access dev tenant; the HTTP host (`samples/Ch18_McpHttpServer`)
-derives the tenant from the authenticated principal.
+## The boundary
+
+Every tool call and resource read runs in its **own `RetrievalContext` scope**,
+begun by `WithSmartDocsRetrievalScope()` from the host's `IRetrievalScopeFactory`.
+stdio has no authenticated principal, so this host registers
+`DemoRetrievalScopeFactory`: a fixed demo subject (`contoso-demo` / `demo-user`)
+whose entitlements and active generation are re-read on **every** call, so a
+revocation or a publish is seen by the next call. A call without a context is
+denied.
+
+Tool output then passes the full `DisclosureGuard`, composed with `TenantGuard`
+over the in-memory document registry, at the `McpTool` boundary: entitlements
+re-read (revocation SLA = the guard's 30 s TTL), tenant / clearance / scope / group
+classified, ownership checked against the registry (never against the row's own
+payload), and any row whose version is not the published one dropped. `search`
+pushes the context's filter into the store as a pre-filter and over-fetches until
+K rows survive; only that authorized pool reaches the reranker. `graph_search`
+authorizes its summary at the `GraphSummary` boundary with a guard that has no
+ownership index (a summary is not a registry row; its tenant comes from the
+provenance of its entities).
+
+The corpus is published for two tenants: `contoso-demo` owns all of it, and
+`fabrikam` owns its own `hr-vacation` document with the **same id**. The demo
+subject's `get_chunk("hr-vacation#0")` always returns the `contoso-demo` row.
+
+The HTTP host (`samples/Ch18_McpHttpServer`) builds the scope from the bearer
+token instead (`ClaimsRetrievalScopeFactory`) and reads the durable registry.
 
 > **stdio gotcha:** stdout is the JSON-RPC wire. All logging goes to **stderr**
 > (`LogToStandardErrorThreshold = LogLevel.Trace`). A stray `Console.WriteLine`
