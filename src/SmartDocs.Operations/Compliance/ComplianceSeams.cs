@@ -42,18 +42,24 @@ public sealed class InMemoryAuditRecordStore : IAuditRecordStore
     public const string RedactedText = "[redacted]";
 
     /// <summary>
-    /// Redact every row recorded for <paramref name="userId"/>: query, response and
-    /// citation claim text become <see cref="RedactedText"/> and the user id is
-    /// cleared. Timestamps, retrieved chunk ids, citation targets and scores stay.
+    /// Redact every row about <paramref name="subjectId"/>: a row whose
+    /// <see cref="AuditEntry.SubjectId"/> (the GDPR data subject) or
+    /// <see cref="AuditEntry.UserId"/> (the authenticated principal, who is the data
+    /// subject of their own questions) is that id. Query, response and citation claim
+    /// text become <see cref="RedactedText"/>, both ids are cleared, and the query,
+    /// response and prompt hashes are dropped (a hash of a short query can be guessed
+    /// back). Timestamps, tenant, retrieved chunk ids, the evidence identity
+    /// (<see cref="AuditEntry.RetrievedEvidence"/>: ids, versions and chunk-text hashes),
+    /// citation targets and scores stay as the minimal record of system behaviour.
     /// Returns the number of rows redacted; a second call returns 0.
     /// </summary>
-    public int RedactSubject(string userId)
+    public int RedactSubject(string subjectId)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(subjectId);
         var redacted = 0;
         foreach (var (queryId, entry) in _rows)
         {
-            if (!string.Equals(entry.UserId, userId, StringComparison.Ordinal))
+            if (!IsAbout(entry, subjectId))
             {
                 continue;
             }
@@ -63,6 +69,10 @@ public sealed class InMemoryAuditRecordStore : IAuditRecordStore
                 Response = RedactedText,
                 Citations = [.. entry.Citations.Select(c => c with { ClaimText = RedactedText })],
                 UserId = null,
+                SubjectId = null,
+                QuerySha256 = null,
+                ResponseSha256 = null,
+                PromptSha256 = null,
             };
             if (_rows.TryUpdate(queryId, scrubbed, entry))
             {
@@ -72,12 +82,16 @@ public sealed class InMemoryAuditRecordStore : IAuditRecordStore
         return redacted;
     }
 
-    /// <summary>Count the rows still attributed to <paramref name="userId"/>.</summary>
-    public int CountForSubject(string userId)
+    /// <summary>Count the rows still about <paramref name="subjectId"/> (as data subject or as principal).</summary>
+    public int CountForSubject(string subjectId)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
-        return _rows.Values.Count(e => string.Equals(e.UserId, userId, StringComparison.Ordinal));
+        ArgumentException.ThrowIfNullOrWhiteSpace(subjectId);
+        return _rows.Values.Count(e => IsAbout(e, subjectId));
     }
+
+    private static bool IsAbout(AuditEntry entry, string subjectId) =>
+        string.Equals(entry.UserId, subjectId, StringComparison.Ordinal) ||
+        string.Equals(entry.SubjectId, subjectId, StringComparison.Ordinal);
 
     public Task<AuditEntry?> GetAsync(string queryId, CancellationToken cancellationToken = default)
     {

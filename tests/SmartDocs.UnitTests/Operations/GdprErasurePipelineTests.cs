@@ -325,6 +325,44 @@ public sealed class GdprErasurePipelineTests
     }
 
     [Fact]
+    public async Task Audit_rows_about_the_data_subject_are_redacted_even_when_someone_else_asked()
+    {
+        // UserId is the authenticated principal (the OIDC sub); SubjectId is the GDPR data
+        // subject the request concerned. An HR agent's question about alice is alice's data.
+        var audit = new InMemoryAuditRecordStore();
+        var chunk = Chunk("usr-alice", "usr-alice#0", "Alice requested a standing desk.");
+        var evidence = chunk.ToEvidence();
+        audit.Put("q-7", new AuditEntry(Received, "What did alice request?", [chunk.ChunkId], "A standing desk.", [], 0.9, "hr-agent-9",
+            QueryId: "q-7", TenantId: "tenant-a", SubjectId: "usr-alice",
+            QuerySha256: CitationEvidence.Sha256("What did alice request?"),
+            ResponseSha256: CitationEvidence.Sha256("A standing desk."),
+            PromptSha256: new string('c', 64),
+            RetrievedChunkSha256: [evidence.ContentSha256],
+            RetrievedEvidence: [evidence]));
+        audit.Put("q-8", new AuditEntry(Received, "Vacation days?", ["hr-001#0"], "25.", [], 0.9, "hr-agent-9", SubjectId: "usr-bob"));
+        var store = new AuditLogRedactionStore(audit);
+
+        Assert.Equal(1, await store.CountRemainingAsync("usr-alice"));
+        Assert.Equal(1, await store.EraseAsync("usr-alice"));
+        Assert.Equal(0, await store.CountRemainingAsync("usr-alice"));
+        Assert.Equal(0, await store.EraseAsync("usr-alice"));
+
+        var redacted = (await audit.GetAsync("q-7"))!;
+        Assert.Equal(InMemoryAuditRecordStore.RedactedText, redacted.Query);
+        Assert.Equal(InMemoryAuditRecordStore.RedactedText, redacted.Response);
+        Assert.Null(redacted.SubjectId);
+        Assert.Null(redacted.UserId);
+        // Hashes of the redacted text would let a short query be guessed back.
+        Assert.Null(redacted.QuerySha256);
+        Assert.Null(redacted.ResponseSha256);
+        Assert.Null(redacted.PromptSha256);
+        // The evidence identity (ids and chunk hashes) is the minimal record of behaviour; it stays.
+        Assert.Equal([evidence], redacted.RetrievedEvidence);
+        Assert.Equal("tenant-a", redacted.TenantId);
+        Assert.Equal("usr-bob", (await audit.GetAsync("q-8"))!.SubjectId);
+    }
+
+    [Fact]
     public async Task Erasure_audit_entry_holds_no_erased_content_or_store_keys()
     {
         var store = new InMemoryVectorStore();
