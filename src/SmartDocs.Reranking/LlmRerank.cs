@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using SmartDocs.Core.Documents;
+using SmartDocs.Reranking.Authorization;
 
 namespace SmartDocs.Reranking;
 
@@ -11,8 +12,13 @@ namespace SmartDocs.Reranking;
 /// reachable. For a genuine self-hosted cross-encoder, see
 /// <see cref="OnnxCrossEncoderReranker"/> backed by an
 /// <see cref="ICrossEncoderModel"/> (Ch 9, ONNX adapter).
+/// <para>
+/// Every candidate text goes to the chat model, which is usually hosted, so the class is
+/// an <see cref="IExternalReranker"/>: <see cref="RerankingMiddleware"/> authorizes the
+/// candidates before they are sent when a disclosure guard is composed.
+/// </para>
 /// </summary>
-public sealed class LlmRerank : IReranker
+public sealed class LlmRerank : IExternalReranker
 {
     private readonly IChatClient _chat;
 

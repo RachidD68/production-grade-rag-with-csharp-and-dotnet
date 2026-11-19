@@ -1,5 +1,7 @@
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
+using SmartDocs.Reranking.Authorization;
 
 namespace SmartDocs.Reranking;
 
@@ -20,9 +22,17 @@ namespace SmartDocs.Reranking;
 /// Contract: the middleware reranks once per <see cref="RetrieveAsync"/> call.
 /// Do not stack it, and do not rerank its output again with the same
 /// <see cref="IReranker"/>; <c>AddSmartDocsReranking()</c> refuses to wrap an
-/// existing <see cref="RerankingMiddleware"/>. The candidates go to the reranker
-/// unchanged, so the inner retriever must already enforce the caller's
-/// authorization (a store-side pre-filter) when the reranker is a hosted service.
+/// existing <see cref="RerankingMiddleware"/>.
+/// </para>
+/// <para>
+/// Authorization: when a <see cref="IDisclosureGuard"/> and an
+/// <see cref="IRetrievalContextAccessor"/> are supplied and the reranker implements
+/// <see cref="IExternalReranker"/> (candidate text leaves the process: Cohere, an LLM
+/// judge), the reranker is wrapped in an <see cref="AuthorizingReranker"/>, so the
+/// candidates cross the <see cref="DisclosureBoundary.ExternalReranker"/> guard first.
+/// An in-process reranker (ONNX) receives the inner retriever's already-authorized list
+/// unguarded. Without a guard the candidates go to the reranker unchanged, and the inner
+/// retriever must already enforce the caller's authorization.
 /// </para>
 /// </summary>
 public sealed class RerankingMiddleware : IRetriever
@@ -41,14 +51,33 @@ public sealed class RerankingMiddleware : IRetriever
     /// </summary>
     public double MinScore { get; }
 
-    public RerankingMiddleware(IRetriever inner, IReranker reranker, int candidateCount = 20, double minScore = 0.0)
+    /// <summary>Create the middleware.</summary>
+    /// <param name="inner">The retriever whose candidates are reranked.</param>
+    /// <param name="reranker">The reranker.</param>
+    /// <param name="candidateCount">How many candidates to pull before reranking.</param>
+    /// <param name="minScore">The relevance floor; <c>0.0</c> disables it.</param>
+    /// <param name="accessor">The ambient context accessor; required with <paramref name="guard"/>.</param>
+    /// <param name="guard">When set, an <see cref="IExternalReranker"/> is wrapped in an <see cref="AuthorizingReranker"/>.</param>
+    public RerankingMiddleware(
+        IRetriever inner,
+        IReranker reranker,
+        int candidateCount = 20,
+        double minScore = 0.0,
+        IRetrievalContextAccessor? accessor = null,
+        IDisclosureGuard? guard = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
         ArgumentNullException.ThrowIfNull(reranker);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(candidateCount);
         ArgumentOutOfRangeException.ThrowIfNegative(minScore);
+        if (guard is not null && accessor is null)
+        {
+            throw new ArgumentNullException(nameof(accessor), "A disclosure guard needs the ambient context accessor.");
+        }
         _inner = inner;
-        _reranker = reranker;
+        _reranker = reranker is IExternalReranker && guard is not null
+            ? new AuthorizingReranker(reranker, accessor!, guard)
+            : reranker;
         CandidateCount = candidateCount;
         MinScore = minScore;
     }

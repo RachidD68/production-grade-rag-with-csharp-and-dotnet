@@ -3,6 +3,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Configuration;
 
 namespace SmartDocs.Reranking.DependencyInjection;
@@ -48,10 +49,14 @@ public static class ServiceCollectionExtensions
     /// <see cref="RerankingMiddleware"/> is not wrapped again.
     /// </para>
     /// <para>
-    /// <strong>Authorize first.</strong> <see cref="RerankingMiddleware"/> passes the
-    /// inner retriever's candidates to the reranker as they are; with a hosted
-    /// reranker (<c>cohere</c>, <c>llm</c> over a hosted model) the inner retriever
-    /// must already apply the caller's security filter as a pre-filter.
+    /// <strong>Authorize first.</strong> When the container holds an
+    /// <see cref="IDisclosureGuard"/> and an <see cref="IRetrievalContextAccessor"/>, a
+    /// hosted reranker (<c>cohere</c>, <c>llm</c>: an
+    /// <see cref="Authorization.IExternalReranker"/>) is wrapped in an
+    /// <see cref="Authorization.AuthorizingReranker"/>, so the candidates cross the
+    /// <c>ExternalReranker</c> boundary before their text leaves the process. Without a
+    /// guard the candidates go to the reranker as they are, and the inner retriever must
+    /// already apply the caller's security filter as a pre-filter.
     /// </para>
     /// </summary>
     /// <param name="services">The DI container being built.</param>
@@ -86,11 +91,14 @@ public static class ServiceCollectionExtensions
             }
 
             var reranking = sp.GetRequiredService<IOptions<SmartDocsOptions>>().Value.Reranking;
+            var guard = sp.GetService<IDisclosureGuard>();
             return new RerankingMiddleware(
                 inner,
                 sp.GetRequiredService<IReranker>(),
                 reranking.CandidateCount,
-                reranking.MinScore);
+                reranking.MinScore,
+                guard is null ? null : sp.GetRequiredService<IRetrievalContextAccessor>(),
+                guard);
         });
 
         return services;

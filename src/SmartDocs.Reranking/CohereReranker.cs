@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SmartDocs.Core.Documents;
+using SmartDocs.Reranking.Authorization;
 
 namespace SmartDocs.Reranking;
 
@@ -13,13 +14,15 @@ namespace SmartDocs.Reranking;
 /// configurable through <see cref="CohereRerankerOptions"/>. Requires
 /// <c>COHERE_API_KEY</c> in the environment OR an explicit constructor argument.
 /// <para>
-/// This is a hosted hop: every candidate text leaves the process. Callers must
-/// authorize the candidates (apply the caller's security filter) before calling
+/// This is a hosted hop: every candidate text leaves the process, so the class is an
+/// <see cref="IExternalReranker"/> and <see cref="RerankingMiddleware"/> puts an
+/// <see cref="AuthorizingReranker"/> in front of it when a disclosure guard is composed.
+/// A caller that uses it directly must authorize the candidates before calling
 /// <see cref="RerankAsync"/>. Relevance scores are model-specific and are not
 /// comparable across model ids or versions; see <see cref="CohereRerankerOptions"/>.
 /// </para>
 /// </summary>
-public sealed class CohereReranker : IReranker
+public sealed class CohereReranker : IExternalReranker
 {
     private static readonly Uri RerankEndpoint = new("https://api.cohere.com/v2/rerank");
     private readonly HttpClient _http;
