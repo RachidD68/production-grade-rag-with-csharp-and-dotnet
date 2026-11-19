@@ -110,6 +110,53 @@ public sealed class EvalCommandTests
     }
 
     [Fact]
+    public async Task Answers_that_state_the_wrong_number_block_the_gate()
+    {
+        // Same retrieval, same sources, same citations: only the quantities are
+        // wrong ("thirty paid vacation days" for twenty). The word-overlap
+        // faithfulness judge cannot see that; the reference-correctness check must.
+        var (code, output, _) = await RunAsync(
+            new EvalOptions { Gate = true, BaselinePath = CommittedBaseline() },
+            OfflineWithGenerator(new WrongNumberGenerator()));
+
+        Assert.Equal(ExitCodes.Block, code);
+        Assert.Contains("GATE: BLOCK — reference correctness regressed", output, StringComparison.Ordinal);
+        Assert.Contains("where the reference states", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("GATE: BLOCK — faithfulness", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Wrong_numbers_are_reported_per_case_as_contradictions()
+    {
+        var real = await EvalHarness.RunAsync(EvalClients.Offline());
+        var wrong = await EvalHarness.RunAsync(OfflineWithGenerator(new WrongNumberGenerator()));
+
+        Assert.Equal(0, real.NumberContradictionCount);
+        Assert.True(wrong.NumberContradictionCount > 0);
+        Assert.All(wrong.Cases.Where(c => !c.NumbersConsistent), c =>
+        {
+            Assert.Equal(0.0, c.Correctness);
+            Assert.True(c.ReferenceF1 > 0);
+            Assert.NotEmpty(c.Contradictions!);
+        });
+        Assert.True(wrong.MeanCorrectness < real.MeanCorrectness);
+    }
+
+    [Fact]
+    public async Task A_schema_2_baseline_without_correctness_is_refused()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("v2.json");
+        await File.WriteAllTextAsync(path,
+            """{ "SchemaVersion": 2, "Generator": "offline-extractive", "Judge": "offline-word-overlap", "K": 5, "CorpusFingerprint": "sha256:x", "Cases": [ { "CaseId": "a", "Hit": true, "ReferenceSupport": 1, "Status": "Answered", "Faithfulness": 1, "CitesGold": true } ] }""");
+
+        var (code, output, _) = await RunAsync(new EvalOptions { Gate = true, BaselinePath = path });
+
+        Assert.Equal(ExitCodes.Invalid, code);
+        Assert.Contains("schema version 2 is not 3", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_reference_answer_check_does_not_depend_on_generation()
     {
         var real = await EvalHarness.RunAsync(EvalClients.Offline());

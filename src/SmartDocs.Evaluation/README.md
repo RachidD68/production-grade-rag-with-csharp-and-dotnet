@@ -24,6 +24,12 @@ dotnet add package SmartDocs.Evaluation
 - `GenerationEvaluator` scores an empty or whitespace answer as unanswered
   (`IsAnswered = false`, faithfulness 0). Report `GenerationEvaluator.AnswerRate`
   next to the faithfulness mean.
+- `ReferenceCorrectness` compares an answer with a reference answer, offline:
+  token F1 after normalization (numbers in digits or words share one token),
+  plus a number-consistency check that scores 0 when the answer states a
+  quantity that contradicts the reference ("thirty days" against "twenty
+  days"). Faithfulness measures support by the sources; correctness measures
+  agreement with the expected answer. Report both.
 
 ## License
 

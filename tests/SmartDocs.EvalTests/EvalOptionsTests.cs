@@ -28,10 +28,11 @@ public sealed class EvalOptionsTests
     public void Thresholds_are_named_after_what_they_compare()
     {
         Assert.True(EvalOptions.TryParse(
-            ["--max-hit-rate-drop", "0.1", "--max-faithfulness-drop", "0.2", "--max-answer-rate-drop", "0.3"],
+            ["--max-hit-rate-drop", "0.1", "--max-faithfulness-drop", "0.2", "--max-answer-rate-drop", "0.3",
+                "--max-correctness-drop", "0.4"],
             out var o, out _));
 
-        Assert.Equal(new GateThresholds(0.1, 0.2, 0.3), o.Thresholds);
+        Assert.Equal(new GateThresholds(0.1, 0.2, 0.3, MaxCorrectnessDrop: 0.4), o.Thresholds);
         Assert.Empty(o.Warnings);
     }
 
@@ -52,6 +53,7 @@ public sealed class EvalOptionsTests
     [InlineData("--max-hit-rate-drop", "lots")]
     [InlineData("--max-hit-rate-drop", "-1")]
     [InlineData("--baseline")]
+    [InlineData("--max-correctness-drop", "-0.1")]
     public void Bad_arguments_are_rejected(params string[] args)
     {
         Assert.False(EvalOptions.TryParse(args, out _, out var error));

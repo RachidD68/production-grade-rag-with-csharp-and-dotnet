@@ -139,14 +139,24 @@ internal static class EvalCommand
             $"  {"faithfulness (answered)",-26} {report.MeanFaithfulnessAnswered.ToString("F3", ic),8}   " +
             $"over {report.AnsweredCount} answered case(s)");
         output.WriteLine($"  {"cites a gold document",-26} {Pct(report.CitesGoldRate)}");
+        var correctnessCi = n == 0 ? new ConfidenceInterval(0, 0)
+            : StatisticalSignificance.BootstrapMean([.. report.Cases.Select(c => c.Correctness)], EvalGate.BootstrapSeed);
+        output.WriteLine(
+            $"  {"correctness (mean)",-26} {report.MeanCorrectness.ToString("F3", ic),8}   " +
+            $"95% CI {EvalGate.Ci(correctnessCi)} (token F1 vs reference, 0 on a contradicting number; unanswered = 0)");
+        output.WriteLine(
+            $"  {"correctness (answered)",-26} {report.MeanCorrectnessAnswered.ToString("F3", ic),8}   " +
+            $"over {report.AnsweredCount} answered case(s)");
+        output.WriteLine($"  {"number contradictions",-26} {report.NumberContradictionCount,8}");
         output.WriteLine();
 
-        output.WriteLine($"  {"case",-27} {"hit",-5} {"ref",5} {"status",-9} {"faith",5} cites-gold");
+        output.WriteLine($"  {"case",-27} {"hit",-5} {"ref",5} {"status",-9} {"faith",5} {"corr",5} {"nums",-5} cites-gold");
         foreach (var c in report.Cases)
         {
             output.WriteLine(
                 $"  {c.CaseId,-27} {(c.Hit ? "yes" : "no"),-5} {c.ReferenceSupport.ToString("F2", ic),5} " +
-                $"{c.Status,-9} {c.Faithfulness.ToString("F2", ic),5} {(c.CitesGold ? "yes" : "no")}");
+                $"{c.Status,-9} {c.Faithfulness.ToString("F2", ic),5} {c.Correctness.ToString("F2", ic),5} " +
+                $"{(c.NumbersConsistent ? "ok" : "WRONG"),-5} {(c.CitesGold ? "yes" : "no")}");
         }
         output.WriteLine();
 

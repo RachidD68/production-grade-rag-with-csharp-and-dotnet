@@ -10,13 +10,17 @@ namespace RagInDotNet.Tools.EvalRunner;
 /// <param name="Status">What the pipeline returned.</param>
 /// <param name="Faithfulness">Generated-answer faithfulness, 0 when unanswered.</param>
 /// <param name="CitesGold">Whether the answer cited a gold document.</param>
+/// <param name="Correctness">Reference correctness of the answer, 0 when unanswered or contradicting a number.</param>
+/// <param name="NumbersConsistent">Whether the answer's numbers agreed with the reference.</param>
 internal sealed record BaselineCase(
     string CaseId,
     bool Hit,
     double ReferenceSupport,
     AnswerStatus Status,
     double Faithfulness,
-    bool CitesGold);
+    bool CitesGold,
+    double Correctness,
+    bool NumbersConsistent);
 
 /// <summary>
 /// A serialisable snapshot of one eval run's per-case outcomes, keyed by case
@@ -34,8 +38,11 @@ internal sealed record EvalBaseline(
     string CorpusFingerprint,
     IReadOnlyList<BaselineCase> Cases)
 {
-    /// <summary>The schema this runner writes. Version 1 (unkeyed per-query lists) is no longer read.</summary>
-    public const int CurrentSchemaVersion = 2;
+    /// <summary>
+    /// The schema this runner writes. Version 1 (unkeyed per-query lists) and
+    /// version 2 (no reference correctness) are no longer read.
+    /// </summary>
+    public const int CurrentSchemaVersion = 3;
 
     public static EvalBaseline FromReport(EvalRunReport report)
     {
@@ -47,7 +54,8 @@ internal sealed record EvalBaseline(
             report.K,
             report.CorpusFingerprint,
             [.. report.Cases.Select(c => new BaselineCase(
-                c.CaseId, c.Hit, c.ReferenceSupport, c.Status, c.Faithfulness, c.CitesGold))]);
+                c.CaseId, c.Hit, c.ReferenceSupport, c.Status, c.Faithfulness, c.CitesGold,
+                c.Correctness, c.NumbersConsistent))]);
     }
 }
 
@@ -64,6 +72,9 @@ internal sealed record EvalReportFile(
     double MeanFaithfulnessAnswered,
     double MeanReferenceSupport,
     double CitesGoldRate,
+    double MeanCorrectness,
+    double MeanCorrectnessAnswered,
+    int NumberContradictionCount,
     IReadOnlyList<CaseResult> Cases)
 {
     public static EvalReportFile FromReport(EvalRunReport r)
@@ -71,7 +82,8 @@ internal sealed record EvalReportFile(
         ArgumentNullException.ThrowIfNull(r);
         return new EvalReportFile(r.Generator, r.Judge, r.K, r.CorpusFingerprint, r.Retrieval,
             r.HitRate, r.AnswerRate, r.MeanFaithfulness, r.MeanFaithfulnessAnswered,
-            r.MeanReferenceSupport, r.CitesGoldRate, r.Cases);
+            r.MeanReferenceSupport, r.CitesGoldRate, r.MeanCorrectness, r.MeanCorrectnessAnswered,
+            r.NumberContradictionCount, r.Cases);
     }
 }
 

@@ -59,6 +59,7 @@ internal sealed record EvalOptions
           --max-hit-rate-drop <x>          tolerated hit-rate@K drop (default 0.02)
           --max-faithfulness-drop <x>      tolerated mean-faithfulness drop (default 0.03)
           --max-answer-rate-drop <x>       tolerated answer-rate drop (default 0)
+          --max-correctness-drop <x>       tolerated mean reference-correctness drop (default 0.03)
           --recall-threshold <x>           deprecated alias of --max-hit-rate-drop
           --faithfulness-threshold <x>     deprecated alias of --max-faithfulness-drop
         Exit codes: 0 pass, 1 gate blocked, 2 invalid arguments or baseline.
@@ -119,6 +120,7 @@ internal sealed record EvalOptions
                 case "--max-faithfulness-drop":
                 case "--faithfulness-threshold":
                 case "--max-answer-rate-drop":
+                case "--max-correctness-drop":
                     if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
                         || number < 0 || double.IsNaN(number))
                     {
@@ -129,6 +131,7 @@ internal sealed record EvalOptions
                     {
                         "--max-hit-rate-drop" or "--recall-threshold" => thresholds with { MaxHitRateDrop = number },
                         "--max-faithfulness-drop" or "--faithfulness-threshold" => thresholds with { MaxFaithfulnessDrop = number },
+                        "--max-correctness-drop" => thresholds with { MaxCorrectnessDrop = number },
                         _ => thresholds with { MaxAnswerRateDrop = number },
                     };
                     if (arg == "--recall-threshold")
@@ -152,7 +155,8 @@ internal sealed record EvalOptions
 
     private static bool IsKnownValueOption(string arg) => arg is "--generator" or "--judge" or "--config"
         or "--baseline" or "--write-baseline" or "--report" or "--max-hit-rate-drop" or "--recall-threshold"
-        or "--max-faithfulness-drop" or "--faithfulness-threshold" or "--max-answer-rate-drop";
+        or "--max-faithfulness-drop" or "--faithfulness-threshold" or "--max-answer-rate-drop"
+        or "--max-correctness-drop";
 
     private static bool TryParseKind(string value, out ClientKind kind)
     {

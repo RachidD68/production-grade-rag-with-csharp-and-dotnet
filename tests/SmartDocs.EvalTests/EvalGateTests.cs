@@ -143,6 +143,37 @@ public sealed class EvalGateTests
     }
 
     [Fact]
+    public void A_paired_correctness_regression_blocks_even_when_faithfulness_holds()
+    {
+        // Every answer stays answered and "faithful"; half of them now state a wrong number.
+        var baseline = EvalBaseline.FromReport(Report(Cases(20, i => Case($"c{i}", correctness: 0.8))));
+        var current = Report(Cases(20, i => Case($"c{i}", correctness: i % 2 == 0 ? 0.0 : 0.8)));
+
+        Assert.Equal(ExitCodes.Block, Compare(baseline, current, Lenient with { MaxCorrectnessDrop = 1 }, out var output));
+        Assert.Contains("reference correctness regressed and the paired delta's CI lies below zero", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("faithfulness regressed", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_correctness_drop_beyond_the_tolerance_blocks()
+    {
+        var baseline = EvalBaseline.FromReport(Report(Cases(12, i => Case($"c{i}", correctness: 0.8))));
+        var current = Report(Cases(12, i => Case($"c{i}", correctness: i == 0 ? 0.0 : 0.8)));
+
+        Assert.Equal(ExitCodes.Block, Compare(baseline, current, null, out var output));
+        Assert.Contains("reference correctness dropped beyond --max-correctness-drop", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_correctness_gain_does_not_block()
+    {
+        var baseline = EvalBaseline.FromReport(Report(Cases(20, i => Case($"c{i}", correctness: 0.5))));
+        var current = Report(Cases(20, i => Case($"c{i}", correctness: 0.9)));
+
+        Assert.Equal(ExitCodes.Pass, Compare(baseline, current, null, out _));
+    }
+
+    [Fact]
     public void Losing_one_answer_blocks_under_the_default_answer_rate_tolerance()
     {
         var baseline = EvalBaseline.FromReport(Report(Cases(12, i => Case($"c{i}"))));

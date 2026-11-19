@@ -25,11 +25,13 @@ internal static class ExitCodes
 /// <param name="MaxFaithfulnessDrop">Tolerated drop in mean generated-answer faithfulness (unanswered = 0).</param>
 /// <param name="MaxAnswerRateDrop">Tolerated drop in answer rate.</param>
 /// <param name="Alpha">Significance level for McNemar's test on hit and answer flips.</param>
+/// <param name="MaxCorrectnessDrop">Tolerated drop in mean reference correctness (unanswered = 0).</param>
 internal sealed record GateThresholds(
     double MaxHitRateDrop = 0.02,
     double MaxFaithfulnessDrop = 0.03,
     double MaxAnswerRateDrop = 0.0,
-    double Alpha = 0.05);
+    double Alpha = 0.05,
+    double MaxCorrectnessDrop = 0.03);
 
 /// <summary>
 /// Compares a run against a baseline, case by case, and decides whether to block.
@@ -41,9 +43,10 @@ internal sealed record GateThresholds(
 /// <para>It blocks (<see cref="ExitCodes.Block"/>) when any of these holds:</para>
 /// <list type="bullet">
 ///   <item>the paired bootstrap CI of the per-case faithfulness delta lies entirely below zero;</item>
+///   <item>the paired bootstrap CI of the per-case reference-correctness delta lies entirely below zero;</item>
 ///   <item>McNemar's test on retrieval-hit flips is significant and regressions outnumber fixes;</item>
 ///   <item>McNemar's test on answered/unanswered flips is significant and regressions outnumber fixes;</item>
-///   <item>a drop in hit-rate, faithfulness or answer rate exceeds its <see cref="GateThresholds"/> tolerance.</item>
+///   <item>a drop in hit-rate, faithfulness, correctness or answer rate exceeds its <see cref="GateThresholds"/> tolerance.</item>
 /// </list>
 /// </remarks>
 internal static class EvalGate
@@ -70,6 +73,8 @@ internal static class EvalGate
 
         var faithfulness = StatisticalSignificance.PairedBootstrapDelta(
             [.. paired.Select(p => p.Base.Faithfulness)], [.. paired.Select(p => p.Cur.Faithfulness)], BootstrapSeed);
+        var correctness = StatisticalSignificance.PairedBootstrapDelta(
+            [.. paired.Select(p => p.Base.Correctness)], [.. paired.Select(p => p.Cur.Correctness)], BootstrapSeed);
         var hitFlips = StatisticalSignificance.McNemar(
             [.. paired.Select(p => p.Base.Hit)], [.. paired.Select(p => p.Cur.Hit)]);
         var answerFlips = StatisticalSignificance.McNemar(
@@ -79,18 +84,26 @@ internal static class EvalGate
         output.WriteLine($"Faithfulness delta (candidate - baseline): {Signed(faithfulness.Delta)}  " +
                          $"95% CI {Ci(faithfulness.Interval)} " +
                          $"({(faithfulness.IsSignificant ? "excludes zero — significant" : "straddles zero — within noise")})");
+        output.WriteLine($"Correctness delta (candidate - baseline):  {Signed(correctness.Delta)}  " +
+                         $"95% CI {Ci(correctness.Interval)} " +
+                         $"({(correctness.IsSignificant ? "excludes zero — significant" : "straddles zero — within noise")})");
         output.WriteLine($"Retrieval hit flips (McNemar): {Flips(hitFlips, thresholds.Alpha)}");
         output.WriteLine($"Answered flips (McNemar):      {Flips(answerFlips, thresholds.Alpha)}");
 
         var changed = paired.Where(p => p.Base.Hit != p.Cur.Hit
                                         || p.Base.Status != p.Cur.Status
-                                        || Math.Abs(p.Base.Faithfulness - p.Cur.Faithfulness) > 1e-9).ToList();
+                                        || Math.Abs(p.Base.Faithfulness - p.Cur.Faithfulness) > 1e-9
+                                        || Math.Abs(p.Base.Correctness - p.Cur.Correctness) > 1e-9).ToList();
         foreach (var (b, c) in changed)
         {
             output.WriteLine(
                 $"  changed {c.CaseId}: hit {b.Hit}->{c.Hit}, status {b.Status}->{c.Status}, " +
-                $"faithfulness {b.Faithfulness.ToString("F3", CultureInfo.InvariantCulture)}->" +
-                $"{c.Faithfulness.ToString("F3", CultureInfo.InvariantCulture)}");
+                $"faithfulness {Fixed(b.Faithfulness)}->{Fixed(c.Faithfulness)}, " +
+                $"correctness {Fixed(b.Correctness)}->{Fixed(c.Correctness)}");
+            foreach (var contradiction in c.Contradictions ?? [])
+            {
+                output.WriteLine($"    {contradiction}");
+            }
         }
 
         double baselineHitRate = Rate(baseline.Cases.Count(c => c.Hit), baseline.Cases.Count);
@@ -98,10 +111,12 @@ internal static class EvalGate
         double baselineFaithfulness = baseline.Cases.Average(c => c.Faithfulness);
         double hitRateDrop = baselineHitRate - current.HitRate;
         double faithfulnessDrop = baselineFaithfulness - current.MeanFaithfulness;
+        double correctnessDrop = baseline.Cases.Average(c => c.Correctness) - current.MeanCorrectness;
         double answerRateDrop = baselineAnswerRate - current.AnswerRate;
         output.WriteLine(
             $"Drops: hit-rate {Signed(hitRateDrop)} (max {Fixed(thresholds.MaxHitRateDrop)}), " +
             $"faithfulness {Signed(faithfulnessDrop)} (max {Fixed(thresholds.MaxFaithfulnessDrop)}), " +
+            $"correctness {Signed(correctnessDrop)} (max {Fixed(thresholds.MaxCorrectnessDrop)}), " +
             $"answer-rate {Signed(answerRateDrop)} (max {Fixed(thresholds.MaxAnswerRateDrop)})");
         output.WriteLine();
 
@@ -109,6 +124,10 @@ internal static class EvalGate
         if (faithfulness.IsSignificantRegression)
         {
             blocks.Add("faithfulness regressed and the paired delta's CI lies below zero");
+        }
+        if (correctness.IsSignificantRegression)
+        {
+            blocks.Add("reference correctness regressed and the paired delta's CI lies below zero");
         }
         if (IsSignificantRegression(hitFlips, thresholds.Alpha))
         {
@@ -125,6 +144,10 @@ internal static class EvalGate
         if (faithfulnessDrop > thresholds.MaxFaithfulnessDrop + 1e-12)
         {
             blocks.Add("faithfulness dropped beyond --max-faithfulness-drop");
+        }
+        if (correctnessDrop > thresholds.MaxCorrectnessDrop + 1e-12)
+        {
+            blocks.Add("reference correctness dropped beyond --max-correctness-drop");
         }
         if (answerRateDrop > thresholds.MaxAnswerRateDrop + 1e-12)
         {

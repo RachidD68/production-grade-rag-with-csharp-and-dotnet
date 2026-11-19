@@ -58,6 +58,14 @@ internal sealed record EvalClients(IChatClient Generator, string GeneratorName, 
 /// <param name="PartiallySupportedClaims">Judge verdicts for the generated answer.</param>
 /// <param name="NotSupportedClaims">Judge verdicts for the generated answer.</param>
 /// <param name="CitesGold">Whether the answer cites at least one source from a gold document.</param>
+/// <param name="Correctness">
+/// Reference correctness of the generated answer (<see cref="ReferenceCorrectness"/>):
+/// token F1 against the case's reference answer, or 0 when a stated number
+/// contradicts the reference; 0 unless <paramref name="Status"/> is Answered.
+/// </param>
+/// <param name="ReferenceF1">Token F1 of the answer against the reference answer, before the number check.</param>
+/// <param name="NumbersConsistent">Whether every number the answer states agrees with the reference.</param>
+/// <param name="Contradictions">The contradicting numbers, one line each (empty when consistent).</param>
 /// <param name="Error">The exception message when <paramref name="Status"/> is Failed.</param>
 internal sealed record CaseResult(
     string CaseId,
@@ -72,6 +80,10 @@ internal sealed record CaseResult(
     int PartiallySupportedClaims,
     int NotSupportedClaims,
     bool CitesGold,
+    double Correctness = 0,
+    double ReferenceF1 = 0,
+    bool NumbersConsistent = true,
+    IReadOnlyList<string>? Contradictions = null,
     string? Error = null)
 {
     /// <summary><see langword="true"/> when <see cref="Status"/> is <see cref="AnswerStatus.Answered"/>.</summary>
@@ -108,6 +120,16 @@ internal sealed record EvalRunReport(
     public double MeanFaithfulnessAnswered =>
         AnsweredCount == 0 ? 0 : Cases.Where(c => c.Answered).Average(c => c.Faithfulness);
 
+    /// <summary>Mean reference correctness over all cases, an unanswered case counting 0 — gated like faithfulness.</summary>
+    public double MeanCorrectness => Cases.Count == 0 ? 0 : Cases.Average(c => c.Correctness);
+
+    /// <summary>Mean reference correctness over answered cases only (0 when none were answered).</summary>
+    public double MeanCorrectnessAnswered =>
+        AnsweredCount == 0 ? 0 : Cases.Where(c => c.Answered).Average(c => c.Correctness);
+
+    /// <summary>Answered cases whose answer states a number that contradicts the reference.</summary>
+    public int NumberContradictionCount => Cases.Count(c => c.Answered && !c.NumbersConsistent);
+
     private double Rate(int count) => Cases.Count == 0 ? 0 : (double)count / Cases.Count;
 }
 
@@ -118,8 +140,9 @@ internal sealed record EvalRunReport(
 ///   the hand-written reference answer against the retrieved passages. This
 ///   checks the eval harness and retrieval coverage; no generation happens.</item>
 ///   <item><b>Real answers</b>: question → retrieval → prompt → generation through
-///   <see cref="RagPipeline"/>, then grade the generated answer against the sources
-///   the pipeline used.</item>
+///   <see cref="RagPipeline"/>, then grade the generated answer for faithfulness
+///   against the sources the pipeline used, and for correctness against the
+///   case's reference answer (<see cref="ReferenceCorrectness"/>).</item>
 /// </list>
 /// Retrieval is the offline bag-of-words dense retriever over an in-memory store,
 /// so the retrieval half is deterministic whatever generator is used.
@@ -219,11 +242,12 @@ internal static class EvalHarness
         var citesGold = TextTokens.CitedSources(response.Answer)
             .Where(n => n >= 1 && n <= response.Sources.Count)
             .Any(n => c.Gold.ExpectedDocumentIds.Contains(response.Sources[n - 1].Chunk.DocumentId));
+        var correctness = ReferenceCorrectness.Assess(response.Answer, c.ReferenceAnswer);
 
         return new CaseResult(c.Id, c.Gold.Query, hit, referenceSupport, status,
             response.Answer, sourceIds, assessment.FaithfulnessScore,
             assessment.SupportedClaims, assessment.PartiallySupportedClaims, assessment.NotSupportedClaims,
-            citesGold);
+            citesGold, correctness.Score, correctness.TokenF1, correctness.NumbersConsistent, correctness.Contradictions);
     }
 
     /// <summary>Classify a pipeline answer as answered, abstained or empty.</summary>

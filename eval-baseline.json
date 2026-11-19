@@ -1,5 +1,5 @@
 {
-  "SchemaVersion": 2,
+  "SchemaVersion": 3,
   "Generator": "offline-extractive",
   "Judge": "offline-word-overlap",
   "K": 5,
@@ -11,7 +11,9 @@
       "ReferenceSupport": 1,
       "Status": "Answered",
       "Faithfulness": 1,
-      "CitesGold": true
+      "CitesGold": true,
+      "Correctness": 0.6923076923076924,
+      "NumbersConsistent": true
     },
     {
       "CaseId": "vacation-days-per-year",
@@ -19,7 +21,9 @@
       "ReferenceSupport": 1,
       "Status": "Answered",
       "Faithfulness": 1,
-      "CitesGold": true
+      "CitesGold": true,
+      "Correctness": 0.7999999999999999,
+      "NumbersConsistent": true
     },
     {
       "CaseId": "sick-note-threshold",
@@ -27,7 +31,9 @@
       "ReferenceSupport": 1,
       "Status": "Answered",
       "Faithfulness": 1,
-      "CitesGold": true
+      "CitesGold": true,
+      "Correctness": 0.2222222222222222,
+      "NumbersConsistent": true
     },
     {
       "CaseId": "parental-leave-length",
@@ -35,7 +41,9 @@
       "ReferenceSupport": 1,
       "Status": "Answered",
       "Faithfulness": 1,
-      "CitesGold": true
+      "CitesGold": true,
+      "Correctness": 0.7826086956521738,
+      "NumbersConsistent": true
     },
     {
       "CaseId": "home-office-stipend",
@@ -43,7 +51,9 @@
       "ReferenceSupport": 1,
       "Status": "Answered",
       "Faithfulness": 1,
-      "CitesGold": true
+      "CitesGold": true,
+      "Correctness": 0.9411764705882353,
+      "NumbersConsistent": true
     },
     {
       "CaseId": "certification-exam-budget",
@@ -51,7 +61,9 @@
       "ReferenceSupport": 0.5,
       "Status": "Abstained",
       "Faithfulness": 0,
-      "CitesGold": false
+      "CitesGold": false,
+      "Correctness": 0,
+      "NumbersConsistent": true
     },
     {
       "CaseId": "referral-bonus",
@@ -59,7 +71,9 @@
       "ReferenceSupport": 1,
       "Status": "Answered",
       "Faithfulness": 1,
-      "CitesGold": true
+      "CitesGold": true,
+      "Correctness": 0.9411764705882353,
+      "NumbersConsistent": true
     },
     {
       "CaseId": "report-harassment",
@@ -67,7 +81,9 @@
       "ReferenceSupport": 1,
       "Status": "Answered",
       "Faithfulness": 1,
-      "CitesGold": true
+      "CitesGold": true,
+      "Correctness": 0.125,
+      "NumbersConsistent": true
     },
     {
       "CaseId": "travel-meal-limit",
@@ -75,7 +91,9 @@
       "ReferenceSupport": 1,
       "Status": "Answered",
       "Faithfulness": 1,
-      "CitesGold": true
+      "CitesGold": true,
+      "Correctness": 0.8000000000000002,
+      "NumbersConsistent": true
     },
     {
       "CaseId": "payroll-date",
@@ -83,7 +101,9 @@
       "ReferenceSupport": 1,
       "Status": "Answered",
       "Faithfulness": 1,
-      "CitesGold": true
+      "CitesGold": true,
+      "Correctness": 0.8695652173913044,
+      "NumbersConsistent": true
     },
     {
       "CaseId": "internal-service-access",
@@ -91,7 +111,9 @@
       "ReferenceSupport": 1,
       "Status": "Answered",
       "Faithfulness": 1,
-      "CitesGold": true
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true
     },
     {
       "CaseId": "records-retention",
@@ -99,7 +121,9 @@
       "ReferenceSupport": 1,
       "Status": "Answered",
       "Faithfulness": 1,
-      "CitesGold": true
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true
     }
   ]
 }

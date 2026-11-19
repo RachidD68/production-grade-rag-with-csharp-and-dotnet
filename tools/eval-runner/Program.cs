@@ -8,9 +8,10 @@
 //      generation happens; the number tracks retrieval coverage.
 //   2. Real answers: question -> retrieval -> prompt -> generation through the
 //      SmartDocs RagPipeline, then grade the GENERATED answer against the sources
-//      the pipeline used. Reports answer rate (empty answers, refusals and errors
-//      count as unanswered), faithfulness, and whether the answer cites a gold
-//      document.
+//      the pipeline used, and for correctness against the case's reference
+//      answer (token F1 plus a number-consistency check). Reports answer rate
+//      (empty answers, refusals and errors count as unanswered), faithfulness,
+//      correctness, and whether the answer cites a gold document.
 //
 // Retrieval is always the offline bag-of-words dense retriever. The generator and
 // the faithfulness judge are selectable:
