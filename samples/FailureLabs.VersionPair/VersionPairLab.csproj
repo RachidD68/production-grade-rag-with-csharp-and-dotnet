@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Failure lab "openai-meai-version-pair" (Chapter 28): an app that compiles but
+    fails at run time. This project is NOT in RAG-in-DotNet.slnx, because the
+    solution must always build and run, and one of its two states cannot. The
+    LabVariant property (Broken or Fixed) selects the state; README.md has the
+    commands.
+
+    The two states are two pin sets. Fixed uses the central pins. Broken overrides
+    Microsoft.Extensions.AI.OpenAI to an older release that still references a
+    type the central OpenAI pin no longer ships. Both restore from the same feed;
+    the project builds in both states, and only Broken fails when it runs.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>SmartDocs.FailureLabs.VersionPair</RootNamespace>
+    <AssemblyName>VersionPairLab</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Each state has its own obj/ and bin/ (Directory.Build.props). Keep the
+         other state's generated sources out of this compilation. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="OpenAI" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(LabVariant)' == 'Broken'">
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" VersionOverride="10.10.0" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(LabVariant)' != 'Broken'">
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
+  </ItemGroup>
+
+</Project>

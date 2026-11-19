@@ -1,0 +1,19 @@
+<Project>
+
+  <!-- Inherit the sample defaults (and through them the solution-wide ones). -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <!--
+    The two pin sets restore to different package graphs. Each one gets its own
+    obj/ and bin/ folder, so running Broken and then Fixed never reuses the other
+    set's project.assets.json or binaries. These two properties must be set
+    before Microsoft.Common.props, which is why they live here and not in the
+    project file.
+  -->
+  <PropertyGroup>
+    <LabVariant Condition="'$(LabVariant)' == ''">Fixed</LabVariant>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)obj\$(LabVariant)\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)bin\$(LabVariant)\</BaseOutputPath>
+  </PropertyGroup>
+
+</Project>
