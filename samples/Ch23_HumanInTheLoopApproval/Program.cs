@@ -1,180 +1,117 @@
-// Ch 23 — Human-in-the-loop tool approval (MAF 1.20.0)
+// Ch 23 — Human-in-the-loop tool approval as testable permissions.
 //
-// Demonstrates the Microsoft Agent Framework human-in-the-loop approval flow for
-// a *state-changing* tool. Two tools are exposed:
-//   • get_document   — a benign read; auto-approved.
-//   • delete_document — a destructive write; wrapped in ApprovalRequiredAIFunction
-//                       so the agent pauses and asks a human before running it.
+// Three document tools, one permission table (SmartDocs.Agents.Approvals):
+//   • read_document   — ToolRisk.ReadOnly:    runs without approval.
+//   • tag_document    — ToolRisk.Write:       auto-approved for the 'editors' group,
+//                                             a person approves it for anyone else.
+//   • delete_document — ToolRisk.Destructive: a person approves every call.
 //
-// API note (verified against the installed assemblies):
-//   The approval surface lives in Microsoft.Extensions.AI, NOT in
-//   Microsoft.Agents.AI:
-//     - Microsoft.Extensions.AI.ApprovalRequiredAIFunction wraps any AIFunction.
-//     - The agent surfaces a Microsoft.Extensions.AI.ToolApprovalRequestContent
-//       (carrying the FunctionCallContent) inside AgentResponse.Messages.
-//     - The host calls request.CreateResponse(approved, reason) to get a
-//       ToolApprovalResponseContent, then feeds it back into the next RunAsync.
-//   The chapter prose calls this "ToolApprovalAgent / FunctionApprovalRequest";
-//   the shipped 1.10.0 types are the ApprovalRequired* / ToolApproval* names
-//   used below.
+// Composition (DocOps.cs):
+//   new ChatClientAgent(model, tools: policy.Apply(tools))      // Write/Destructive → ApprovalRequiredAIFunction
+//       .AsBuilder()
+//       .UseToolApproval(policy.CreateApprovalOptions())         // MAF ToolApprovalAgent + the policy's rule
+//       .UseRetrievalToolGuard()
+//       .Build();
 //
-// Runs fully offline with a stub IChatClient — no model or network. Exit 0.
+// The caller's RetrievalContext rides on AgentRunOptions (RetrievalContextRunOptions.With);
+// the policy's auto-approval rule reads its groups from ToolAutoApprovalRuleContext.RunOptions.
+// The agent surfaces a ToolApprovalRequestContent; the host answers with
+// request.CreateResponse(approved, reason) on the same session.
+//
+// The run checks its own outcome (which tools ran, how often) and exits 1 on a mismatch.
+// Runs fully offline with a scripted IChatClient — no model or network.
 //
 // Run: dotnet run --project samples/Ch23_HumanInTheLoopApproval
 
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using RagInDotNet.Samples.Ch23_HumanInTheLoopApproval;
 
-// Both tools are approval-gated here so the demo shows the human APPROVING the
-// benign read and DENYING the destructive delete. In production you would gate
-// only state-changing tools; the read could run un-gated.
-var getDocument = new ApprovalRequiredAIFunction(
-    AIFunctionFactory.Create(
-        (string documentId) => $"Document '{documentId}': Q3 financial summary (read-only).",
-        name: "get_document",
-        description: "Reads a document by id. Safe, read-only."));
+var docOps = new DocOps(new ScriptedToolCallChatClient());
+var agent = docOps.Agent;
+var failures = new List<string>();
 
-// The destructive tool is wrapped so the framework requires explicit approval
-// before it is ever invoked.
-var deleteDocument = new ApprovalRequiredAIFunction(
-    AIFunctionFactory.Create(
-        (string documentId) => $"Document '{documentId}' permanently deleted.",
-        name: "delete_document",
-        description: "Permanently deletes a document by id. State-changing and irreversible."));
+var editor = DocOps.OptionsFor("alice", DocOps.EditorsGroup);
+var reader = DocOps.OptionsFor("bob", "readers");
 
-var chat = new ScriptedToolCallChatClient();
-
-var agent = new ChatClientAgent(
-    chatClient: chat,
-    name: "DocOpsAgent",
-    description: "Performs document operations with human approval for destructive actions.",
-    instructions: "Use get_document to read and delete_document to delete. Always confirm deletes with a human.",
-    tools: [getDocument, deleteDocument]);
-
-Console.WriteLine("Human-in-the-loop tool approval demo (offline).");
+Console.WriteLine("=== Ch23: Human-in-the-loop tool approval (ToolApprovalAgent + ToolPermissionPolicy, offline) ===");
 Console.WriteLine();
 
-// Turn 1: a benign READ — the console auto-approves any approval request.
-await RunWithApprovalAsync(
-    agent, chat, ScriptedToolCallChatClient.ReadInstruction,
-    "Read document fin-q3.", autoApprove: true);
+// 1. A read-only tool runs straight through.
+await TurnAsync("1. alice (editors) reads", "Read document fin-q3.", editor, expectedRequests: 0, approve: null);
 
+// 2. A write tool is auto-approved for a granted group: no prompt.
+await TurnAsync("2. alice (editors) tags", "Tag document fin-q3.", editor, expectedRequests: 0, approve: null);
+
+// 3. The same write tool asks a person when the caller is not in the group.
+await TurnAsync("3. bob (readers) tags", "Tag document fin-q3.", reader, expectedRequests: 1, approve: true);
+
+// 4. A destructive tool always asks, even for an editor; the person denies it.
+await TurnAsync("4. alice (editors) deletes", "Delete document fin-q3.", editor, expectedRequests: 1, approve: false);
+
+// 5. A stuck approval: the request is ignored and a new message is sent. The
+//    framework rejects the pending call; it never runs.
+Console.WriteLine("5. alice (editors) deletes, then ignores the approval request");
+var stuck = await agent.CreateSessionAsync();
+var pending = await agent.RunAsync("Delete document fin-q3.", stuck, editor);
+Console.WriteLine($"   approval requests: {DocOps.PendingApprovals(pending).Count} (left unanswered)");
+var next = await agent.RunAsync("What changed today?", stuck, editor);
+Console.WriteLine($"   next message answered: {next.Text}");
 Console.WriteLine();
 
-// Turn 2: a destructive DELETE — the console DENIES the approval request.
-await RunWithApprovalAsync(
-    agent, chat, ScriptedToolCallChatClient.DeleteInstruction,
-    "Delete document fin-q3.", autoApprove: false);
+Console.WriteLine("Tool executions:");
+foreach (var (tool, count) in docOps.Executions)
+{
+    Console.WriteLine($"   {tool,-16} {count}");
+}
+Check(docOps.Executions[DocOps.ReadTool] == 1, "read_document should run once");
+Check(docOps.Executions[DocOps.TagTool] == 2, "tag_document should run twice (auto-approved, then approved by a person)");
+Check(docOps.Executions[DocOps.DeleteTool] == 0, "delete_document should never run (denied, then left unanswered)");
 
 Console.WriteLine();
-Console.WriteLine("Done.");
+if (failures.Count > 0)
+{
+    Console.WriteLine("FAILED:");
+    failures.ForEach(f => Console.WriteLine($"   {f}"));
+    return 1;
+}
+Console.WriteLine("All approval outcomes as expected.");
 return 0;
 
-
-// Drives one request, then satisfies any pending tool-approval requests by
-// approving or denying them, and prints the outcome.
-static async Task RunWithApprovalAsync(
-    ChatClientAgent agent,
-    ScriptedToolCallChatClient chat,
-    string scriptedMode,
-    string userMessage,
-    bool autoApprove)
+// Runs one request. When the agent surfaces approval requests, a person answers
+// them (approve or deny) on the same session and the agent continues.
+async Task TurnAsync(string title, string message, AgentRunOptions options, int expectedRequests, bool? approve)
 {
-    chat.Mode = scriptedMode;
-    Console.WriteLine($"User: {userMessage}");
-
+    Console.WriteLine(title);
     var session = await agent.CreateSessionAsync();
-    var response = await agent.RunAsync(userMessage, session);
+    var response = await agent.RunAsync(message, session, options);
+    var requests = DocOps.PendingApprovals(response);
+    Check(requests.Count == expectedRequests, $"{title}: expected {expectedRequests} approval request(s), got {requests.Count}");
 
-    var approvalRequests = response.Messages
-        .SelectMany(m => m.Contents)
-        .OfType<ToolApprovalRequestContent>()
-        .ToList();
-
-    if (approvalRequests.Count == 0)
+    if (requests.Count == 0)
     {
-        // No approval gate hit (e.g. a tool that does not require approval ran
-        // straight through to a final answer).
-        Console.WriteLine($"Agent: {response.Text}");
+        Console.WriteLine($"   no approval needed -> {response.Text}");
+        Console.WriteLine();
         return;
     }
 
-    // Build one approval response per request and feed them back as a follow-up
-    // user turn on the SAME session — the framework either runs the approved
-    // tool or skips the denied one.
-    var replies = new List<AIContent>();
-    foreach (var request in approvalRequests)
+    var answers = new List<AIContent>();
+    foreach (var request in requests)
     {
-        var toolName = (request.ToolCall as FunctionCallContent)?.Name ?? "<tool>";
-        var decision = autoApprove ? "APPROVED" : "DENIED";
-        Console.WriteLine($"  Approval requested for '{toolName}' -> {decision}");
-
-        replies.Add(request.CreateResponse(
-            approved: autoApprove,
-            reason: autoApprove ? "Read is safe." : "Human declined the destructive action."));
+        var tool = (request.ToolCall as FunctionCallContent)?.Name ?? "<tool>";
+        var approved = approve ?? false;
+        Console.WriteLine($"   approval requested for {tool} -> {(approved ? "APPROVED" : "DENIED")} by a person");
+        answers.Add(request.CreateResponse(approved, approved ? "Reviewed and fine." : "Deletion is not allowed here."));
     }
-
-    if (!autoApprove)
-    {
-        // Denied: the destructive tool never runs.
-        Console.WriteLine("Agent: deletion blocked — no document was deleted.");
-        return;
-    }
-
-    var followUp = await agent.RunAsync(new ChatMessage(ChatRole.User, replies), session);
-    Console.WriteLine($"Agent: {followUp.Text}");
+    var followUp = await agent.RunAsync(new ChatMessage(ChatRole.User, answers), session, options);
+    Console.WriteLine($"   agent: {followUp.Text}");
+    Console.WriteLine();
 }
 
-
-// ── Offline stub: scripts a single tool call per turn. ──────────────────────
-// On the read turn it calls get_document directly; on the delete turn it calls
-// the approval-gated delete_document, which the framework converts into a
-// ToolApprovalRequestContent before the function ever runs.
-sealed class ScriptedToolCallChatClient : IChatClient
+void Check(bool condition, string failure)
 {
-    public const string ReadInstruction = "read";
-    public const string DeleteInstruction = "delete";
-
-    public string Mode { get; set; } = ReadInstruction;
-
-    public Task<ChatResponse> GetResponseAsync(
-        IEnumerable<ChatMessage> messages,
-        ChatOptions? options = null,
-        CancellationToken cancellationToken = default)
+    if (!condition)
     {
-        // If a tool has already produced a result this turn, the model would now
-        // compose a final answer rather than call another tool.
-        var sawToolResult = messages
-            .SelectMany(m => m.Contents)
-            .OfType<FunctionResultContent>()
-            .Any();
-
-        if (sawToolResult)
-        {
-            var summary = messages
-                .SelectMany(m => m.Contents)
-                .OfType<FunctionResultContent>()
-                .Last()
-                .Result?.ToString() ?? "Operation complete.";
-            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, summary)));
-        }
-
-        var name = Mode == DeleteInstruction ? "delete_document" : "get_document";
-        var call = new FunctionCallContent(
-            callId: Guid.NewGuid().ToString("N"),
-            name: name,
-            arguments: new Dictionary<string, object?> { ["documentId"] = "fin-q3" });
-
-        var message = new ChatMessage(ChatRole.Assistant, [call]);
-        return Task.FromResult(new ChatResponse(message));
+        failures.Add(failure);
     }
-
-    public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
-        IEnumerable<ChatMessage> messages,
-        ChatOptions? options = null,
-        CancellationToken cancellationToken = default)
-        => throw new NotSupportedException("Streaming not used in this sample.");
-
-    public object? GetService(Type serviceType, object? serviceKey = null) => null;
-    public void Dispose() { }
 }

@@ -11,4 +11,9 @@
     <PackageReference Include="Microsoft.Extensions.AI" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SmartDocs.Core\SmartDocs.Core.csproj" />
+    <ProjectReference Include="..\..\src\SmartDocs.Agents\SmartDocs.Agents.csproj" />
+  </ItemGroup>
+
 </Project>
