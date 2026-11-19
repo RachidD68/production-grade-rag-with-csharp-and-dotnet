@@ -4,8 +4,8 @@ using Microsoft.Extensions.Options;
 namespace SmartDocs.Api.HealthChecks;
 
 /// <summary>
-/// Readiness probe for Azure Cosmos DB (Ch 25) — the durable store behind the
-/// conversation-state seam. Hits the account endpoint with an unauthenticated GET;
+/// Readiness probe for Azure Cosmos DB (Ch 25) — the audit store at
+/// <c>SmartDocs:Audit:Cosmos:Endpoint</c>. Hits the account endpoint with an unauthenticated GET;
 /// a 401 is the expected "service is up, present a key" answer and counts as
 /// <c>Healthy</c>. Reports <c>Degraded</c> when no Cosmos endpoint is configured,
 /// <c>Unhealthy</c> when a configured endpoint is unreachable. Probing over plain
@@ -32,7 +32,7 @@ public sealed class CosmosHealthCheck : IHealthCheck
         HealthCheckContext context,
         CancellationToken cancellationToken = default)
     {
-        var endpoint = _options.CosmosEndpoint;
+        var endpoint = _options.Audit.Cosmos.Endpoint;
 
         return HttpProbe.ProbeAsync(
             _httpClientFactory.CreateClient(SmartDocsHealthChecks.ProbeClientName),

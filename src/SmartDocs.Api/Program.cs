@@ -42,28 +42,11 @@ builder.Services.AddResilientLlmHttpClient("llm");
 builder.Services.AddResilientLlmHttpClient("embeddings");
 
 // IDistributedCache for the response cache, conversation hot store, and the Redis
-// readiness probe. Redis when configured (SmartDocs:Dependencies:RedisConnection),
-// else the in-memory distributed cache so the dev inner loop and tests still work.
-var redisConnection = builder.Configuration[$"{DependencyEndpointOptions.SectionName}:RedisConnection"];
-if (!string.IsNullOrWhiteSpace(redisConnection))
-{
-    builder.Services.AddStackExchangeRedisCache(o => o.Configuration = redisConnection);
-}
-else
-{
-    builder.Services.AddDistributedMemoryCache();
-}
-
-// 3.5 Conversation state: Redis-backed hot store when Redis is configured, else
-// the process-local store. Cosmos is the durable tier behind the same seam.
-if (!string.IsNullOrWhiteSpace(redisConnection))
-{
-    builder.Services.AddDistributedConversationState();
-}
-else
-{
-    builder.Services.AddInMemoryConversationState();
-}
+// readiness probe, plus the 3.5 conversation state: Redis when SmartDocs:Cache:Redis:Host
+// is set (the SmartDocs__Cache__Redis__Host app setting the Bicep writes), else the
+// in-memory distributed cache and the process-local conversation store so the dev
+// inner loop and tests still work. Cosmos is the durable tier behind the same seam.
+builder.Services.AddSmartDocsDistributedCache(builder.Configuration);
 
 // 3.7 Feature flags / runtime config: the configuration-backed gate over the
 // Features section, read per request (Features:reranking.enabled is consumed by

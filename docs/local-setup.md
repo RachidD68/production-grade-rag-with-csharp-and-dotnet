@@ -172,6 +172,30 @@ Windows-service Redis-compatible server, <https://www.memurai.com>) or run
 
 ---
 
+## 7. Pointing SmartDocs.Api at these services
+
+`SmartDocs.Api` reads one naming scheme, the same structured keys
+`deploy/modules/appService.bicep` writes as App Service settings (`__` in an
+environment variable is the `:` separator). Set them with `dotnet user-secrets`
+or environment variables:
+
+| Setting | Example (local) | Used for |
+|---|---|---|
+| `SmartDocs:Llm:Provider` / `Endpoint` / `ChatModel` / `EmbeddingModel` / `ApiKey` | `Ollama`, `http://localhost:11434` | chat and embedding clients |
+| `SmartDocs:Retrieval:Backend` | `in-memory-demo` (Development default), `qdrant`, `azure-search` | the vector store |
+| `SmartDocs:Retrieval:VectorSize` | `768` (nomic-embed-text) | required by `qdrant` and `azure-search` |
+| `SmartDocs:Retrieval:Qdrant:Host` / `Collection` | `localhost`, `smartdocs-chunks` | gRPC on `Qdrant:Port` (6334); the readiness probe uses `Qdrant:HttpPort` (6333) |
+| `SmartDocs:Retrieval:AzureSearch:Endpoint` / `IndexName` | `https://<name>.search.windows.net` | managed-identity search |
+| `SmartDocs:Cache:Redis:Host` | `localhost:6379` | Redis cache and conversation store; TLS on port 6380 unless `Cache:Redis:Ssl` says otherwise |
+| `SmartDocs:Audit:Cosmos:Endpoint` | | audit store (readiness probe) |
+| `SmartDocs:Graph:Neo4j:Uri` / `Password` | `bolt://localhost:7687` | graph store (bound; no graph retriever in this host) |
+| `SmartDocs:AppConfig:Endpoint`, `SmartDocs:Storage:BlobEndpoint` | | bound; not composed by this host |
+
+`tests/SmartDocs.IntegrationTests/Api/BicepSettingsBindingTests.cs` parses the Bicep
+list and fails when a setting is added or renamed there without the API binding it.
+
+---
+
 ## Integration tests
 
 The integration tests hit locally-installed services on their default ports and

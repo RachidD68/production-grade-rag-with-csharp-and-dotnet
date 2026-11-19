@@ -8,7 +8,7 @@ namespace SmartDocs.Api.HealthChecks;
 /// Readiness probe for Redis (Ch 25) — the conversation-state and response-cache
 /// hot store. Rather than open a raw socket, it exercises the same
 /// <see cref="IDistributedCache"/> the app uses: a tiny set/get round-trip on a
-/// reserved key. Reports <c>Degraded</c> when no Redis connection is configured
+/// reserved key. Reports <c>Degraded</c> when <c>SmartDocs:Cache:Redis:Host</c> is not set
 /// (the host falls back to an in-memory distributed cache, so a round-trip would
 /// pass and falsely look "Healthy" — the configuration gate is what makes the
 /// signal honest), <c>Unhealthy</c> when the round-trip throws.
@@ -36,7 +36,7 @@ public sealed class RedisHealthCheck : IHealthCheck
         HealthCheckContext context,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(_options.RedisConnection))
+        if (string.IsNullOrWhiteSpace(_options.Cache.Redis.Host))
         {
             return HealthCheckResult.Degraded(
                 "Redis connection is not configured; using the in-memory distributed cache.");

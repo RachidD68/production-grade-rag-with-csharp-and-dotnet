@@ -56,7 +56,17 @@ param blobEndpoint string = ''
 @description('Hybrid retrieval backend: azure-search (default) | qdrant (dev-only).')
 param hybridBackend string = 'azure-search'
 
-@description('Azure App Configuration endpoint. The app reads feature flags at request scope via its managed identity (granted App Configuration Data Reader in main.bicep).')
+@description('Embedding width of the vector index (SmartDocs:Retrieval:VectorSize). 1536 = text-embedding-3-small, the embedding deployment written below.')
+@minValue(1)
+param vectorSize int = 1536
+
+@description('Azure AI Search index the API queries (SmartDocs:Retrieval:AzureSearch:IndexName). Read when hybridBackend = azure-search.')
+param searchIndexName string = 'smartdocs-chunks'
+
+@description('Qdrant collection the API queries (SmartDocs:Retrieval:Qdrant:Collection). Read when hybridBackend = qdrant.')
+param qdrantCollection string = 'smartdocs-chunks'
+
+@description('Azure App Configuration endpoint (SmartDocs:AppConfig:Endpoint). The API binds it and probes it as an optional readiness dependency; the App Configuration provider is not wired in this host, so feature flags still come from the app's own configuration.')
 param appConfigEndpoint string = ''
 
 var tags = {
@@ -86,8 +96,11 @@ var appSettings = [
     value: appInsightsConnectionString
   }
   // --- Config + feature management (Azure App Configuration) ---
-  // The .NET App Configuration provider connects with the site's managed identity
-  // (App Configuration Data Reader) and refreshes feature flags at request scope.
+  // Every SmartDocs__* name below is a structured key the API binds (__ is the ':'
+  // separator): tests/SmartDocs.IntegrationTests/Api/BicepSettingsBindingTests.cs parses
+  // this list and fails when a name is added or renamed without the API reading it.
+  // The App Configuration endpoint is bound and probed (optional) but the provider is
+  // not wired yet: feature flags come from the app's own configuration.
   {
     name: 'SmartDocs__AppConfig__Endpoint'
     value: appConfigEndpoint
@@ -119,12 +132,24 @@ var appSettings = [
     value: hybridBackend
   }
   {
+    name: 'SmartDocs__Retrieval__VectorSize'
+    value: string(vectorSize)
+  }
+  {
     name: 'SmartDocs__Retrieval__Qdrant__Host'
     value: qdrantHost
   }
   {
+    name: 'SmartDocs__Retrieval__Qdrant__Collection'
+    value: qdrantCollection
+  }
+  {
     name: 'SmartDocs__Retrieval__AzureSearch__Endpoint'
     value: searchEndpoint
+  }
+  {
+    name: 'SmartDocs__Retrieval__AzureSearch__IndexName'
+    value: searchIndexName
   }
   {
     name: 'SmartDocs__Graph__Neo4j__Uri'

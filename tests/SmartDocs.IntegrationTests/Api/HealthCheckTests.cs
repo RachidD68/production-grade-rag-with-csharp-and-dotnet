@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using SmartDocs.Api.HealthChecks;
+using SmartDocs.Core.Configuration;
 
 namespace SmartDocs.IntegrationTests.Api;
 
@@ -41,9 +42,11 @@ public sealed class HealthCheckTests
     }
 
     [Fact]
-    public async Task OpenAi_unconfigured_endpoint_degrades()
+    public async Task Llm_endpoint_of_a_non_azure_provider_degrades()
     {
-        var check = new OpenAiHealthCheck(HttpClientFactory(), Options(new DependencyEndpointOptions()));
+        var check = new LlmHealthCheck(
+            HttpClientFactory(),
+            Microsoft.Extensions.Options.Options.Create(new LlmClientOptions { Provider = LlmProvider.Ollama }));
 
         var result = await check.CheckHealthAsync(Context);
 
@@ -73,12 +76,12 @@ public sealed class HealthCheckTests
     [Fact]
     public async Task Redis_configured_connection_round_trips_the_cache()
     {
-        // RedisConnection is set so the probe runs the real round-trip; the
+        // SmartDocs:Cache:Redis:Host is set so the probe runs the real round-trip; the
         // in-memory distributed cache stands in for Redis here and the set/get
         // succeeds, so the probe reports Healthy.
         var check = new RedisHealthCheck(
             MemoryCache(),
-            Options(new DependencyEndpointOptions { RedisConnection = "localhost:6379" }));
+            Options(new DependencyEndpointOptions { Cache = new() { Redis = new() { Host = "localhost:6379" } } }));
 
         var result = await check.CheckHealthAsync(Context);
 
@@ -92,7 +95,7 @@ public sealed class HealthCheckTests
         // Unhealthy rather than throwing. Port 9 (discard) refuses fast.
         var check = new QdrantHealthCheck(
             HttpClientFactory(),
-            Options(new DependencyEndpointOptions { QdrantEndpoint = "http://127.0.0.1:9/" }));
+            Options(new DependencyEndpointOptions { Retrieval = new() { Qdrant = new() { Host = "127.0.0.1", HttpPort = 9 } } }));
 
         var result = await check.CheckHealthAsync(Context);
 

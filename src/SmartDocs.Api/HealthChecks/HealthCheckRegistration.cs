@@ -52,7 +52,7 @@ public static class SmartDocsHealthChecks
         services.AddOptions<DependencyEndpointOptions>()
             .Bind(configuration.GetSection(DependencyEndpointOptions.SectionName));
 
-        // One short-timeout client shared by the HTTP probes (Qdrant/OpenAI/Cosmos).
+        // One short-timeout client shared by the HTTP probes (Qdrant/LLM/Cosmos).
         services.AddHttpClient(ProbeClientName, client => client.Timeout = ProbeTimeout);
 
         services.AddHealthChecks()
@@ -62,7 +62,7 @@ public static class SmartDocsHealthChecks
             // The HTTP probes pull the named short-timeout client from the factory;
             // Redis uses the app's IDistributedCache. All resolved from the container.
             .AddCheck<QdrantHealthCheck>("qdrant", tags: [ReadyTag])
-            .AddCheck<OpenAiHealthCheck>("openai", tags: [ReadyTag])
+            .AddCheck<LlmHealthCheck>("llm", tags: [ReadyTag])
             .AddCheck<RedisHealthCheck>("redis", tags: [ReadyTag])
             .AddCheck<CosmosHealthCheck>("cosmos", tags: [ReadyTag]);
 
