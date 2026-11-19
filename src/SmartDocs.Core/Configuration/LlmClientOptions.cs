@@ -17,6 +17,14 @@ public enum LlmProvider
     /// production target throughout the book.
     /// </summary>
     AzureOpenAI,
+
+    /// <summary>
+    /// No model and no network: the deterministic Core offline clients
+    /// (<c>OfflineExtractiveChatClient</c> and <c>HashingEmbeddingGenerator</c>).
+    /// The provider of the OfflineDemo composition, for readers without keys;
+    /// <see cref="LlmClientOptions.Endpoint"/> and the model names are not used.
+    /// </summary>
+    Offline,
 }
 
 /// <summary>

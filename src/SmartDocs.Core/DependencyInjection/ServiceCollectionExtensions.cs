@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using OllamaSharp;
 using OpenAI;
 using SmartDocs.Core.Configuration;
+using SmartDocs.Core.Offline;
 using SmartDocs.Core.Tokens;
 
 namespace SmartDocs.Core.DependencyInjection;
@@ -33,7 +34,8 @@ public static class ServiceCollectionExtensions
     /// <param name="configuration">
     /// Application configuration. The <c>SmartDocs:Llm</c> section is bound
     /// to <see cref="LlmClientOptions"/>; the active provider determines
-    /// which client implementation is registered.
+    /// which client implementation is registered (<see cref="LlmProvider.Offline"/>:
+    /// the deterministic Core offline clients, no network).
     /// </param>
     /// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
     /// <remarks>
@@ -81,6 +83,8 @@ public static class ServiceCollectionExtensions
                 .GetChatClient(options.ChatModel)
                 .AsIChatClient(),
 
+            LlmProvider.Offline => new OfflineExtractiveChatClient(),
+
             _ => throw new InvalidOperationException($"Unsupported provider: {options.Provider}"),
         };
     }
@@ -96,6 +100,8 @@ public static class ServiceCollectionExtensions
             LlmProvider.AzureOpenAI => CreateAzureOpenAIClient(sp, options, transport)
                 .GetEmbeddingClient(options.EmbeddingModel)
                 .AsIEmbeddingGenerator(),
+
+            LlmProvider.Offline => new HashingEmbeddingGenerator(),
 
             _ => throw new InvalidOperationException($"Unsupported provider: {options.Provider}"),
         };
