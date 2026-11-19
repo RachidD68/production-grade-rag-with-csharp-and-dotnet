@@ -12,6 +12,7 @@ namespace SmartDocs.UnitTests.Operations;
 public sealed class ComplianceTests
 {
     private static readonly byte[] Key = Encoding.UTF8.GetBytes("unit-test-key");
+    private static readonly EcdsaErasureReceiptSigner ReceiptSigner = EcdsaErasureReceiptSigner.Create("unit-test-receipt-key");
 
     /// <summary>
     /// Minimal controllable <see cref="TimeProvider"/> for deterministic tests
@@ -565,7 +566,7 @@ public sealed class ComplianceTests
             "usr-alice", ["usr-alice#0"], ["entity-alice"], "dpo@contoso.com",
             received.AddHours(2));
 
-        var gen = new ErasureReceiptGenerator(ErasureReceiptGenerator.HmacSigner(Key));
+        var gen = new ErasureReceiptGenerator(ReceiptSigner);
         var receipt = gen.Build("req-1", received, deletion, redactedAuditRecords: 2);
 
         Assert.Equal("req-1", receipt.RequestId);
@@ -584,7 +585,7 @@ public sealed class ComplianceTests
         var received = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
         var deletion = new DeletionAuditEntry(
             "usr-alice", ["usr-alice#0"], [], "dpo", received.AddHours(1));
-        var gen = new ErasureReceiptGenerator(ErasureReceiptGenerator.HmacSigner(Key));
+        var gen = new ErasureReceiptGenerator(ReceiptSigner);
         var receipt = gen.Build("req-1", received, deletion);
 
         var tampered = receipt with { SubjectId = "usr-mallory" };
@@ -597,7 +598,7 @@ public sealed class ComplianceTests
         var received = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
         var deletion = new DeletionAuditEntry(
             "usr-alice", [], [], "dpo", received.AddDays(45)); // beyond the one-month deadline
-        var gen = new ErasureReceiptGenerator(ErasureReceiptGenerator.HmacSigner(Key));
+        var gen = new ErasureReceiptGenerator(ReceiptSigner);
         var receipt = gen.Build("req-1", received, deletion);
         Assert.False(receipt.SlaMet);
     }

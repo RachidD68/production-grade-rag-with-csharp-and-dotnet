@@ -1,4 +1,3 @@
-using System.Text;
 using SmartDocs.Operations;
 using SmartDocs.Operations.Compliance;
 
@@ -6,7 +5,7 @@ namespace SmartDocs.UnitTests.Operations;
 
 public sealed class ErasureComplianceTests
 {
-    private static readonly byte[] Key = Encoding.UTF8.GetBytes("unit-test-key");
+    private static readonly EcdsaErasureReceiptSigner ReceiptSigner = EcdsaErasureReceiptSigner.Create("unit-test-receipt-key");
 
     private const string Reason = "Complex request: 14 source systems to search.";
 
@@ -17,7 +16,7 @@ public sealed class ErasureComplianceTests
     public void Deadline_31_January_is_28_February_so_1_March_is_late()
     {
         var received = new DateTimeOffset(2026, 1, 31, 10, 0, 0, TimeSpan.Zero);
-        var gen = new ErasureReceiptGenerator(ErasureReceiptGenerator.HmacSigner(Key));
+        var gen = new ErasureReceiptGenerator(ReceiptSigner);
         var receipt = gen.Build("req-1", received, Done(new DateTimeOffset(2026, 3, 1, 9, 0, 0, TimeSpan.Zero)));
         Assert.False(receipt.SlaMet);
     }
@@ -26,7 +25,7 @@ public sealed class ErasureComplianceTests
     public void Deadline_5_March_answered_5_April_is_on_time()
     {
         var received = new DateTimeOffset(2026, 3, 5, 10, 0, 0, TimeSpan.Zero);
-        var gen = new ErasureReceiptGenerator(ErasureReceiptGenerator.HmacSigner(Key));
+        var gen = new ErasureReceiptGenerator(ReceiptSigner);
         var receipt = gen.Build("req-1", received, Done(new DateTimeOffset(2026, 4, 5, 9, 0, 0, TimeSpan.Zero)));
         Assert.True(receipt.SlaMet);
     }
@@ -69,7 +68,7 @@ public sealed class ErasureComplianceTests
     public void Receipt_with_lawful_extension_meets_sla_against_the_extended_date()
     {
         var received = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
-        var gen = new ErasureReceiptGenerator(ErasureReceiptGenerator.HmacSigner(Key));
+        var gen = new ErasureReceiptGenerator(ReceiptSigner);
         var receipt = gen.Build("req-1", received, Done(received.AddDays(45)),
             extension: new ErasureExtension(received.AddDays(10), Reason));
         Assert.True(receipt.Extended);
@@ -82,7 +81,7 @@ public sealed class ErasureComplianceTests
     public void Receipt_without_extension_has_no_reason_and_is_due_after_one_month()
     {
         var received = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
-        var gen = new ErasureReceiptGenerator(ErasureReceiptGenerator.HmacSigner(Key));
+        var gen = new ErasureReceiptGenerator(ReceiptSigner);
         var receipt = gen.Build("req-1", received, Done(received.AddDays(45)));
         Assert.False(receipt.Extended);
         Assert.Null(receipt.ExtensionReason);

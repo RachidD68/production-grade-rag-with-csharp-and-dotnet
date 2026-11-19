@@ -35,7 +35,9 @@ Console.WriteLine();
 // --- Shared keys / signers (would live in Key Vault in production) ---
 
 var provenanceKey = Encoding.UTF8.GetBytes("ch24-provenance-key");
-var receiptKey = Encoding.UTF8.GetBytes("ch24-receipt-key");
+// Erasure receipts are signed with an asymmetric ECDSA P-256 key so the subject
+// can verify them with the published public key alone. Generated per run here.
+using var receiptSigner = EcdsaErasureReceiptSigner.Create("ch24-receipt-key-1");
 var cardKey = Encoding.UTF8.GetBytes("ch24-model-card-key");
 
 var signer = new HmacProvenanceSigner(provenanceKey);
@@ -164,14 +166,20 @@ Console.WriteLine();
 // --- 4. Signed erasure receipt (chapter JSON shape) ---
 
 Console.WriteLine("--- Signed erasure receipt ---");
-var receiptGen = new ErasureReceiptGenerator(ErasureReceiptGenerator.HmacSigner(receiptKey));
+var receiptGen = new ErasureReceiptGenerator(receiptSigner);
 var receipt = receiptGen.Build(
     requestId: "req-7788",
     receivedAt: receivedAt,
     deletion: deletion,
     redactedAuditRecords: 1);
-Console.WriteLine(ErasureReceiptGenerator.ToJson(receipt));
-Console.WriteLine($"  Receipt signature verifies: {receiptGen.Verify(receipt)}");
+var receiptJson = ErasureReceiptGenerator.ToJson(receipt);
+Console.WriteLine(receiptJson);
+
+// What the subject holds: the receipt JSON and the published public key.
+var publishedKeys = new Dictionary<string, string> { [receiptSigner.KeyId] = receiptSigner.ExportPublicKeyPem() };
+var asReceived = ErasureReceiptGenerator.FromJson(receiptJson);
+Console.WriteLine($"  Verifies with the published public key ({asReceived.KeyId}): {ErasureReceiptVerifier.Verify(asReceived, publishedKeys)}");
+Console.WriteLine($"  Tampered copy verifies: {ErasureReceiptVerifier.Verify(asReceived with { SlaMet = !asReceived.SlaMet }, publishedKeys)}");
 Console.WriteLine();
 
 // --- 5. Trace a historical answer back to its sources ---
