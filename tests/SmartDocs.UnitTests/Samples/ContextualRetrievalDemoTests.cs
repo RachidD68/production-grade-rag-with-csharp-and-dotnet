@@ -1,5 +1,7 @@
 using System.Text;
+using Microsoft.Extensions.AI;
 using RagInDotNet.Samples.ContextualRetrievalDemo;
+using SmartDocs.Evaluation.Runs;
 
 namespace SmartDocs.UnitTests.Samples;
 
@@ -121,6 +123,155 @@ public sealed class ContextualRetrievalDemoTests
         finally
         {
             dir.Delete(recursive: true);
+        }
+    }
+
+    private static Task<LadderReport> RunOfflineAsync(string? outputDirectory = null) =>
+        ContextualLadder.RunAsync(
+            LadderDataSet.Load(RepoPaths()),
+            new LadderOptions { OutputDirectory = outputDirectory, Clock = new FrozenClock() });
+
+    [Fact]
+    public async Task Four_rungs_are_reported_each_over_all_48_cases()
+    {
+        var report = await RunOfflineAsync();
+
+        Assert.Equal([1, 2, 3, 4], report.Rungs.Select(r => r.Number));
+        Assert.All(report.Rungs, rung =>
+        {
+            Assert.Equal(48, rung.Run.Cases.Count);
+            Assert.Equal(48, rung.Metrics.QueryCount);
+            Assert.Equal(0, rung.Metrics.UnscoredQueries);
+            Assert.Equal(LadderDataSet.K, rung.Metrics.K);
+            Assert.Equal(rung.Hits, rung.Run.Cases.Count(c => c.Hit));
+            Assert.Equal((double)rung.Hits / 48, rung.Metrics.RecallAtK, 12);
+            Assert.InRange(rung.Metrics.RecallAtK, rung.RecallInterval.Lower, rung.RecallInterval.Upper);
+        });
+        Assert.Null(report.Rungs[0].VersusPrevious);
+        foreach (var rung in report.Rungs.Skip(1))
+        {
+            Assert.NotNull(rung.VersusPrevious);
+            Assert.Null(rung.VersusPrevious.IdentityMismatch);
+            Assert.Equal(48, rung.VersusPrevious.Pairs.Count);
+        }
+    }
+
+    [Fact]
+    public async Task Every_rung_2_chunk_starts_with_its_document_title()
+    {
+        var report = await RunOfflineAsync();
+        var rung2 = report.Rungs[1];
+
+        Assert.NotEmpty(rung2.IndexedChunks);
+        Assert.All(rung2.IndexedChunks, chunk =>
+            Assert.StartsWith(chunk.Metadata.Title, chunk.Text, StringComparison.Ordinal));
+        Assert.Contains("offline proxy", rung2.Label, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Rung_1_is_not_at_the_ceiling_so_the_corpus_can_show_a_difference()
+    {
+        var report = await RunOfflineAsync();
+
+        Assert.True(report.Rungs[0].Metrics.RecallAtK < 0.95,
+            $"rung 1 passage Recall@5 is {report.Rungs[0].Metrics.RecallAtK:F3}; the corpus cannot show a difference.");
+    }
+
+    [Fact]
+    public async Task Output_is_deterministic_across_two_runs()
+    {
+        var first = Directory.CreateTempSubdirectory("ladder-a-");
+        var second = Directory.CreateTempSubdirectory("ladder-b-");
+        try
+        {
+            var a = await RunOfflineAsync(first.FullName);
+            var b = await RunOfflineAsync(second.FullName);
+
+            Assert.Equal(a.ToMarkdown(), b.ToMarkdown());
+            var files = Directory.GetFiles(first.FullName).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToList();
+            Assert.Equal(5, files.Count); // four run records and the report
+            Assert.Equal(files, Directory.GetFiles(second.FullName).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+            foreach (var file in files)
+            {
+                Assert.Equal(File.ReadAllBytes(Path.Combine(first.FullName, file!)), File.ReadAllBytes(Path.Combine(second.FullName, file!)));
+            }
+            foreach (var rung in a.Rungs)
+            {
+                var read = await JsonlEvalRunReader.ReadAsync(rung.RecordPath!);
+                Assert.Equal(rung.Run.Identity, read.Identity);
+                Assert.Equal(rung.Run.Cases.Select(c => c.Hit), read.Cases.Select(c => c.Hit));
+            }
+        }
+        finally
+        {
+            first.Delete(recursive: true);
+            second.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Report_is_titled_as_an_offline_proxy_and_not_a_reproduction()
+    {
+        var report = await RunOfflineAsync();
+        var markdown = report.ToMarkdown();
+
+        Assert.Equal("SmartDocs measurement (offline proxy), not a reproduction of Anthropic's 35 / 49 / 67 % result.", report.Title);
+        Assert.Contains(report.Title, markdown, StringComparison.Ordinal);
+        foreach (var rung in report.Rungs)
+        {
+            Assert.Contains(rung.Label, markdown, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Configured_mode_uses_the_contextual_chunker_and_the_llm_reranker()
+    {
+        var chat = new ScriptedChatClient();
+        var report = await ContextualLadder.RunAsync(
+            LadderDataSet.Load(RepoPaths()),
+            new LadderOptions { Mode = ContextualizerMode.Configured, Chat = chat, ChatLabel = "scripted", Clock = new FrozenClock() });
+
+        Assert.All(report.Rungs[1].IndexedChunks, chunk =>
+            Assert.StartsWith(ScriptedChatClient.Context, chunk.Text, StringComparison.Ordinal));
+        Assert.Contains("llm-as-judge", report.Rungs[3].Label, StringComparison.Ordinal);
+        Assert.True(chat.RerankCalls > 0);
+        Assert.DoesNotContain("offline proxy", report.Title, StringComparison.Ordinal);
+    }
+
+    private sealed class FrozenClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2026, 11, 19, 12, 0, 0, TimeSpan.Zero);
+
+        public override long GetTimestamp() => 0;
+    }
+
+    /// <summary>Answers the contextual-chunk prompt with a fixed sentence and the rerank prompt with a score.</summary>
+    private sealed class ScriptedChatClient : IChatClient
+    {
+        public const string Context = "Scripted context.";
+
+        public int RerankCalls { get; private set; }
+
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            var prompt = string.Concat(messages.Select(m => m.Text));
+            if (prompt.Contains("<chunk>", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, Context)));
+            }
+            RerankCalls++;
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "0.5")));
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
         }
     }
 }
