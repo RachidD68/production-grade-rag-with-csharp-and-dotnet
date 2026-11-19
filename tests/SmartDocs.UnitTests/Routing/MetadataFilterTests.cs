@@ -1,6 +1,7 @@
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Filtering;
 using SmartDocs.Retrieval.Filtering;
+using SmartDocs.Retrieval.Hybrid;
 using SmartDocs.UnitTests.Contracts;
 
 namespace SmartDocs.UnitTests.Routing;
@@ -330,5 +331,77 @@ public sealed class MetadataFilterTests
     public void Azure_compiler_escapes_single_quotes()
     {
         Assert.Equal("author eq 'O''Brien'", AzureSearchFilterCompiler.TryCompile(MetadataFilter.Where(m => m.Author == "O'Brien")));
+    }
+
+    // ----- Second edition: pgvector SQL compiler --------------------------
+
+    private static readonly string[] InternalCeiling = ["Public", "Internal"];
+    private static readonly string[] FinanceAndHr = ["finance", "hr"];
+    // PostgresHybridRetriever ANDs the RetrievalContext filter into both legs of
+    // its single SQL statement. There is no post-filter fallback in SQL, so an
+    // unsupported node must throw (fail closed) rather than drop the clause.
+
+    [Fact]
+    public void Postgres_compiler_binds_every_value_as_a_parameter()
+    {
+        var filter = MetadataFilter.Where(m => m.Office == "Paris").And(MetadataFilter.Where(m => m.FiscalYear >= 2024));
+
+        var sql = PostgresFilterCompiler.Compile(filter, new PostgresHybridOptions());
+
+        Assert.Equal("(\"office\" = @f0 AND \"fiscal_year\" >= @f1)", sql.Sql);
+        Assert.Equal(["f0", "f1"], sql.Parameters.Select(p => p.Key));
+        Assert.Equal("Paris", sql.Parameters[0].Value);
+        Assert.Equal(2024, sql.Parameters[1].Value);
+    }
+
+    [Fact]
+    public void Postgres_compiler_compiles_the_whole_retrieval_context_filter()
+    {
+        var ctx = AuthorizationFixtures.Context(tenant: "tenant-a", clearance: "Internal", groups: ["hr", "finance"]);
+
+        var sql = PostgresFilterCompiler.Compile(ctx.ToFilter(), new PostgresHybridOptions(), qualifier: "t");
+
+        Assert.Contains("t.\"tenant_id\" = @f0", sql.Sql, StringComparison.Ordinal);
+        Assert.Contains("t.\"confidentiality\" = ANY(@f1)", sql.Sql, StringComparison.Ordinal);
+        Assert.Contains("(t.\"access_group\" IS NULL OR t.\"access_group\" = ANY(@f2))", sql.Sql, StringComparison.Ordinal);
+        Assert.Equal("tenant-a", sql.Parameters[0].Value);
+        Assert.Equal<object>(InternalCeiling, sql.Parameters[1].Value);
+        Assert.Equal<object>(FinanceAndHr, sql.Parameters[2].Value);
+    }
+
+    [Fact]
+    public void Postgres_compiler_maps_columns_through_the_options()
+    {
+        var options = new PostgresHybridOptions { TenantIdColumn = "owner_tenant" };
+
+        var sql = PostgresFilterCompiler.Compile(MetadataFilter.Where(m => m.TenantId == "tenant-b"), options);
+
+        Assert.Equal("\"owner_tenant\" = @f0", sql.Sql);
+    }
+
+    [Fact]
+    public void Postgres_compiler_uses_null_safe_inequality()
+    {
+        // C# 'm.Author != "x"' is true for a null author; SQL '<>' would yield NULL.
+        var sql = PostgresFilterCompiler.Compile(MetadataFilter.Where(m => m.Author != "x"), new PostgresHybridOptions());
+
+        Assert.Equal("\"author\" IS DISTINCT FROM @f0", sql.Sql);
+    }
+
+    [Fact]
+    public void Postgres_compiler_fails_closed_on_an_unsupported_node()
+    {
+        var filter = MetadataFilter.Where(m => m.Title.StartsWith("Q3", StringComparison.Ordinal));
+
+        Assert.Throws<NotSupportedException>(() => PostgresFilterCompiler.Compile(filter, new PostgresHybridOptions()));
+    }
+
+    [Fact]
+    public void Postgres_compiler_fails_closed_when_a_stamp_column_is_not_mapped()
+    {
+        var options = new PostgresHybridOptions { TenantIdColumn = null };
+
+        Assert.Throws<NotSupportedException>(() =>
+            PostgresFilterCompiler.Compile(MetadataFilter.Where(m => m.TenantId == "tenant-a"), options));
     }
 }

@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using SmartDocs.Retrieval.Generations;
 using SmartDocs.Retrieval.Hybrid;
 
 // Surface the Postgres hybrid adapter (and its options) through this
@@ -8,3 +9,5 @@ using SmartDocs.Retrieval.Hybrid;
 // dependency edge onto the umbrella.
 [assembly: TypeForwardedTo(typeof(PostgresHybridRetriever))]
 [assembly: TypeForwardedTo(typeof(PostgresHybridOptions))]
+// Second edition: the active-generation pointer as a PostgreSQL row (row CAS).
+[assembly: TypeForwardedTo(typeof(PostgresGenerationPointer))]

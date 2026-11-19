@@ -1,3 +1,8 @@
+using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
+using SmartDocs.Core.Documents;
+using SmartDocs.Core.Generations;
+using SmartDocs.Retrieval.Generations;
 using SmartDocs.Retrieval.Hybrid;
 
 namespace SmartDocs.UnitTests.Retrieval;
@@ -76,5 +81,143 @@ public sealed class PostgresHybridSqlTests
         // The repeated term accumulates a term frequency of 2.
         Assert.Contains(2f, values);
         Assert.Contains(1f, values);
+    }
+
+    // ----- Second edition: stamps, the pinned table and the context filter -----
+
+    [Fact]
+    public void BuildHybridSql_reads_the_four_row_stamps()
+    {
+        var sql = PostgresHybridRetriever.BuildHybridSql(new PostgresHybridOptions());
+
+        Assert.Contains("t.\"tenant_id\", t.\"access_group\", t.\"document_version\", t.\"index_generation\"", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildHybridSql_selects_null_for_an_unmapped_stamp_column()
+    {
+        var sql = PostgresHybridRetriever.BuildHybridSql(new PostgresHybridOptions { IndexGenerationColumn = null });
+
+        Assert.Contains("t.\"document_version\", NULL::text", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("index_generation", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildHybridSql_reads_the_pinned_table_in_both_legs_and_the_join()
+    {
+        var sql = PostgresHybridRetriever.BuildHybridSql(new PostgresHybridOptions(), tableName: "smartdocs__g-20261119-002");
+
+        Assert.Equal(3, CountOf(sql, "\"smartdocs__g-20261119-002\""));
+        Assert.DoesNotContain("\"chunks\"", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildHybridSql_ands_the_filter_into_both_legs_and_the_outer_select()
+    {
+        var sql = PostgresHybridRetriever.BuildHybridSql(
+            new PostgresHybridOptions(), legFilterSql: "\"tenant_id\" = @f0", outerFilterSql: "t.\"tenant_id\" = @f0");
+
+        // Dense leg: a WHERE of its own. Sparse leg: ANDed after the full-text match.
+        var dense = sql.IndexOf("WHERE (\"tenant_id\" = @f0)", StringComparison.Ordinal);
+        Assert.True(dense >= 0 && dense < sql.IndexOf("sparse AS", StringComparison.Ordinal), "the dense leg is not filtered");
+        Assert.Contains("@@ websearch_to_tsquery('english', @query) AND (\"tenant_id\" = @f0)", sql, StringComparison.Ordinal);
+        var outer = sql.IndexOf("WHERE (t.\"tenant_id\" = @f0)", StringComparison.Ordinal);
+        Assert.True(outer > sql.LastIndexOf("JOIN", StringComparison.Ordinal), "the outer select is not filtered");
+    }
+
+    [Fact]
+    public void BuildHybridSql_joins_on_the_row_key_column_when_one_is_configured()
+    {
+        var sql = PostgresHybridRetriever.BuildHybridSql(new PostgresHybridOptions { RowKeyColumn = "storage_key" });
+
+        Assert.Contains("SELECT \"storage_key\" AS row_key", sql, StringComparison.Ordinal);
+        Assert.Contains("JOIN \"chunks\" t ON t.\"storage_key\" = f.row_key", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task With_an_accessor_but_no_context_the_retriever_refuses_before_querying()
+    {
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Timeout=1");
+        await using var retriever = new PostgresHybridRetriever(
+            new UnusedEmbeddings(), dataSource, contextAccessor: new AmbientRetrievalContextAccessor());
+
+        var ex = await Assert.ThrowsAsync<RetrievalContextRequiredException>(() => retriever.RetrieveAsync("remote work", 5));
+
+        Assert.Equal(DisclosureBoundary.VectorSearch, ex.Boundary);
+    }
+
+    // ----- PostgresGenerationPointer: row compare-and-swap ----------------
+
+    [Fact]
+    public void Pointer_swap_is_a_conditional_update_on_the_revision()
+    {
+        var sql = PostgresGenerationPointer.UpdateSql(PostgresGenerationPointer.DefaultTableName);
+
+        Assert.Equal(
+            "UPDATE \"smartdocs_active_generation\" SET \"generation_id\" = @generation_id, \"physical_index\" = @physical_index, \"revision\" = \"revision\" + 1 "
+            + "WHERE \"name\" = @name AND \"revision\" = @expected",
+            sql);
+    }
+
+    [Fact]
+    public void Pointer_first_publish_inserts_and_does_nothing_on_conflict()
+    {
+        var sql = PostgresGenerationPointer.InsertSql(PostgresGenerationPointer.DefaultTableName);
+
+        Assert.Equal(
+            "INSERT INTO \"smartdocs_active_generation\" (\"name\", \"generation_id\", \"physical_index\", \"revision\") "
+            + "VALUES (@name, @generation_id, @physical_index, 1) ON CONFLICT (\"name\") DO NOTHING",
+            sql);
+    }
+
+    [Fact]
+    public void Pointer_table_has_the_spec_columns()
+    {
+        var sql = PostgresGenerationPointer.CreateTableSql(PostgresGenerationPointer.DefaultTableName);
+
+        Assert.Equal(
+            "CREATE TABLE IF NOT EXISTS \"smartdocs_active_generation\" (\"name\" text PRIMARY KEY, \"generation_id\" text NOT NULL, "
+            + "\"physical_index\" text NOT NULL, \"revision\" bigint NOT NULL)",
+            sql);
+    }
+
+    [Fact]
+    public async Task Pointer_swap_with_a_non_numeric_expected_revision_loses_without_a_round_trip()
+    {
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Timeout=1");
+        var pointer = new PostgresGenerationPointer(dataSource, "smartdocs");
+        var expected = new ActiveGeneration("g-1", "smartdocs__g-1", "\"0x01\"");
+        var next = new IndexGeneration("g-2", IndexGenerationState.Ready, "smartdocs__g-2",
+            new IndexGenerationSpec(new EmbeddingProfile("m", 3, "cosine"), "c", [], "pgvector/hnsw/v1"),
+            1, DateTimeOffset.UnixEpoch, []);
+
+        Assert.Equal("postgres-row", pointer.Kind);
+        Assert.False(await pointer.TryCompareAndSwapAsync(expected, next));
+    }
+
+    private static int CountOf(string haystack, string needle)
+    {
+        var count = 0;
+        for (var i = haystack.IndexOf(needle, StringComparison.Ordinal); i >= 0; i = haystack.IndexOf(needle, i + needle.Length, StringComparison.Ordinal))
+        {
+            count++;
+        }
+        return count;
+    }
+
+    private sealed class UnusedEmbeddings : IEmbeddingService
+    {
+        public string EmbeddingModel => "unused";
+
+        public int Dimensions => 3;
+
+        public Task<EmbeddedChunk> EmbedAsync(DocumentChunk chunk, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("not expected");
+
+        public Task<ReadOnlyMemory<float>> EmbedQueryAsync(string query, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("not expected: the scope is checked first");
+
+        public IAsyncEnumerable<EmbeddedChunk> EmbedAsync(IAsyncEnumerable<DocumentChunk> chunks, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("not expected");
     }
 }

@@ -8,6 +8,10 @@ Reciprocal Rank Fusion inside a single SQL round-trip over Npgsql — the "the d
 is the hybrid" pattern. Install this package to use Postgres as your hybrid store; it
 brings the `SmartDocs.Retrieval` engine with it.
 
+Also provides `PostgresGenerationPointer`: the active index generation as one row of
+`smartdocs_active_generation`, moved with a compare-and-swap on its revision. A request
+pinned to a generation reads that generation's table.
+
 ## Install
 
 ```bash

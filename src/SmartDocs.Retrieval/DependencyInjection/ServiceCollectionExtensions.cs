@@ -3,6 +3,7 @@ using Azure.Core;
 using Microsoft.Extensions.AI;
 using Azure.Search.Documents.Indexes;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Qdrant.Client;
 using Qdrant.Client.Grpc;
 using SmartDocs.Core.Abstractions;
@@ -179,6 +180,30 @@ public static class ServiceCollectionExtensions
         var shared = new Lazy<SearchIndexClient>(client);
         services.AddSingleton<IActiveGenerationPointer>(_ => new AzureSearchAliasGenerationPointer(shared.Value, aliasName));
         services.AddSingleton<IGenerationIndexProvisioner>(_ => new AzureSearchGenerationIndexProvisioner(shared.Value));
+        return services;
+    }
+
+    /// <summary>
+    /// Registers <see cref="PostgresGenerationPointer"/> (a row compare-and-swap in
+    /// <c>smartdocs_active_generation</c>) as the <see cref="IActiveGenerationPointer"/>.
+    /// There is no pgvector provisioner: the pinned physical index is the table
+    /// <see cref="PostgresHybridRetriever"/> reads.
+    /// </summary>
+    /// <param name="services">The DI container being built.</param>
+    /// <param name="connectionString">The Npgsql connection string.</param>
+    /// <param name="pointerName">The pointer row's <c>name</c>, e.g. the logical index name.</param>
+    /// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
+    public static IServiceCollection AddSmartDocsPostgresGenerationPointer(
+        this IServiceCollection services,
+        string connectionString,
+        string pointerName)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        ArgumentException.ThrowIfNullOrWhiteSpace(pointerName);
+
+        services.AddSingleton<IActiveGenerationPointer>(_ =>
+            new PostgresGenerationPointer(NpgsqlDataSource.Create(connectionString), pointerName, ownsDataSource: true));
         return services;
     }
 

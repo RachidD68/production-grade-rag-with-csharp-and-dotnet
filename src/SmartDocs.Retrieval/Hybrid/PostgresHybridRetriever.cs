@@ -1,8 +1,12 @@
+using System.Collections;
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Text;
 using Npgsql;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
+using SmartDocs.Core.Filtering;
 
 namespace SmartDocs.Retrieval.Hybrid;
 
@@ -20,6 +24,22 @@ namespace SmartDocs.Retrieval.Hybrid;
 /// (mirroring <see cref="SmartDocs.Retrieval.DenseRetriever"/>, so the query gets the
 /// model's query-task prefix) and passed to Postgres as a <c>::vector</c> text
 /// literal — no separate pgvector binding package is required.
+/// </para>
+/// <para>
+/// With an <see cref="IRetrievalContextAccessor"/> the retriever is request-scoped:
+/// each query needs an ambient <see cref="RetrievalContext"/> (otherwise it throws
+/// <see cref="RetrievalContextRequiredException"/> before touching the database),
+/// reads the table named by <see cref="RetrievalContext.PhysicalIndexName"/> (the
+/// generation the request was pinned to at start, through
+/// <c>PostgresGenerationPointer</c>), and ANDs <c>ctx.ToFilter()</c>, compiled to
+/// bound SQL parameters, into both legs and the outer select. A filter that does not
+/// compile fails closed: there is no post-filter in SQL.
+/// </para>
+/// <para>
+/// Each row's four stamps (<c>tenant_id</c>, <c>access_group</c>,
+/// <c>document_version</c>, <c>index_generation</c>) are read back onto
+/// <see cref="DocumentMetadata"/>; map a column to <see langword="null"/> in
+/// <see cref="PostgresHybridOptions"/> for a table that lacks it.
 /// </para>
 /// <para>
 /// This is an integration adapter: it is build-verified and correct-by-construction
@@ -40,6 +60,7 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
     private readonly bool _ownsDataSource;
     private readonly PostgresHybridOptions _options;
     private readonly string _sql;
+    private readonly IRetrievalContextAccessor? _contextAccessor;
 
     /// <summary>
     /// Creates the retriever over a connection string. The retriever builds and
@@ -49,10 +70,15 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
     /// <param name="embeddings">Embeds the query (query-task prefix applied).</param>
     /// <param name="connectionString">A standard Npgsql connection string.</param>
     /// <param name="options">Table/column configuration. Defaults are sensible for the book's schema.</param>
+    /// <param name="contextAccessor">
+    /// When set, each query reads the pinned table and the base filter of the ambient
+    /// <see cref="RetrievalContext"/>, and a query without one is refused.
+    /// </param>
     public PostgresHybridRetriever(
         IEmbeddingService embeddings,
         string connectionString,
-        PostgresHybridOptions? options = null)
+        PostgresHybridOptions? options = null,
+        IRetrievalContextAccessor? contextAccessor = null)
     {
         ArgumentNullException.ThrowIfNull(embeddings);
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
@@ -62,6 +88,7 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
         _dataSource = NpgsqlDataSource.Create(connectionString);
         _ownsDataSource = true;
         _sql = BuildHybridSql(_options);
+        _contextAccessor = contextAccessor;
     }
 
     /// <summary>
@@ -72,10 +99,15 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
     /// <param name="embeddings">Embeds the query (query-task prefix applied).</param>
     /// <param name="dataSource">A configured, caller-owned Npgsql data source.</param>
     /// <param name="options">Table/column configuration. Defaults are sensible for the book's schema.</param>
+    /// <param name="contextAccessor">
+    /// When set, each query reads the pinned table and the base filter of the ambient
+    /// <see cref="RetrievalContext"/>, and a query without one is refused.
+    /// </param>
     public PostgresHybridRetriever(
         IEmbeddingService embeddings,
         NpgsqlDataSource dataSource,
-        PostgresHybridOptions? options = null)
+        PostgresHybridOptions? options = null,
+        IRetrievalContextAccessor? contextAccessor = null)
     {
         ArgumentNullException.ThrowIfNull(embeddings);
         ArgumentNullException.ThrowIfNull(dataSource);
@@ -85,6 +117,7 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
         _dataSource = dataSource;
         _ownsDataSource = false;
         _sql = BuildHybridSql(_options);
+        _contextAccessor = contextAccessor;
     }
 
     public string Strategy => "hybrid-postgres";
@@ -97,14 +130,21 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(query);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(topK);
 
+        // Resolve the scope BEFORE any work: with an accessor, no context means no query.
+        var (sql, filterParameters) = ResolveStatement();
+
         var queryVec = await _embeddings.EmbedQueryAsync(query, cancellationToken).ConfigureAwait(false);
 
-        await using var command = _dataSource.CreateCommand(_sql);
+        await using var command = _dataSource.CreateCommand(sql);
         // Values are bound as parameters — never string-interpolated — so the
-        // query text and the embedding cannot be used for SQL injection.
+        // query text, the embedding and the filter values cannot be used for SQL injection.
         command.Parameters.AddWithValue("embedding", FormatVectorLiteral(queryVec.Span));
         command.Parameters.AddWithValue("query", query);
         command.Parameters.AddWithValue("topk", topK);
+        foreach (var (name, value) in filterParameters)
+        {
+            command.Parameters.AddWithValue(name, value);
+        }
 
         var results = new List<RetrievalResult>(topK);
         await using var reader = await command
@@ -124,7 +164,13 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
                 FiscalYear: reader.GetInt32(10),
                 Author: reader.GetString(11),
                 LastModified: DateOnly.FromDateTime(reader.GetDateTime(12)),
-                Title: reader.GetString(13));
+                Title: reader.GetString(13))
+            {
+                TenantId = NullableString(reader, 16),
+                AccessGroup = NullableString(reader, 17),
+                DocumentVersion = NullableString(reader, 18),
+                IndexGeneration = NullableString(reader, 19),
+            };
 
             var chunk = new DocumentChunk(
                 ChunkId: reader.GetString(0),
@@ -142,12 +188,38 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
         return results;
     }
 
+    private static string? NullableString(NpgsqlDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+
+    /// <summary>
+    /// The statement of this query: the prebuilt one without an accessor; the
+    /// pinned table plus the compiled context filter with one.
+    /// </summary>
+    private (string Sql, IReadOnlyList<KeyValuePair<string, object>> Parameters) ResolveStatement()
+    {
+        if (_contextAccessor is null)
+        {
+            return (_sql, []);
+        }
+
+        var ctx = _contextAccessor.Current ?? throw new RetrievalContextRequiredException(DisclosureBoundary.VectorSearch);
+        var filter = ctx.ToFilter();
+        // Throws NotSupportedException rather than dropping a clause: fail closed.
+        var legs = PostgresFilterCompiler.Compile(filter, _options);
+        var outer = PostgresFilterCompiler.Compile(filter, _options, qualifier: "t");
+        return (BuildHybridSql(_options, ctx.PhysicalIndexName, legs.Sql, outer.Sql), legs.Parameters);
+    }
+
     /// <summary>
     /// Builds the single RRF-in-SQL statement. Extracted and made
     /// <see langword="internal"/> so the SQL is unit-testable without a live
     /// PostgreSQL (the unit test asserts on the structural invariants — the RRF
     /// constant, the cosine operator, and the FTS functions).
     /// </summary>
+    /// <param name="o">Table and column configuration.</param>
+    /// <param name="tableName">The table to read; <see langword="null"/> uses <see cref="PostgresHybridOptions.TableName"/>. A pinned generation passes its physical index name.</param>
+    /// <param name="legFilterSql">A predicate over unqualified columns, ANDed into both legs.</param>
+    /// <param name="outerFilterSql">The same predicate over the <c>t.</c>-qualified columns, ANDed into the outer select.</param>
     /// <remarks>
     /// The CTE unions two ranked legs and fuses them by summing
     /// <c>1.0 / (60 + rank)</c> (c = 60). The dense leg ranks by the pgvector
@@ -163,14 +235,26 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
     /// Postgres you need an extension such as <c>pg_search</c> / ParadeDB; the
     /// built-in FTS shown here is the no-extra-extension baseline.
     /// </para>
+    /// <para>
+    /// The legs are joined back to the table on <see cref="PostgresHybridOptions.RowKeyColumn"/>
+    /// (default: the chunk-id column). A table that holds several tenants' or several
+    /// versions' copies of one chunk id should key its rows by
+    /// <c>StorageKey.ToPointKey()</c> and name that column there.
+    /// </para>
     /// </remarks>
-    internal static string BuildHybridSql(PostgresHybridOptions o)
+    internal static string BuildHybridSql(
+        PostgresHybridOptions o,
+        string? tableName = null,
+        string? legFilterSql = null,
+        string? outerFilterSql = null)
     {
         ArgumentNullException.ThrowIfNull(o);
 
-        // Identifiers come from configuration, not user input, and are quoted.
-        var table = Quote(o.TableName);
+        // Identifiers come from configuration or from the generation registry, not
+        // from user input, and are quoted.
+        var table = Quote(tableName ?? o.TableName);
         var id = Quote(o.ChunkIdColumn);
+        var rowKey = Quote(o.RowKeyColumn ?? o.ChunkIdColumn);
         var docId = Quote(o.DocumentIdColumn);
         var idx = Quote(o.ChunkIndexColumn);
         var text = Quote(o.TextColumn);
@@ -187,38 +271,46 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
         var title = Quote(o.TitleColumn);
         var start = Quote(o.StartOffsetColumn);
         var end = Quote(o.EndOffsetColumn);
+        var stamps = string.Join(", ",
+            new[] { o.TenantIdColumn, o.AccessGroupColumn, o.DocumentVersionColumn, o.IndexGenerationColumn }
+                .Select(c => c is null ? "NULL::text" : "t." + Quote(c)));
         var cfg = o.TextSearchConfig; // a regconfig name, e.g. 'english'
+
+        var denseWhere = legFilterSql is null ? string.Empty : $"\n    WHERE ({legFilterSql})";
+        var sparseAnd = legFilterSql is null ? string.Empty : $" AND ({legFilterSql})";
+        var outerWhere = outerFilterSql is null ? string.Empty : $"\nWHERE ({outerFilterSql})";
 
         var sb = new StringBuilder();
         sb.Append(CultureInfo.InvariantCulture, $@"
 WITH dense AS (
-    SELECT {id} AS chunk_id,
+    SELECT {rowKey} AS row_key,
            ROW_NUMBER() OVER (ORDER BY {emb} <=> @embedding::vector) AS rank
-    FROM {table}
+    FROM {table}{denseWhere}
     ORDER BY {emb} <=> @embedding::vector
     LIMIT (@topk * {o.CandidateMultiplier})
 ),
 sparse AS (
-    SELECT {id} AS chunk_id,
+    SELECT {rowKey} AS row_key,
            ROW_NUMBER() OVER (
                ORDER BY ts_rank_cd({ts}, websearch_to_tsquery('{cfg}', @query)) DESC
            ) AS rank
     FROM {table}
-    WHERE {ts} @@ websearch_to_tsquery('{cfg}', @query)
+    WHERE {ts} @@ websearch_to_tsquery('{cfg}', @query){sparseAnd}
     LIMIT (@topk * {o.CandidateMultiplier})
 ),
 fused AS (
-    SELECT COALESCE(d.chunk_id, s.chunk_id) AS chunk_id,
+    SELECT COALESCE(d.row_key, s.row_key) AS row_key,
            COALESCE(1.0 / ({RrfConstant} + d.rank), 0.0)
          + COALESCE(1.0 / ({RrfConstant} + s.rank), 0.0) AS score
     FROM dense d
-    FULL OUTER JOIN sparse s ON d.chunk_id = s.chunk_id
+    FULL OUTER JOIN sparse s ON d.row_key = s.row_key
 )
 SELECT t.{id}, t.{docId}, t.{idx}, t.{text}, f.score,
        t.{silo}, t.{dept}, t.{office}, t.{conf}, t.{docType},
-       t.{fy}, t.{author}, t.{modified}, t.{title}, t.{start}, t.{end}
+       t.{fy}, t.{author}, t.{modified}, t.{title}, t.{start}, t.{end},
+       {stamps}
 FROM fused f
-JOIN {table} t ON t.{id} = f.chunk_id
+JOIN {table} t ON t.{rowKey} = f.row_key{outerWhere}
 ORDER BY f.score DESC
 LIMIT @topk;");
         return sb.ToString();
@@ -250,7 +342,7 @@ LIMIT @topk;");
     /// embedded double quotes. Identifiers originate from configuration, not from
     /// user input; this is defense-in-depth, not a user-input boundary.
     /// </summary>
-    private static string Quote(string identifier)
+    internal static string Quote(string identifier)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(identifier);
         return "\"" + identifier.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
@@ -277,7 +369,10 @@ LIMIT @topk;");
 /// </summary>
 public sealed class PostgresHybridOptions
 {
-    /// <summary>The table holding chunk rows. Default <c>chunks</c>.</summary>
+    /// <summary>
+    /// The table holding chunk rows when no <c>RetrievalContext</c> pins one. Default
+    /// <c>chunks</c>. A pinned request reads the generation's physical index name instead.
+    /// </summary>
     public string TableName { get; init; } = "chunks";
 
     /// <summary>The text-search configuration (regconfig) for <c>websearch_to_tsquery</c>. Default <c>english</c>.</summary>
@@ -289,8 +384,16 @@ public sealed class PostgresHybridOptions
     /// </summary>
     public int CandidateMultiplier { get; init; } = 4;
 
-    /// <summary>The <c>chunk_id</c> column (primary key, text). Default <c>chunk_id</c>.</summary>
+    /// <summary>The <c>chunk_id</c> column (text). Default <c>chunk_id</c>.</summary>
     public string ChunkIdColumn { get; init; } = "chunk_id";
+
+    /// <summary>
+    /// The unique row key the fused legs are joined back on. <see langword="null"/>
+    /// (default) uses <see cref="ChunkIdColumn"/>, which is unique only while every
+    /// row is unstamped. A table holding several tenants or versions of one chunk id
+    /// keys its rows by <c>StorageKey.ToPointKey()</c> and names that column here.
+    /// </summary>
+    public string? RowKeyColumn { get; init; }
 
     /// <summary>The <c>document_id</c> column. Default <c>document_id</c>.</summary>
     public string DocumentIdColumn { get; init; } = "document_id";
@@ -339,4 +442,269 @@ public sealed class PostgresHybridOptions
 
     /// <summary>The title metadata column. Default <c>title</c>.</summary>
     public string TitleColumn { get; init; } = "title";
+
+    /// <summary>
+    /// The owning-tenant stamp column (text, nullable). Default <c>tenant_id</c>.
+    /// <see langword="null"/> for a table without it: the stamp reads as null, and a
+    /// <c>RetrievalContext</c> query is refused, because its tenant clause cannot be compiled.
+    /// </summary>
+    public string? TenantIdColumn { get; init; } = "tenant_id";
+
+    /// <summary>The ACL-group stamp column (text, nullable). Default <c>access_group</c>; <see langword="null"/> when absent.</summary>
+    public string? AccessGroupColumn { get; init; } = "access_group";
+
+    /// <summary>The document-version stamp column (text, nullable). Default <c>document_version</c>; <see langword="null"/> when absent.</summary>
+    public string? DocumentVersionColumn { get; init; } = "document_version";
+
+    /// <summary>The index-generation stamp column (text, nullable). Default <c>index_generation</c>; <see langword="null"/> when absent.</summary>
+    public string? IndexGenerationColumn { get; init; } = "index_generation";
+}
+
+/// <summary>A compiled SQL predicate and the values its <c>@fN</c> placeholders bind to.</summary>
+/// <param name="Sql">The predicate, e.g. <c>("tenant_id" = @f0 AND "confidentiality" = ANY(@f1))</c>.</param>
+/// <param name="Parameters">Placeholder name (without <c>@</c>) and value, in order.</param>
+internal sealed record PostgresSqlFilter(string Sql, IReadOnlyList<KeyValuePair<string, object>> Parameters);
+
+/// <summary>
+/// Compiles a <see cref="MetadataFilter"/> to a PostgreSQL predicate over the
+/// columns of <see cref="PostgresHybridOptions"/>, with every value bound as a
+/// parameter. It reads the same node family as the Qdrant and Azure AI Search
+/// compilers: <c>==</c> / <c>!=</c> (null-safe, <c>IS DISTINCT FROM</c>),
+/// <c>&amp;&amp;</c> / <c>||</c>, range comparisons, <c>== null</c> (<c>IS NULL</c>),
+/// constant-collection <c>Contains</c> (<c>= ANY(@f)</c>), and the <c>Invoke</c>
+/// nodes that <see cref="MetadataFilter.And"/> composes.
+/// </summary>
+/// <remarks>
+/// Anything else throws <see cref="NotSupportedException"/>: in SQL there is no
+/// post-filter to fall back on, so a clause is never silently dropped.
+/// </remarks>
+internal static class PostgresFilterCompiler
+{
+    /// <summary>Compile <paramref name="filter"/>; <paramref name="qualifier"/> prefixes each column (e.g. <c>t</c>).</summary>
+    public static PostgresSqlFilter Compile(MetadataFilter filter, PostgresHybridOptions options, string qualifier = "")
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        ArgumentNullException.ThrowIfNull(options);
+        var param = filter.Predicate.Parameters[0];
+        var state = new State(options, qualifier.Length == 0 ? string.Empty : qualifier + ".", param);
+        var sql = state.Visit(new Inliner().Visit(filter.Predicate.Body));
+        return new PostgresSqlFilter(sql, state.Parameters);
+    }
+
+    private sealed class State(PostgresHybridOptions options, string prefix, ParameterExpression param)
+    {
+        public List<KeyValuePair<string, object>> Parameters { get; } = [];
+
+        public string Visit(Expression node) => node.NodeType switch
+        {
+            ExpressionType.AndAlso => Combine((BinaryExpression)node, "AND"),
+            ExpressionType.OrElse => Combine((BinaryExpression)node, "OR"),
+            ExpressionType.Equal or ExpressionType.NotEqual or ExpressionType.LessThan or ExpressionType.LessThanOrEqual
+                or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual => Comparison((BinaryExpression)node),
+            ExpressionType.Call => Contains((MethodCallExpression)node),
+            ExpressionType.Constant when node is ConstantExpression { Value: bool b } => b ? "TRUE" : "FALSE",
+            _ => throw new NotSupportedException($"Unsupported SQL filter node {node.NodeType}: {node}."),
+        };
+
+        private string Combine(BinaryExpression bin, string op) => $"({Visit(bin.Left)} {op} {Visit(bin.Right)})";
+
+        private string Comparison(BinaryExpression bin)
+        {
+            var type = bin.NodeType;
+            // member <op> value, or value <op> member with the operator flipped.
+            if (!(TryColumn(bin.Left, out var column) && TryValue(bin.Right, out var value)))
+            {
+                if (!(TryColumn(bin.Right, out column) && TryValue(bin.Left, out value)))
+                {
+                    throw new NotSupportedException($"Unsupported SQL comparison {bin}.");
+                }
+                type = Flip(type);
+            }
+
+            if (value is null)
+            {
+                return type switch
+                {
+                    ExpressionType.Equal => $"{column} IS NULL",
+                    ExpressionType.NotEqual => $"{column} IS NOT NULL",
+                    _ => throw new NotSupportedException($"A range comparison with null is always false: {bin}."),
+                };
+            }
+
+            var placeholder = Bind(value);
+            return type switch
+            {
+                ExpressionType.Equal => $"{column} = {placeholder}",
+                // C# '!=' is true for a null column; SQL '<>' would yield NULL.
+                ExpressionType.NotEqual => $"{column} IS DISTINCT FROM {placeholder}",
+                ExpressionType.LessThan => $"{column} < {placeholder}",
+                ExpressionType.LessThanOrEqual => $"{column} <= {placeholder}",
+                ExpressionType.GreaterThan => $"{column} > {placeholder}",
+                _ => $"{column} >= {placeholder}",
+            };
+        }
+
+        private string Contains(MethodCallExpression call)
+        {
+            Expression? collection = null;
+            Expression? member = null;
+            if (call.Method.Name == "Contains")
+            {
+                if (call.Object is not null && call.Arguments.Count == 1)
+                {
+                    collection = call.Object;
+                    member = call.Arguments[0];
+                }
+                else if (call.Object is null && call.Arguments.Count == 2)
+                {
+                    collection = call.Arguments[0];
+                    member = call.Arguments[1];
+                }
+            }
+
+            if (collection is not null && member is not null
+                && TryColumn(member, out var column)
+                && TryValue(UnwrapSpanConversion(collection), out var raw)
+                && raw is IEnumerable enumerable and not string)
+            {
+                var values = enumerable.Cast<object?>().Where(v => v is not null).ToList();
+                if (values.Count == 0)
+                {
+                    return "FALSE";
+                }
+                return values.TrueForAll(v => v is string)
+                    ? $"{column} = ANY({Bind(values.Cast<string>().ToArray())})"
+                    : values.TrueForAll(v => v is int)
+                        ? $"{column} = ANY({Bind(values.Cast<int>().ToArray())})"
+                        : throw new NotSupportedException($"Contains over {values[0]!.GetType().Name} values is not supported.");
+            }
+            throw new NotSupportedException($"Unsupported SQL filter call {call.Method.Name}.");
+        }
+
+        private string Bind(object value)
+        {
+            var name = "f" + Parameters.Count.ToString(CultureInfo.InvariantCulture);
+            Parameters.Add(new KeyValuePair<string, object>(name, value));
+            return "@" + name;
+        }
+
+        private bool TryColumn(Expression expr, out string column)
+        {
+            if (expr is UnaryExpression { NodeType: ExpressionType.Convert } u)
+            {
+                expr = u.Operand;
+            }
+            if (expr is MemberExpression me && me.Expression == param)
+            {
+                var name = ColumnOf(me.Member.Name)
+                    ?? throw new NotSupportedException($"'{me.Member.Name}' has no mapped column in PostgresHybridOptions.");
+                column = prefix + PostgresHybridRetriever.Quote(name);
+                return true;
+            }
+            column = string.Empty;
+            return false;
+        }
+
+        private string? ColumnOf(string property) => property switch
+        {
+            nameof(DocumentMetadata.Id) => options.DocumentIdColumn,
+            nameof(DocumentMetadata.Silo) => options.SiloColumn,
+            nameof(DocumentMetadata.Department) => options.DepartmentColumn,
+            nameof(DocumentMetadata.Office) => options.OfficeColumn,
+            nameof(DocumentMetadata.ConfidentialityLevel) => options.ConfidentialityColumn,
+            nameof(DocumentMetadata.DocumentType) => options.DocumentTypeColumn,
+            nameof(DocumentMetadata.FiscalYear) => options.FiscalYearColumn,
+            nameof(DocumentMetadata.Author) => options.AuthorColumn,
+            nameof(DocumentMetadata.LastModified) => options.LastModifiedColumn,
+            nameof(DocumentMetadata.Title) => options.TitleColumn,
+            nameof(DocumentMetadata.TenantId) => options.TenantIdColumn,
+            nameof(DocumentMetadata.AccessGroup) => options.AccessGroupColumn,
+            nameof(DocumentMetadata.DocumentVersion) => options.DocumentVersionColumn,
+            nameof(DocumentMetadata.IndexGeneration) => options.IndexGenerationColumn,
+            _ => null,
+        };
+
+        private bool TryValue(Expression expr, out object? value)
+        {
+            if (expr is UnaryExpression { NodeType: ExpressionType.Convert } u)
+            {
+                expr = u.Operand;
+            }
+            if (expr is ConstantExpression ce)
+            {
+                value = ce.Value;
+                return true;
+            }
+            if (!References(expr))
+            {
+                // A captured local, a closure field or another closed-over subtree.
+                value = Expression.Lambda(Expression.Convert(expr, typeof(object))).Compile().DynamicInvoke();
+                return true;
+            }
+            value = null;
+            return false;
+        }
+
+        private bool References(Expression expr)
+        {
+            var finder = new Finder(param);
+            finder.Visit(expr);
+            return finder.Found;
+        }
+    }
+
+    private static Expression UnwrapSpanConversion(Expression expr)
+    {
+        if (expr is MethodCallExpression { Method.Name: "op_Implicit", Arguments.Count: 1 } conversion)
+        {
+            expr = conversion.Arguments[0];
+        }
+        if (expr is UnaryExpression { NodeType: ExpressionType.Convert } u)
+        {
+            expr = u.Operand;
+        }
+        return expr;
+    }
+
+    private static ExpressionType Flip(ExpressionType t) => t switch
+    {
+        ExpressionType.LessThan => ExpressionType.GreaterThan,
+        ExpressionType.LessThanOrEqual => ExpressionType.GreaterThanOrEqual,
+        ExpressionType.GreaterThan => ExpressionType.LessThan,
+        ExpressionType.GreaterThanOrEqual => ExpressionType.LessThanOrEqual,
+        _ => t,
+    };
+
+    /// <summary>Rewrites <c>Invoke(lambda, p)</c> into the lambda body over the outer parameter.</summary>
+    private sealed class Inliner : ExpressionVisitor
+    {
+        private readonly Dictionary<ParameterExpression, Expression> _substitutions = [];
+
+        protected override Expression VisitInvocation(InvocationExpression node)
+        {
+            if (node.Expression is not LambdaExpression lambda)
+            {
+                return base.VisitInvocation(node);
+            }
+            for (var i = 0; i < lambda.Parameters.Count && i < node.Arguments.Count; i++)
+            {
+                _substitutions[lambda.Parameters[i]] = Visit(node.Arguments[i]);
+            }
+            return Visit(lambda.Body);
+        }
+
+        protected override Expression VisitParameter(ParameterExpression node)
+            => _substitutions.TryGetValue(node, out var replacement) ? replacement : node;
+    }
+
+    private sealed class Finder(ParameterExpression param) : ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            Found |= node == param;
+            return base.VisitParameter(node);
+        }
+    }
 }
