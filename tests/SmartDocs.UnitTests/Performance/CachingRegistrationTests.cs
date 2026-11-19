@@ -93,6 +93,25 @@ public sealed class CachingRegistrationTests
     }
 
     [Fact]
+    public async Task A_registered_disclosure_guard_reauthorizes_every_retrieval_cache_hit()
+    {
+        var guard = new CountingGuard();
+        var services = new ServiceCollection();
+        services.AddDistributedMemoryCache();
+        services.AddSingleton<IRetriever>(new CountingRetriever());
+        services.AddSingleton<IRetrievalContextAccessor, AmbientRetrievalContextAccessor>();
+        services.AddSingleton<IDisclosureGuard>(guard);
+        services.AddRetrievalCache();
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+
+        var ctx = CacheScopeIsolationTests.Ctx("Internal");
+        await AskAsync(provider, ctx);   // miss: the write is checked
+        await AskAsync(provider, ctx);   // hit: reauthorized
+
+        Assert.Equal([DisclosureBoundary.RetrievalCache, DisclosureBoundary.RetrievalCache], guard.Boundaries);
+    }
+
+    [Fact]
     public void AddResponseCache_decorates_the_registered_pipeline()
     {
         var services = new ServiceCollection();
@@ -139,6 +158,19 @@ public sealed class CachingRegistrationTests
         {
             Calls++;
             return Task.FromResult<IReadOnlyList<RetrievalResult>>([]);
+        }
+    }
+
+    private sealed class CountingGuard : IDisclosureGuard
+    {
+        public List<DisclosureBoundary> Boundaries { get; } = [];
+
+        public ValueTask<DisclosureResult> AuthorizeAsync(
+            DisclosureBoundary boundary, RetrievalContext context, IReadOnlyList<RetrievalResult> candidates,
+            CancellationToken cancellationToken = default)
+        {
+            Boundaries.Add(boundary);
+            return ValueTask.FromResult(new DisclosureResult(candidates, [], context, EntitlementsChanged: false));
         }
     }
 

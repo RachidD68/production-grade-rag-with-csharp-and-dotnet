@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Caching.Distributed;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Generation;
 using SmartDocs.Performance.Caching;
 using SmartDocs.Performance.Observability;
@@ -21,19 +22,26 @@ namespace SmartDocs.Performance;
 public sealed record ResponseCacheIdentity(string PromptTemplateVersion, string ModelId);
 
 /// <summary>
-/// Layer 1 of the caching stack (Ch 21): a full-response cache. Decorates an
+/// Layer 1 of the caching stack (Ch 24): a full-response cache. Decorates an
 /// inner <see cref="IRagPipeline"/> and, on a repeat of the same normalized
 /// question <em>by a caller with the same access partition</em>, serves the
 /// entire <see cref="RagResponse"/> from an <see cref="IDistributedCache"/> —
 /// skipping retrieval, augmentation, and generation altogether.
 /// <para>
 /// The key encodes every input the cached answer depends on: a versioned prefix,
-/// the caller's <see cref="ICacheScope.PartitionKey"/> (clearance, office, silo,
-/// index generation), the <see cref="ResponseCacheIdentity"/> (prompt template,
-/// model), and a SHA-256 digest of the normalized question — never the raw text.
-/// When the scope has no partition the cache is bypassed, never shared. On a hit,
-/// every cited source is re-checked with <see cref="ICacheScope.Permits"/>; a hit
-/// the caller may not fully see is treated as a miss.
+/// the caller's <see cref="ICacheScope.PartitionKey"/> (tenant, clearance, office,
+/// silo, groups, ACL policy version, index generation), the
+/// <see cref="ResponseCacheIdentity"/> (prompt template, model), and a SHA-256 digest
+/// of the normalized question — never the raw text. When the scope has no partition
+/// the cache is bypassed, never shared.
+/// </para>
+/// <para>
+/// A hit is a trust crossing (<see cref="DisclosureBoundary.ResponseCache"/>). With an
+/// <see cref="IDisclosureGuard"/>, every cited source is reauthorized under the
+/// request's context: any denial is a miss, the entry is evicted and
+/// <c>smartdocs.cache.reauth_denied</c> is incremented. A fresh answer is not stored
+/// while the entitlements have changed since the request began. Without a guard,
+/// every cited source is re-checked with <see cref="ICacheScope.Permits"/>.
 /// </para>
 /// <para>
 /// Backed by <see cref="IDistributedCache"/> (Redis in production) rather than a
@@ -66,6 +74,7 @@ public sealed class ResponseCache : IRagPipeline
     private readonly ICacheScope _scope;
     private readonly string _identityDigest;
     private readonly CachedDependencyTracker? _dependencies;
+    private readonly IDisclosureGuard? _guard;
 
     /// <summary>The default time-to-live applied to cached responses.</summary>
     public TimeSpan Ttl { get; }
@@ -77,10 +86,16 @@ public sealed class ResponseCache : IRagPipeline
     /// <param name="identity">The prompt template and model the answers depend on.</param>
     /// <param name="ttl">Time-to-live for cached entries. Defaults to 10 minutes.</param>
     /// <param name="dependencies">
-    /// Optional reverse-dependency index (Ch 22). When supplied, each stored entry
+    /// Optional reverse-dependency index (Ch 24). When supplied, each stored entry
     /// registers the chunk ids it cited, so a later
     /// <see cref="CacheInvalidator.InvalidateForDocumentAsync"/> can evict it when a
     /// source document changes. An entry the (full) index refuses is not stored.
+    /// </param>
+    /// <param name="guard">
+    /// Optional disclosure guard. When supplied, every hit is reauthorized at the
+    /// <see cref="DisclosureBoundary.ResponseCache"/> boundary under the request's <see cref="ICacheScope.Context"/>: any denial is
+    /// a miss that evicts the entry. A fresh value is not stored when the guard reports
+    /// <see cref="DisclosureResult.EntitlementsChanged"/>. Without a context the cache bypasses.
     /// </param>
     public ResponseCache(
         IRagPipeline inner,
@@ -88,7 +103,8 @@ public sealed class ResponseCache : IRagPipeline
         ICacheScope scope,
         ResponseCacheIdentity identity,
         TimeSpan? ttl = null,
-        CachedDependencyTracker? dependencies = null)
+        CachedDependencyTracker? dependencies = null,
+        IDisclosureGuard? guard = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
         ArgumentNullException.ThrowIfNull(cache);
@@ -101,6 +117,7 @@ public sealed class ResponseCache : IRagPipeline
         _scope = scope;
         _identityDigest = CacheKeys.Digest("identity:v1", identity.PromptTemplateVersion, identity.ModelId);
         _dependencies = dependencies;
+        _guard = guard;
         Ttl = ttl ?? TimeSpan.FromMinutes(10);
     }
 
@@ -212,33 +229,46 @@ public sealed class ResponseCache : IRagPipeline
             return null;
         }
 
+        // A hit is a trust crossing: never serve one citing a source this caller may not see.
         var cached = JsonSerializer.Deserialize<RagResponse>(bytes, SerializerOptions);
+        if (cached is not null
+            && await CacheReauthorization.PermitsHitAsync(
+                _scope, _guard, DisclosureBoundary.ResponseCache, Layer, cached.Sources, ct).ConfigureAwait(false))
+        {
+            return cached;
+        }
 
-        // Defence in depth: never serve a hit citing a source this caller may not see.
-        return cached is not null && cached.Sources.All(s => _scope.Permits(s.Chunk.Metadata))
-            ? cached
-            : null;
+        await _cache.RemoveAsync(key, ct).ConfigureAwait(false);
+        return null;
     }
 
-    private Task SetAsync(string key, RagResponse response, CancellationToken ct)
+    private async Task SetAsync(string key, RagResponse response, CancellationToken ct)
     {
-        // Register the chunks this answer cited so a later document change can
-        // evict the entry through the dependency tracker (Ch 22). If the tracker
-        // is full, do not store an entry nothing could invalidate.
+        // No write under a stale context: if the entitlements changed since the request
+        // began, its partition key no longer describes the caller.
+        if (!await CacheReauthorization.MayWriteAsync(
+                _scope, _guard, DisclosureBoundary.ResponseCache, response.Sources, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        // Register the rows this answer cited so a later publication can evict the
+        // entry through the dependency tracker (Ch 24). If the tracker is full, do not
+        // store an entry nothing could invalidate.
         if (_dependencies is not null
             && !_dependencies.RegisterEntry(key, response.Sources.Select(s => s.Chunk.ChunkId), Ttl))
         {
-            return Task.CompletedTask;
+            return;
         }
 
         var bytes = JsonSerializer.SerializeToUtf8Bytes(response, SerializerOptions);
         var options = new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = Ttl };
-        return _cache.SetAsync(key, bytes, options, ct);
+        await _cache.SetAsync(key, bytes, options, ct).ConfigureAwait(false);
     }
 
     // null => no access partition => bypass the cache.
     private string? KeyFor(string question) =>
-        _scope.PartitionKey is { Length: > 0 } partition
+        CacheReauthorization.HasPartition(_scope, _guard, out var partition)
             ? $"{KeyPrefix}{partition}:{_identityDigest}:{CacheKeys.Digest(CacheKeys.NormalizeQuery(question))}"
             : null;
 }

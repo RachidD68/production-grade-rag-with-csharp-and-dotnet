@@ -51,7 +51,8 @@ public static class CachingRegistration
 
     /// <summary>
     /// Decorate the last registered <see cref="IRetriever"/> with a scoped
-    /// <see cref="RetrievalCache"/>. The inner registration keeps its own lifetime.
+    /// <see cref="RetrievalCache"/>. The inner registration keeps its own lifetime. A
+    /// registered <see cref="IDisclosureGuard"/> reauthorizes every hit.
     /// </summary>
     /// <param name="services">The DI service collection.</param>
     /// <param name="ttl">Entry time-to-live; <see langword="null"/> uses the cache's default.</param>
@@ -67,13 +68,15 @@ public static class CachingRegistration
             sp.GetRequiredService<IDistributedCache>(),
             sp.GetRequiredService<ICacheScope>(),
             ttl,
-            sp.GetRequiredService<CachedDependencyTracker>()));
+            sp.GetRequiredService<CachedDependencyTracker>(),
+            sp.GetService<IDisclosureGuard>()));
         return services;
     }
 
     /// <summary>
     /// Decorate the last registered <see cref="IRagPipeline"/> with a scoped
-    /// <see cref="ResponseCache"/>. The inner registration keeps its own lifetime.
+    /// <see cref="ResponseCache"/>. The inner registration keeps its own lifetime. A
+    /// registered <see cref="IDisclosureGuard"/> reauthorizes every hit.
     /// </summary>
     /// <param name="services">The DI service collection.</param>
     /// <param name="identity">The prompt template and model the cached answers depend on.</param>
@@ -95,7 +98,8 @@ public static class CachingRegistration
             sp.GetRequiredService<ICacheScope>(),
             identity,
             ttl,
-            sp.GetRequiredService<CachedDependencyTracker>()));
+            sp.GetRequiredService<CachedDependencyTracker>(),
+            sp.GetService<IDisclosureGuard>()));
         return services;
     }
 
