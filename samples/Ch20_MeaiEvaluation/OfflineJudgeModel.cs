@@ -25,7 +25,11 @@ internal sealed partial class OfflineJudgeModel : IChatClient
 
     private static readonly Dictionary<string, string> Digits = new(StringComparer.Ordinal)
     {
-        ["3"] = "three", ["10"] = "ten", ["15"] = "fifteen", ["16"] = "sixteen", ["20"] = "twenty",
+        ["3"] = "three",
+        ["10"] = "ten",
+        ["15"] = "fifteen",
+        ["16"] = "sixteen",
+        ["20"] = "twenty",
     };
 
     private static readonly HashSet<string> NumberWords = new(StringComparer.Ordinal)
