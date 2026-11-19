@@ -53,6 +53,15 @@ public sealed record SecurityContext(string ClearanceLevel, string? Office = nul
         return filter;
     }
 
+    /// <summary>True when <paramref name="confidentialityLevel"/> is at or below the clearance (the ceiling clause of <see cref="ToFilter"/>).</summary>
+    internal bool PermitsLevel(string confidentialityLevel) =>
+        Array.IndexOf(Levels, confidentialityLevel, 0, ClampIndex(ClearanceLevel) + 1) >= 0;
+
+    /// <summary>True when the office and silo scopes of <see cref="ToFilter"/> hold.</summary>
+    internal bool PermitsScope(string office, string silo) =>
+        (string.IsNullOrWhiteSpace(Office) || office == Office)
+        && (string.IsNullOrWhiteSpace(Silo) || silo == Silo);
+
     /// <summary>Index of the clearance level; an unknown level clamps to the most restrictive (Public).</summary>
     private static int ClampIndex(string level)
     {
