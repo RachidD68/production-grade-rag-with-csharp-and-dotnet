@@ -66,8 +66,14 @@ param searchIndexName string = 'smartdocs-chunks'
 @description('Qdrant collection the API queries (SmartDocs:Retrieval:Qdrant:Collection). Read when hybridBackend = qdrant.')
 param qdrantCollection string = 'smartdocs-chunks'
 
-@description('Azure App Configuration endpoint (SmartDocs:AppConfig:Endpoint). The API binds it and probes it as an optional readiness dependency; the App Configuration provider is not wired in this host, so feature flags still come from the app's own configuration.')
+@description('Azure App Configuration endpoint (SmartDocs:AppConfig:Endpoint). The API binds it and probes it as an optional readiness dependency; the App Configuration provider is not wired in this host, so feature flags still come from the configuration of the app itself.')
 param appConfigEndpoint string = ''
+
+@description('OAuth 2.0 authority that issues the access tokens of the API (SmartDocs:Authentication:Authority). Defaults to the Entra ID v2.0 endpoint of this tenant.')
+param apiAuthority string = '${az.environment().authentication.loginEndpoint}${tenant().tenantId}/v2.0'
+
+@description('Audience (App ID URI) every access token must carry (SmartDocs:Authentication:Audience).')
+param apiAudience string = 'api://smartdocs-api-${environment}'
 
 var tags = {
   environment: environment
@@ -94,6 +100,36 @@ var appSettings = [
   {
     name: 'APPLICATIONINSIGHTS_CONNECTION_STRING'
     value: appInsightsConnectionString
+  }
+  // --- Composition (Ch 29) ---
+  // The API validates every setting below against the AzureReference profile at startup and
+  // refuses to start, listing every failed check. GET /health/composition reports the result.
+  {
+    name: 'SmartDocs__Composition'
+    value: 'AzureReference'
+  }
+  // The durable document and generation registries the reindex job writes (one writer, Q6);
+  // the API reads them lock-free over the App Service shared /home mount.
+  {
+    name: 'WEBSITES_ENABLE_APP_SERVICE_STORAGE'
+    value: 'true'
+  }
+  {
+    name: 'SmartDocs__Registry__Directory'
+    value: '/home/smartdocs/registry'
+  }
+  {
+    name: 'SmartDocs__Generations__Directory'
+    value: '/home/smartdocs/generations'
+  }
+  // Entra ID JWT bearer: /api/ask and /api/ask/stream need a token carrying 'tid' and 'sub'.
+  {
+    name: 'SmartDocs__Authentication__Authority'
+    value: apiAuthority
+  }
+  {
+    name: 'SmartDocs__Authentication__Audience'
+    value: apiAudience
   }
   // --- Config + feature management (Azure App Configuration) ---
   // Every SmartDocs__* name below is a structured key the API binds (__ is the ':'

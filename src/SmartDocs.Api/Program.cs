@@ -1,16 +1,19 @@
 // SmartDocs.Api — Ch 10, hardened in Ch 25.
 //
-// /health             diagnostic; reports active provider + models
-// /api/ask            POST { question }; one-shot answer with its sources in
-//                     context and the citations parsed from the answer
-// /api/ask/stream     POST { question }; SSE stream of {sources, token*, citations, done}
-//                     using ASP.NET Core 10's first-class TypedResults.ServerSentEvents
+// /health              diagnostic; reports active provider + models
+// /health/composition  the named composition, every startup check, the revocation SLA
+// /api/ask             POST { question }; one-shot answer with its sources in
+//                      context and the citations parsed from the answer
+// /api/ask/stream      POST { question }; SSE stream of {sources, token*, citations, done}
+//                      using ASP.NET Core 10's first-class TypedResults.ServerSentEvents
 //
-// The vector store is chosen by SmartDocs:Retrieval:Backend. In Development it
-// defaults to an in-memory store seeded with the Ch 1 HR snippets (DemoCorpus);
-// every other environment must name qdrant or azure-search, and startup fails
-// when it does not. Retrieval is dense (plus the configured reranker); no graph
-// retriever is composed in this host.
+// The host is one of three named compositions (SmartDocs:Composition, Ch 29):
+// OfflineDemo (Development only, no key, the seeded HR snippets, a fixed demo
+// principal), LocalReference (Ollama + Qdrant + the file registries + JWT) or
+// AzureReference (Azure OpenAI + Azure AI Search or Qdrant + Redis + Entra ID JWT).
+// Startup validates the configuration against the profile and refuses to start,
+// listing every failed check. Retrieval is dense (plus the configured reranker)
+// over the authorized store; no graph retriever is composed in this host.
 
 using System.Net.ServerSentEvents;
 using Microsoft.Extensions.AI;
@@ -63,26 +66,15 @@ builder.Services.AddSmartDocsHealthChecks(builder.Configuration);
 
 // --- Retrieval and generation (Ch 10, Ch 25) -----------------------------------
 
-// The caller's SecurityContext, built from the authenticated principal (clearance /
-// office / silo claims). Null for an anonymous request: retrieval stays unfiltered
-// and both caches bypass themselves. The API has no authentication scheme of its
-// own yet; a host that adds one gets per-caller filtering and cache partitions.
-builder.Services.AddSmartDocsCallerScope();
-
-// The vector store comes from SmartDocs:Retrieval:Backend (the setting the Bicep
-// writes): in-memory-demo (seeded, Development only), qdrant or azure-search. An
-// unknown or unsafe selection, or a missing backend setting, fails here at startup.
-builder.Services.AddSmartDocsRetrievalBackend(builder.Configuration, builder.Environment);
-
-// Dense retrieval over that store, then the configured reranker
-// (SmartDocs:Reranking:Mode, wired once through AddSmartDocsReranking), then the
-// optional retrieval cache, then the per-request Features:reranking.enabled switch.
-builder.Services.AddSmartDocsApiRetrieval(builder.Configuration);
-
-// RagPipeline behind IRagPipeline, then the optional response cache, then the budget
-// governor (3.6, Features:budget.enforcement.enabled, metered at the SmartDocs:Pricing
-// price of SmartDocs:Llm:ChatModel), then citation grounding outermost.
-builder.Services.AddSmartDocsApiPipeline(builder.Configuration);
+// The named composition (Ch 29): validated at startup, then the registries, the
+// active-generation pointer, the entitlement source, the disclosure guard, the
+// authorized reader store, the per-request retrieval scope, the retrieval chain
+// (dense, the configured reranker, the optional retrieval cache, the per-request
+// Features:reranking.enabled switch), the pipeline (RagPipeline, the optional
+// response cache, the budget governor at the SmartDocs:Pricing price of
+// SmartDocs:Llm:ChatModel, citation grounding outermost) and, outside OfflineDemo,
+// JWT bearer authentication.
+var composition = builder.AddSmartDocsComposition();
 
 var app = builder.Build();
 
@@ -90,6 +82,12 @@ if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
 }
+
+// Who the caller is, then whether the endpoint allows them, then the request's
+// RetrievalContext (tenant, entitlements, pinned generation) around the endpoint.
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseMiddleware<RetrievalScopeMiddleware>();
 
 app.MapGet("/health", (
     IOptions<LlmClientOptions> llmOptions,
@@ -128,7 +126,10 @@ app.MapHealthChecks("/health/ready", new()
 })
 .WithTags("diagnostics");
 
-app.MapPost("/api/ask", async (AskRequest req, IRagPipeline pipeline, CancellationToken ct) =>
+// How the host was composed, and its revocation SLA (anonymous, like the other probes).
+app.MapCompositionReport();
+
+var ask = app.MapPost("/api/ask", async (AskRequest req, IRagPipeline pipeline, CancellationToken ct) =>
 {
     if (string.IsNullOrWhiteSpace(req.Question))
     {
@@ -161,12 +162,16 @@ app.MapPost("/api/ask", async (AskRequest req, IRagPipeline pipeline, Cancellati
         Citations: response.Citations,
         LatencyMs: response.LatencyMs,
         Strategy: response.Strategy,
-        QueryId: response.QueryId));
+        QueryId: response.QueryId,
+        RequestId: response.RequestId,
+        IndexGeneration: response.IndexGeneration));
 })
 .WithName("Ask")
-.WithTags("rag");
+.WithTags("rag")
+.RequireRetrievalScope();
 
-app.MapPost("/api/ask/stream", IResult (AskRequest req, IRagPipeline pipeline, CancellationToken ct) =>
+#region SseEndpoint
+var askStream = app.MapPost("/api/ask/stream", IResult (AskRequest req, IRagPipeline pipeline, CancellationToken ct) =>
 {
     if (string.IsNullOrWhiteSpace(req.Question))
     {
@@ -175,9 +180,8 @@ app.MapPost("/api/ask/stream", IResult (AskRequest req, IRagPipeline pipeline, C
     return TypedResults.ServerSentEvents(StreamSseAsync(pipeline, req.Question, ct));
 })
 .WithName("AskStreaming")
-.WithTags("rag");
-
-app.Run();
+.WithTags("rag")
+.RequireRetrievalScope();
 
 static async IAsyncEnumerable<SseItem<string>> StreamSseAsync(
     IRagPipeline pipeline,
@@ -205,6 +209,16 @@ static async IAsyncEnumerable<SseItem<string>> StreamSseAsync(
         };
     }
 }
+#endregion
+
+// OfflineDemo has one fixed demo principal; every other composition needs a token.
+if (composition != SmartDocsComposition.OfflineDemo)
+{
+    ask.RequireAuthorization();
+    askStream.RequireAuthorization();
+}
+
+app.Run();
 
 namespace SmartDocs.Api
 {
@@ -224,13 +238,17 @@ namespace SmartDocs.Api
     /// <param name="LatencyMs">Wall-clock time of the pipeline run.</param>
     /// <param name="Strategy">The strategy the composed retriever reported.</param>
     /// <param name="QueryId">The audit key of this answer.</param>
+    /// <param name="RequestId">The request the answer was retrieved under (its RetrievalContext).</param>
+    /// <param name="IndexGeneration">The index generation the request was pinned to.</param>
     public sealed record AskResponse(
         string Answer,
         IReadOnlyList<SourceReference> Sources,
         IReadOnlyList<SmartDocs.Generation.Citations.Citation> Citations,
         long LatencyMs,
         string Strategy,
-        string? QueryId);
+        string? QueryId,
+        string? RequestId = null,
+        string? IndexGeneration = null);
 
     public partial class Program;
 }

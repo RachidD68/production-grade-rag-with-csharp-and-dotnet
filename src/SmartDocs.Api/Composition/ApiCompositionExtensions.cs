@@ -19,11 +19,13 @@ namespace SmartDocs.Api.Composition;
 /// <summary>
 /// The SmartDocs.Api composition, step by step. Every step registers only what
 /// its configuration asks for, and refuses at startup a configuration it cannot
-/// honour. The retrieval chain and the pipeline are <em>scoped</em>: they carry
-/// the caller's <see cref="SecurityContext"/>, and the caches partition by it.
+/// honour. The retrieval chain and the pipeline are <em>scoped</em>; none of them
+/// reads the caller: the request's <see cref="RetrievalContext"/> is ambient
+/// (<see cref="RetrievalScopeMiddleware"/>), the store authorizes under it, and the
+/// caches partition by its <see cref="RetrievalContext.PartitionKey"/>.
 /// <para>
-/// Retriever, inner to outer: <see cref="DenseRetriever"/> over the caller-scoped
-/// store, then <see cref="RerankingMiddleware"/> (<c>SmartDocs:Reranking:Mode</c>),
+/// Retriever, inner to outer: <see cref="DenseRetriever"/> over the authorized
+/// store (<c>AddSmartDocsAuthorizedRetrieval</c>), then <see cref="RerankingMiddleware"/> (<c>SmartDocs:Reranking:Mode</c>),
 /// then <see cref="RetrievalCache"/> (<c>SmartDocs:Cache:Retrieval:Enabled</c>),
 /// then the per-request <c>reranking.enabled</c> switch.
 /// </para>
@@ -44,23 +46,6 @@ public static class ApiCompositionExtensions
 
     /// <summary>The reranking modes the API can compose.</summary>
     private static readonly string[] SupportedRerankingModes = ["none", "llm", "cohere"];
-
-    /// <summary>
-    /// Register a scoped <see cref="SecurityContext"/> built from the request
-    /// principal (<see cref="ClaimsSecurityContext"/>). It resolves to
-    /// <see langword="null"/> for an anonymous request, which leaves retrieval
-    /// unfiltered and makes both caches bypass themselves.
-    /// </summary>
-    /// <param name="services">The DI container being built.</param>
-    /// <returns>The same <paramref name="services"/> for chaining.</returns>
-    public static IServiceCollection AddSmartDocsCallerScope(this IServiceCollection services)
-    {
-        ArgumentNullException.ThrowIfNull(services);
-        services.AddHttpContextAccessor();
-        services.AddScoped(sp =>
-            ClaimsSecurityContext.FromPrincipal(sp.GetRequiredService<IHttpContextAccessor>().HttpContext?.User)!);
-        return services;
-    }
 
     /// <summary>
     /// Register the retrieval chain over the already registered <see cref="IVectorStore"/>.
@@ -88,10 +73,11 @@ public static class ApiCompositionExtensions
                 sp.GetRequiredService<ILogger<EmbeddingService>>());
         });
 
-        // The base strategy: dense search, pre-filtered by the caller's security context.
+        // The base strategy: dense search over the authorized reader store, which pre-filters
+        // by the ambient RetrievalContext, reads the pinned generation and checks the exit.
         services.AddScoped(sp => new DenseRetriever(
             sp.GetRequiredService<IEmbeddingService>(),
-            new CallerScopedVectorStore(sp.GetRequiredService<IVectorStore>(), sp.GetService<SecurityContext>())));
+            sp.GetRequiredService<IVectorStore>()));
         services.AddScoped<IRetriever>(sp => sp.GetRequiredService<DenseRetriever>());
 
         var mode = configuration["SmartDocs:Reranking:Mode"]?.Trim();
@@ -188,15 +174,18 @@ public static class ApiCompositionExtensions
 
         // Outermost: every answer, cached or not, is parsed for [Source N] markers
         // against its own sources. An AuditLogger or ICitationVerifier registered in
-        // the container is used; neither is registered by default.
+        // the container is used; neither is registered by default. The audit row and the
+        // response take the request id, tenant, subject, policy version and pinned
+        // generation from the ambient RetrievalContext; the API carries no GDPR data
+        // subject, so no IAuditCallerAccessor is composed.
         var inner = MoveToKey<IRagPipeline>(services);
-        services.AddSingleton<IAuditCallerAccessor, HttpContextAuditCallerAccessor>();
         services.AddScoped<IRagPipeline>(sp => sp.GetRequiredKeyedService<IRagPipeline>(inner).WithCitationGrounding(
             new CitationGroundingOptions
             {
                 AuditLogger = sp.GetService<AuditLogger>(),
                 Verifier = sp.GetService<ICitationVerifier>(),
-                Caller = sp.GetRequiredService<IAuditCallerAccessor>(),
+                Caller = sp.GetService<IAuditCallerAccessor>(),
+                ContextAccessor = sp.GetService<IRetrievalContextAccessor>(),
             }));
 
         return services;

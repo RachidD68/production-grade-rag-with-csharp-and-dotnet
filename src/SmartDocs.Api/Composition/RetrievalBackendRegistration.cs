@@ -1,11 +1,11 @@
 using System.Globalization;
+using Azure.Core;
 using Azure.Identity;
-using Microsoft.Extensions.AI;
-using Microsoft.Extensions.Options;
+using Azure.Search.Documents.Indexes;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Qdrant.Client;
-using SmartDocs.Core.Abstractions;
-using SmartDocs.Core.Configuration;
-using SmartDocs.Retrieval.DependencyInjection;
+using SmartDocs.Core.Generations;
+using SmartDocs.Retrieval.Generations;
 using SmartDocs.Retrieval.VectorStores;
 
 namespace SmartDocs.Api.Composition;
@@ -18,26 +18,33 @@ namespace SmartDocs.Api.Composition;
 /// </summary>
 public static class RetrievalBackends
 {
-    /// <summary>The seeded in-memory demo corpus (<see cref="DemoCorpus"/>). Development only.</summary>
+    /// <summary>The seeded in-memory demo corpus (<see cref="DemoCorpus"/>). Development only (OfflineDemo).</summary>
     public const string InMemoryDemo = "in-memory-demo";
 
-    /// <summary>A Qdrant collection over gRPC (<see cref="QdrantVectorStore"/>).</summary>
+    /// <summary>One Qdrant collection per generation, over gRPC (<see cref="QdrantGenerationIndexProvisioner"/>).</summary>
     public const string Qdrant = "qdrant";
 
-    /// <summary>An Azure AI Search index, keyless through managed identity (<see cref="AzureAiSearchVectorStore"/>).</summary>
+    /// <summary>One Azure AI Search index per generation, keyless through managed identity (<see cref="AzureSearchGenerationIndexProvisioner"/>).</summary>
     public const string AzureSearch = "azure-search";
 }
 
 /// <summary>
-/// Registers the API's <see cref="IVectorStore"/> from configuration and fails at
-/// startup, never on the first request, when the selection is unsafe or incomplete.
+/// Registers the backend the API reads its index generations from, and fails at startup,
+/// never on the first request, when the selection is unsafe or incomplete.
+/// <para>
+/// Each backend is registered as an <see cref="IGenerationIndexProvisioner"/>: the reader
+/// path (<c>AddSmartDocsAuthorizedRetrieval</c>) opens the physical index the request was
+/// pinned to through it, and never the alias name. The shared client is registered too
+/// (<see cref="QdrantClient"/> or <see cref="SearchIndexClient"/>), so the alias pointer of
+/// the same backend reuses it.
+/// </para>
 /// <para>
 /// Settings (all under <c>SmartDocs:Retrieval</c>):
 /// <list type="bullet">
 ///   <item><description><c>Backend</c>: <c>in-memory-demo</c>, <c>qdrant</c> or <c>azure-search</c>. Defaults to <c>in-memory-demo</c> in the Development environment only; required everywhere else.</description></item>
 ///   <item><description><c>VectorSize</c>: embedding width of the index (required for <c>qdrant</c> and <c>azure-search</c>).</description></item>
-///   <item><description><c>Qdrant:Host</c>, <c>Qdrant:Collection</c> (required), <c>Qdrant:Port</c> (gRPC, default 6334), <c>Qdrant:Https</c> (default false), <c>Qdrant:ApiKey</c> (optional).</description></item>
-///   <item><description><c>AzureSearch:Endpoint</c>, <c>AzureSearch:IndexName</c> (required), <c>AzureSearch:ManagedIdentityClientId</c> (optional; system-assigned identity when absent).</description></item>
+///   <item><description><c>Qdrant:Host</c>, <c>Qdrant:Collection</c> (required; the alias), <c>Qdrant:Port</c> (gRPC, default 6334), <c>Qdrant:Https</c> (default false), <c>Qdrant:ApiKey</c> (optional).</description></item>
+///   <item><description><c>AzureSearch:Endpoint</c>, <c>AzureSearch:IndexName</c> (required; the alias), <c>AzureSearch:ManagedIdentityClientId</c> (optional; system-assigned identity when absent).</description></item>
 /// </list>
 /// </para>
 /// </summary>
@@ -49,11 +56,12 @@ public static class RetrievalBackendRegistration
     /// <summary>The configuration key that selects the backend.</summary>
     public const string BackendKey = SectionName + ":Backend";
 
-    /// <summary>The collection name of the seeded demo store.</summary>
+    /// <summary>The logical (alias) name of the seeded demo index.</summary>
     public const string DemoCollectionName = "smartdocs-api-demo";
 
     /// <summary>
-    /// Register the <see cref="IVectorStore"/> selected by <see cref="BackendKey"/>.
+    /// Register the <see cref="IGenerationIndexProvisioner"/> of the backend selected by
+    /// <see cref="BackendKey"/>.
     /// </summary>
     /// <param name="services">The DI container being built.</param>
     /// <param name="configuration">The application configuration.</param>
@@ -85,6 +93,12 @@ public static class RetrievalBackendRegistration
             backend = RetrievalBackends.InMemoryDemo;
         }
 
+        var problems = SettingProblems(configuration, backend);
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(" ", problems));
+        }
+
         switch (backend)
         {
             case RetrievalBackends.InMemoryDemo:
@@ -95,11 +109,9 @@ public static class RetrievalBackendRegistration
                         $"and is refused in the '{environment.EnvironmentName}' environment. " +
                         $"Select '{RetrievalBackends.Qdrant}' or '{RetrievalBackends.AzureSearch}'.");
                 }
-                services.AddSmartDocsInMemoryVectorStore(DemoCollectionName);
-                ReplaceVectorStore(services, (inner, sp) => new DemoSeededVectorStore(
-                    inner,
-                    sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
-                    sp.GetRequiredService<IOptions<LlmClientOptions>>().Value.EmbeddingModel));
+                // One in-memory store per generation; OfflineDemo seeds the first one at startup.
+                services.TryAddSingleton<IGenerationIndexProvisioner>(_ =>
+                    new InMemoryGenerationIndexProvisioner(name => new InMemoryVectorStore(name)));
                 break;
 
             case RetrievalBackends.Qdrant:
@@ -109,90 +121,101 @@ public static class RetrievalBackendRegistration
             case RetrievalBackends.AzureSearch:
                 AddAzureSearch(services, configuration);
                 break;
-
-            default:
-                throw new InvalidOperationException(
-                    $"{BackendKey} = '{backend}' is not a known backend. Expected '{RetrievalBackends.InMemoryDemo}', " +
-                    $"'{RetrievalBackends.Qdrant}' or '{RetrievalBackends.AzureSearch}'.");
         }
 
         return backend;
     }
 
+    /// <summary>
+    /// What is missing or invalid for <paramref name="backend"/>: one sentence per problem,
+    /// each naming its configuration key. Empty when the backend can be composed.
+    /// </summary>
+    /// <param name="configuration">The application configuration.</param>
+    /// <param name="backend">The selected backend.</param>
+    public static IReadOnlyList<string> SettingProblems(IConfiguration configuration, string backend)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(backend);
+        var problems = new List<string>();
+        switch (backend)
+        {
+            case RetrievalBackends.InMemoryDemo:
+                break;
+
+            case RetrievalBackends.Qdrant:
+                VectorSize(configuration, backend, problems);
+                Required(configuration, backend, $"{SectionName}:Qdrant:Host", problems);
+                Required(configuration, backend, $"{SectionName}:Qdrant:Collection", problems);
+                break;
+
+            case RetrievalBackends.AzureSearch:
+                VectorSize(configuration, backend, problems);
+                var endpointKey = $"{SectionName}:AzureSearch:Endpoint";
+                if (Required(configuration, backend, endpointKey, problems) is { } value
+                    && (!Uri.TryCreate(value, UriKind.Absolute, out var endpoint) || endpoint.Scheme != Uri.UriSchemeHttps))
+                {
+                    problems.Add($"{endpointKey} = '{value}' is not an absolute https URI.");
+                }
+                Required(configuration, backend, $"{SectionName}:AzureSearch:IndexName", problems);
+                break;
+
+            default:
+                problems.Add(
+                    $"{BackendKey} = '{backend}' is not a known backend. Expected '{RetrievalBackends.InMemoryDemo}', " +
+                    $"'{RetrievalBackends.Qdrant}' or '{RetrievalBackends.AzureSearch}'.");
+                break;
+        }
+        return problems;
+    }
+
     private static void AddQdrant(IServiceCollection services, IConfiguration configuration)
     {
-        var vectorSize = RequiredVectorSize(configuration);
-        var host = Required(configuration, $"{SectionName}:Qdrant:Host");
-        var collection = Required(configuration, $"{SectionName}:Qdrant:Collection");
+        var host = configuration[$"{SectionName}:Qdrant:Host"]!.Trim();
         var port = configuration.GetValue($"{SectionName}:Qdrant:Port", 6334);
         var https = configuration.GetValue($"{SectionName}:Qdrant:Https", false);
         var apiKey = configuration[$"{SectionName}:Qdrant:ApiKey"];
 
-        if (string.IsNullOrWhiteSpace(apiKey) && !https)
-        {
-            services.AddSmartDocsQdrantVectorStore(collection, vectorSize, host, port);
-            return;
-        }
-
-        // The registration extension builds a plain-text, keyless client; a secured
-        // Qdrant needs the API key (and usually TLS) on the client itself.
-        services.AddSingleton<IVectorStore>(_ => new QdrantVectorStore(
-            new QdrantClient(host, port, https, string.IsNullOrWhiteSpace(apiKey) ? null : apiKey),
-            collection,
-            vectorSize));
+        // A secured Qdrant needs the API key (and usually TLS) on the client itself. The
+        // client connects lazily, so startup never waits for (or fails on) the server.
+        services.TryAddSingleton(_ => new QdrantClient(host, port, https, string.IsNullOrWhiteSpace(apiKey) ? null : apiKey));
+        services.TryAddSingleton<IGenerationIndexProvisioner>(sp =>
+            new QdrantGenerationIndexProvisioner(sp.GetRequiredService<QdrantClient>()));
     }
 
     private static void AddAzureSearch(IServiceCollection services, IConfiguration configuration)
     {
-        var vectorSize = RequiredVectorSize(configuration);
-        var endpointKey = $"{SectionName}:AzureSearch:Endpoint";
-        var endpointValue = Required(configuration, endpointKey);
-        if (!Uri.TryCreate(endpointValue, UriKind.Absolute, out var endpoint) || endpoint.Scheme != Uri.UriSchemeHttps)
-        {
-            throw new InvalidOperationException($"{endpointKey} = '{endpointValue}' is not an absolute https URI.");
-        }
-        var indexName = Required(configuration, $"{SectionName}:AzureSearch:IndexName");
+        var endpoint = new Uri(configuration[$"{SectionName}:AzureSearch:Endpoint"]!.Trim());
 
         // deploy/modules/azureSearch.bicep sets disableLocalAuth: the service accepts
-        // Entra ID tokens only, so the store authenticates with the site's managed identity.
+        // Entra ID tokens only, so the client authenticates with the site's managed identity.
         var clientId = configuration[$"{SectionName}:AzureSearch:ManagedIdentityClientId"];
-        var credential = string.IsNullOrWhiteSpace(clientId)
+        TokenCredential credential = string.IsNullOrWhiteSpace(clientId)
             ? new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned)
             : new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId));
 
-        services.AddSmartDocsAzureAiSearchVectorStore(endpoint, indexName, vectorSize, credential);
+        services.TryAddSingleton(_ => new SearchIndexClient(endpoint, credential));
+        services.TryAddSingleton<IGenerationIndexProvisioner>(sp =>
+            new AzureSearchGenerationIndexProvisioner(sp.GetRequiredService<SearchIndexClient>()));
     }
 
-    private static int RequiredVectorSize(IConfiguration configuration)
+    private static void VectorSize(IConfiguration configuration, string backend, List<string> problems)
     {
         var key = $"{SectionName}:VectorSize";
-        var raw = Required(configuration, key);
-        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var size) || size <= 0)
+        if (Required(configuration, backend, key, problems) is { } raw
+            && (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var size) || size <= 0))
         {
-            throw new InvalidOperationException($"{key} = '{raw}' is not a positive integer.");
+            problems.Add($"{key} = '{raw}' is not a positive integer.");
         }
-        return size;
     }
 
-    private static string Required(IConfiguration configuration, string key)
+    private static string? Required(IConfiguration configuration, string backend, string key, List<string> problems)
     {
         var value = configuration[key];
         if (string.IsNullOrWhiteSpace(value))
         {
-            throw new InvalidOperationException($"{key} is required by {BackendKey} = '{configuration[BackendKey]}'.");
+            problems.Add($"{key} is required by {BackendKey} = '{backend}'.");
+            return null;
         }
         return value.Trim();
-    }
-
-    // Wrap the last IVectorStore registration (singleton) in a decorator.
-    private static void ReplaceVectorStore(
-        IServiceCollection services,
-        Func<IVectorStore, IServiceProvider, IVectorStore> decorate)
-    {
-        var descriptor = services.Last(d => d.ServiceType == typeof(IVectorStore) && !d.IsKeyedService);
-        services.Remove(descriptor);
-        var factory = descriptor.ImplementationFactory
-            ?? throw new InvalidOperationException("The vector-store registration is expected to be a factory.");
-        services.AddSingleton<IVectorStore>(sp => decorate((IVectorStore)factory(sp), sp));
     }
 }

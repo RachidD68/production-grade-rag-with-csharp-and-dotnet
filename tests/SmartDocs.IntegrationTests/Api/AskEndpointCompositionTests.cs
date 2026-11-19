@@ -1,23 +1,59 @@
+using System.Collections.Immutable;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
+using SmartDocs.Core.Generations;
+using SmartDocs.Security.Authorization;
 
 namespace SmartDocs.IntegrationTests.Api;
 
 /// <summary>
-/// End-to-end tests of POST /api/ask and /api/ask/stream over the composed API:
-/// the demo corpus, the reported strategy, reranking, the response cache,
+/// End-to-end tests of POST /api/ask and /api/ask/stream over the OfflineDemo
+/// composition: the demo corpus, the reported strategy, reranking, the response cache,
 /// budget enforcement and citation grounding. Offline: the chat client and the
-/// embedding generator are test doubles (<see cref="ApiTestHost"/>).
+/// embedding generator are test doubles (<see cref="ApiTestHost"/>). The caller-scoped
+/// cases swap the fixed demo principal for <see cref="ClaimsRetrievalScopeFactory"/> over
+/// the composition's in-memory entitlement source, so each test caller is a subject with
+/// its own clearance.
 /// </summary>
 public sealed class AskEndpointCompositionTests
 {
     private const string Question = "How many weeks of parental leave do new parents get?";
 
+    private static readonly string[] Clearances = ["Public", "Internal", "Confidential"];
+
+    /// <summary>
+    /// OfflineDemo with one subject per clearance (<c>user-{clearance}</c> in
+    /// <c>contoso-demo</c>) and the claims scope factory, so <see cref="HeaderAuthHandler"/>
+    /// callers are scoped by their own entitlements.
+    /// </summary>
+    private static ApiTestHost CallerScopedHost(Dictionary<string, string?>? settings = null) =>
+        new(settings: settings, configureServices: services =>
+            services.AddSingleton<IRetrievalScopeFactory>(sp =>
+            {
+                var entitlements = sp.GetRequiredService<InMemoryEntitlementSource>();
+                foreach (var clearance in Clearances)
+                {
+                    entitlements.Set(HeaderAuthHandler.DefaultTenant, HeaderAuthHandler.SubjectFor(clearance),
+                        new Entitlements(new SecurityContext(clearance), ImmutableHashSet<string>.Empty));
+                }
+                return new ClaimsRetrievalScopeFactory(
+                    entitlements, sp.GetRequiredService<IActiveGenerationPointer>(), new ClaimsRetrievalContextOptions());
+            }));
+
     private static async Task<JsonElement> AskAsync(HttpClient client, string? clearance = null, string question = Question)
+    {
+        using var response = await SendAskAsync(client, clearance, question);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return doc.RootElement.Clone();
+    }
+
+    private static async Task<HttpResponseMessage> SendAskAsync(HttpClient client, string? clearance = null, string question = Question)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/ask", UriKind.Relative))
         {
@@ -28,10 +64,7 @@ public sealed class AskEndpointCompositionTests
             request.Headers.Add(HeaderAuthHandler.ClearanceHeader, clearance);
         }
 
-        using var response = await client.SendAsync(request);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        return doc.RootElement.Clone();
+        return await client.SendAsync(request);
     }
 
     [Fact]
@@ -53,10 +86,13 @@ public sealed class AskEndpointCompositionTests
     public async Task Demo_corpus_has_one_document_per_snippet_with_exact_offsets()
     {
         using var host = new ApiTestHost();
+        using var client = host.CreateClient();   // starts the host: OfflineDemo seeds its generation
         var store = host.Services.GetRequiredService<IVectorStore>();
         var embeddings = host.Services.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>();
         var query = await embeddings.GenerateAsync(["parental leave"]);
 
+        // The reader store answers only inside a retrieval scope (here: the demo principal).
+        await using var scope = await host.Services.GetRequiredService<IRetrievalScopeFactory>().BeginAsync(null, "demo-corpus-test");
         var all = await store.SearchAsync(query[0].Vector, topK: 50);
 
         Assert.Equal(5, all.Count);
@@ -66,6 +102,10 @@ public sealed class AskEndpointCompositionTests
             Assert.Equal(0, r.Chunk.StartCharOffset);
             Assert.Equal(r.Chunk.Text.Length, r.Chunk.EndCharOffset);
             Assert.Equal(r.Chunk.DocumentId, r.Chunk.Metadata.Id);
+            // Published, not just indexed: every row carries its tenant, version and generation.
+            Assert.Equal("contoso-demo", r.Chunk.Metadata.TenantId);
+            Assert.StartsWith("sha-", r.Chunk.Metadata.DocumentVersion, StringComparison.Ordinal);
+            Assert.Equal(scope.Context.IndexGeneration, r.Chunk.Metadata.IndexGeneration);
         });
 
         // Same fact as tools/eval-runner/EvalCorpus.cs (hr-parental): sixteen weeks.
@@ -92,6 +132,11 @@ public sealed class AskEndpointCompositionTests
         Assert.Equal(
             sources[0].GetProperty("chunkId").GetString(),
             citation.GetProperty("chunkId").GetString());
+
+        // The answer is stamped with the request and the generation it was retrieved from.
+        Assert.False(string.IsNullOrEmpty(body.GetProperty("requestId").GetString()));
+        Assert.StartsWith("g-", body.GetProperty("indexGeneration").GetString(), StringComparison.Ordinal);
+        Assert.Equal("contoso-demo", citation.GetProperty("tenantId").GetString());
     }
 
     [Fact]
@@ -111,6 +156,7 @@ public sealed class AskEndpointCompositionTests
             .Where(l => l.StartsWith("event:", StringComparison.Ordinal))
             .Select(l => l["event:".Length..].Trim())
             .ToList();
+        Assert.Contains("sources", events);
         Assert.Contains("citations", events);
         Assert.True(events.IndexOf("citations") < events.IndexOf("done"), string.Join(",", events));
     }
@@ -150,7 +196,7 @@ public sealed class AskEndpointCompositionTests
     [Fact]
     public async Task Response_cache_never_shares_an_answer_across_clearances()
     {
-        using var host = new ApiTestHost(settings: new Dictionary<string, string?>
+        using var host = CallerScopedHost(new Dictionary<string, string?>
         {
             ["SmartDocs:Cache:Response:Enabled"] = "true",
             ["SmartDocs:Cache:Response:PromptTemplateVersion"] = "test-v1",
@@ -169,16 +215,16 @@ public sealed class AskEndpointCompositionTests
         Assert.Equal(2, host.Chat.Calls);
         Assert.StartsWith("cached:", repeat.GetProperty("strategy").GetString(), StringComparison.Ordinal);
 
-        // An anonymous caller has no partition: the cache is bypassed every time.
-        await AskAsync(client);
-        await AskAsync(client);
-        Assert.Equal(4, host.Chat.Calls);
+        // An anonymous caller has no retrieval context: refused before retrieval or the cache.
+        using var anonymous = await SendAskAsync(client);
+        Assert.Equal(HttpStatusCode.Forbidden, anonymous.StatusCode);
+        Assert.Equal(2, host.Chat.Calls);
     }
 
     [Fact]
     public async Task Retrieval_is_prefiltered_by_the_callers_clearance()
     {
-        using var host = new ApiTestHost();
+        using var host = CallerScopedHost();
         using var client = host.CreateClient();
 
         // The demo corpus is all "Internal": a Public caller may see none of it.
@@ -190,6 +236,25 @@ public sealed class AskEndpointCompositionTests
     }
 
     [Fact]
+    public async Task A_caller_of_another_tenant_sees_none_of_the_demo_tenant()
+    {
+        using var host = CallerScopedHost();
+        using var client = host.CreateClient();
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/ask", UriKind.Relative))
+        {
+            Content = JsonContent.Create(new { question = Question }),
+        };
+        request.Headers.Add(HeaderAuthHandler.ClearanceHeader, "Confidential");
+        request.Headers.Add(HeaderAuthHandler.TenantHeader, "fabrikam");
+        using var response = await client.SendAsync(request);
+
+        // fabrikam has no entitled subject: no context, so no retrieval at all.
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(0, host.Chat.Calls);
+    }
+
+    [Fact]
     public async Task Retrieval_cache_is_composed_and_reported()
     {
         using var host = new ApiTestHost(settings: new Dictionary<string, string?>
@@ -198,7 +263,7 @@ public sealed class AskEndpointCompositionTests
         });
         using var client = host.CreateClient();
 
-        var body = await AskAsync(client, clearance: "Internal");
+        var body = await AskAsync(client);
 
         Assert.Equal("cached(dense)", body.GetProperty("strategy").GetString());
     }
@@ -210,10 +275,10 @@ public sealed class AskEndpointCompositionTests
         {
             ["Features:budget.enforcement.enabled"] = "true",
             ["SmartDocs:Pricing:Version"] = "test-prices",
-            ["SmartDocs:Pricing:Deployments:llama3.2:InputPerMillionTokens"] = "1",
-            ["SmartDocs:Pricing:Deployments:llama3.2:OutputPerMillionTokens"] = "2",
-            ["SmartDocs:Pricing:Deployments:llama3.2:PriceDate"] = "2026-11-01",
-            ["SmartDocs:Pricing:Deployments:llama3.2:Source"] = "test fixture",
+            ["SmartDocs:Pricing:Deployments:offline-extractive:InputPerMillionTokens"] = "1",
+            ["SmartDocs:Pricing:Deployments:offline-extractive:OutputPerMillionTokens"] = "2",
+            ["SmartDocs:Pricing:Deployments:offline-extractive:PriceDate"] = "2026-11-01",
+            ["SmartDocs:Pricing:Deployments:offline-extractive:Source"] = "test fixture",
         });
         using var client = host.CreateClient();
 

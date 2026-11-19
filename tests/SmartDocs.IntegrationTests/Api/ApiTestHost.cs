@@ -14,8 +14,9 @@ namespace SmartDocs.IntegrationTests.Api;
 
 /// <summary>
 /// Boots SmartDocs.Api with a chosen environment and configuration, a deterministic
-/// offline embedding generator, a call-counting chat client and a header-based test
-/// authentication scheme (<see cref="HeaderAuthHandler"/>). No external service is
+/// offline embedding generator, a call-counting chat client and, unless
+/// <c>headerAuth</c> is false, a header-based test authentication scheme
+/// (<see cref="HeaderAuthHandler"/>) as the default scheme. No external service is
 /// contacted.
 /// </summary>
 internal sealed class ApiTestHost : WebApplicationFactory<Program>
@@ -23,15 +24,18 @@ internal sealed class ApiTestHost : WebApplicationFactory<Program>
     private readonly string _environment;
     private readonly IReadOnlyDictionary<string, string?> _settings;
     private readonly Action<IServiceCollection>? _configureServices;
+    private readonly bool _headerAuth;
 
     public ApiTestHost(
         string environment = "Development",
         IReadOnlyDictionary<string, string?>? settings = null,
-        Action<IServiceCollection>? configureServices = null)
+        Action<IServiceCollection>? configureServices = null,
+        bool headerAuth = true)
     {
         _environment = environment;
         _settings = settings ?? new Dictionary<string, string?>();
         _configureServices = configureServices;
+        _headerAuth = headerAuth;
     }
 
     /// <summary>The chat client every chat call reaches (generation and LLM reranking).</summary>
@@ -50,8 +54,11 @@ internal sealed class ApiTestHost : WebApplicationFactory<Program>
         {
             services.AddSingleton<IChatClient>(Chat);
             services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(new HashingEmbeddingGenerator());
-            services.AddAuthentication(HeaderAuthHandler.SchemeName)
-                .AddScheme<AuthenticationSchemeOptions, HeaderAuthHandler>(HeaderAuthHandler.SchemeName, _ => { });
+            if (_headerAuth)
+            {
+                services.AddAuthentication(HeaderAuthHandler.SchemeName)
+                    .AddScheme<AuthenticationSchemeOptions, HeaderAuthHandler>(HeaderAuthHandler.SchemeName, _ => { });
+            }
             _configureServices?.Invoke(services);
         });
     }
@@ -59,13 +66,17 @@ internal sealed class ApiTestHost : WebApplicationFactory<Program>
 
 /// <summary>
 /// Authenticates a request that carries <see cref="ClearanceHeader"/>, issuing a
-/// principal with a <c>clearance</c> claim of that value. A request without the
-/// header stays anonymous.
+/// principal with a <c>clearance</c> claim of that value, the subject
+/// <c>user-{clearance}</c> and the tenant <see cref="TenantHeader"/> (default
+/// <c>contoso-demo</c>, the OfflineDemo tenant). A request without the header stays
+/// anonymous.
 /// </summary>
 internal sealed class HeaderAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
 {
     public const string SchemeName = "TestHeader";
     public const string ClearanceHeader = "X-Test-Clearance";
+    public const string TenantHeader = "X-Test-Tenant";
+    public const string DefaultTenant = "contoso-demo";
 
     public HeaderAuthHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
@@ -82,14 +93,21 @@ internal sealed class HeaderAuthHandler : AuthenticationHandler<AuthenticationSc
             return Task.FromResult(AuthenticateResult.NoResult());
         }
 
+        var tenant = Request.Headers.TryGetValue(TenantHeader, out var t) && !string.IsNullOrWhiteSpace(t)
+            ? t.ToString()
+            : DefaultTenant;
         var claims = new[]
         {
-            new Claim(ClaimTypes.NameIdentifier, $"user-{clearance}"),
+            new Claim(ClaimTypes.NameIdentifier, SubjectFor(clearance.ToString())),
             new Claim("clearance", clearance.ToString()),
+            new Claim("tid", tenant),
         };
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, SchemeName));
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName)));
     }
+
+    /// <summary>The subject the handler issues for <paramref name="clearance"/>.</summary>
+    public static string SubjectFor(string clearance) => $"user-{clearance}";
 }
 
 /// <summary>A chat client that answers every request with one cited sentence and counts the calls.</summary>

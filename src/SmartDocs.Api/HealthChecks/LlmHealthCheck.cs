@@ -12,7 +12,8 @@ namespace SmartDocs.Api.HealthChecks;
 /// any Azure OpenAI answer below 500 counts as reachable ("up, just wants a key"), and a local
 /// Ollama answers 200 on its root. The probe never needs a credential. Every
 /// composition calls the LLM, so it is always required: a blank or unreachable
-/// endpoint is <c>Unhealthy</c> and <c>/health/ready</c> answers 503.
+/// endpoint is <c>Unhealthy</c> and <c>/health/ready</c> answers 503. The
+/// <see cref="LlmProvider.Offline"/> provider runs in process and is always Healthy.
 /// </summary>
 public sealed class LlmHealthCheck : IHealthCheck
 {
@@ -35,6 +36,12 @@ public sealed class LlmHealthCheck : IHealthCheck
         HealthCheckContext context,
         CancellationToken cancellationToken = default)
     {
+        if (_options.Provider == LlmProvider.Offline)
+        {
+            // The offline clients run in process: there is no endpoint to probe.
+            return Task.FromResult(HealthCheckResult.Healthy("LLM (Offline): in-process offline clients, nothing to probe."));
+        }
+
         var endpoint = _options.Endpoint;
 
         return HttpProbe.ProbeAsync(

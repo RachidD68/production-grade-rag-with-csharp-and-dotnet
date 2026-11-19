@@ -7,9 +7,10 @@ namespace SmartDocs.IntegrationTests.Api;
 
 /// <summary>
 /// In-memory smoke test that boots SmartDocs.Api end-to-end via
-/// <see cref="WebApplicationFactory{TEntryPoint}"/> and asserts the
-/// AddSmartDocsCore() wiring produced sane DI. No external services
-/// (Ollama, Azure OpenAI) are contacted — only construction is exercised.
+/// <see cref="WebApplicationFactory{TEntryPoint}"/>, with no test double at all, and
+/// asserts the AddSmartDocsCore() wiring produced sane DI. Development runs the
+/// OfflineDemo composition, so the appsettings.json defaults are the offline clients and
+/// nothing outside the process is contacted.
 /// </summary>
 public sealed class HealthEndpointTests : IClassFixture<WebApplicationFactory<Program>>
 {
@@ -33,15 +34,29 @@ public sealed class HealthEndpointTests : IClassFixture<WebApplicationFactory<Pr
         Assert.Equal("ok", body.Status);
 
         // appsettings.json defaults — verify the binding made it through.
-        Assert.Equal("Ollama", body.Provider);
-        Assert.Equal("llama3.2", body.ChatModel);
-        Assert.Equal("nomic-embed-text", body.EmbeddingModel);
-        Assert.Equal("http://localhost:11434", body.Endpoint);
+        Assert.Equal("Offline", body.Provider);
+        Assert.Equal("offline-extractive", body.ChatModel);
+        Assert.Equal("bag-of-words-256", body.EmbeddingModel);
         Assert.Equal("cl100k_base", body.TokenCounterEncoding);
 
-        // Sanity: the registered concrete types should be the ones we expect
-        // for the Ollama provider.
-        Assert.Contains("OllamaApiClient", body.ChatClientType, StringComparison.Ordinal);
-        Assert.Contains("OllamaApiClient", body.EmbeddingGeneratorType, StringComparison.Ordinal);
+        // Sanity: the registered concrete types are the Core offline clients.
+        Assert.Contains("OfflineExtractiveChatClient", body.ChatClientType, StringComparison.Ordinal);
+        Assert.Contains("HashingEmbeddingGenerator", body.EmbeddingGeneratorType, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OfflineDemo_answers_with_no_test_double_and_no_network()
+    {
+        using var client = _factory.CreateClient();
+
+        using var response = await client.PostAsJsonAsync(
+            new Uri("/api/ask", UriKind.Relative),
+            new AskRequest("How many weeks of parental leave do new parents get?"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Contains("16 weeks", body.RootElement.GetProperty("answer").GetString(), StringComparison.Ordinal);
+        var citation = Assert.Single(body.RootElement.GetProperty("citations").EnumerateArray());
+        Assert.Equal("hr-parental", citation.GetProperty("documentId").GetString());
     }
 }

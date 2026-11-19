@@ -11,6 +11,8 @@
     <PackageReference Include="Azure.Identity" />
     <!-- Keyless Azure Cache for Redis (Entra ID token instead of an access key). -->
     <PackageReference Include="Microsoft.Azure.StackExchangeRedis" />
+    <!-- LocalReference and AzureReference authenticate every /api/ask call with a JWT. -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
   </ItemGroup>
 
   <ItemGroup>
@@ -20,8 +22,8 @@
     <ProjectReference Include="..\SmartDocs.Retrieval\SmartDocs.Retrieval.csproj" />
     <!-- SmartDocs:Reranking:Mode, wired once through AddSmartDocsReranking. -->
     <ProjectReference Include="..\SmartDocs.Reranking\SmartDocs.Reranking.csproj" />
-    <!-- SecurityContext (the caller scope the retriever and the caches use). -->
-    <ProjectReference Include="..\SmartDocs.Routing\SmartDocs.Routing.csproj" />
+    <!-- DisclosureGuard + TenantGuard, the entitlement sources and the claims scope factory. -->
+    <ProjectReference Include="..\SmartDocs.Security\SmartDocs.Security.csproj" />
     <!-- Ch 25 composition: the resilient LLM HttpClient + cost primitives +
          distributed conversation store (Performance), and the budget governor
          (Operations, which transitively brings Security's RateLimiter). -->

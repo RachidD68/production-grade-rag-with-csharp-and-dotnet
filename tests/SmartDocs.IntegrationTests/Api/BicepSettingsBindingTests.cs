@@ -1,11 +1,17 @@
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.StackExchangeRedis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using SmartDocs.Api.Composition;
 using SmartDocs.Api.HealthChecks;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Configuration;
+using SmartDocs.Core.Generations;
+using SmartDocs.Core.Registry;
+using SmartDocs.Ingestion.Generations;
+using SmartDocs.Ingestion.Registry;
 
 namespace SmartDocs.IntegrationTests.Api;
 
@@ -22,6 +28,10 @@ public sealed partial class BicepSettingsBindingTests
     private const string AzureSearchBackend = "azure-search";
     private const string QdrantBackend = "qdrant";
 
+    // The App Service shared mount (/home/smartdocs/...) stands in for a temp folder here:
+    // the readers create their folder when it is missing.
+    private static readonly string MountRoot = Path.Combine(Path.GetTempPath(), "smartdocs-bicep-settings");
+
     /// <summary>
     /// Mirror of the <c>SmartDocs__*</c> names in appService.bicep, with a sample
     /// value and how to read back what the API bound. A null reader means the
@@ -31,6 +41,13 @@ public sealed partial class BicepSettingsBindingTests
     private static readonly IReadOnlyDictionary<string, (string Value, Func<IServiceProvider, string?>? Bound)> Expected =
         new Dictionary<string, (string, Func<IServiceProvider, string?>?)>(StringComparer.Ordinal)
         {
+            ["SmartDocs__Composition"] = ("AzureReference", sp => sp.GetRequiredService<CompositionReport>().Composition.ToString()),
+            ["SmartDocs__Registry__Directory"] = (Path.Combine(MountRoot, "registry"),
+                sp => ((FileDocumentRegistryReader)sp.GetRequiredService<IDocumentRegistryReader>()).Directory),
+            ["SmartDocs__Generations__Directory"] = (Path.Combine(MountRoot, "generations"),
+                sp => ((FileIndexGenerationRegistryReader)sp.GetRequiredService<IIndexGenerationRegistry>()).Directory),
+            ["SmartDocs__Authentication__Authority"] = ("https://login.microsoftonline.com/00000000-0000-0000-0000-000000000001/v2.0", sp => Jwt(sp).Authority),
+            ["SmartDocs__Authentication__Audience"] = ("api://smartdocs-api-prod", sp => Jwt(sp).Audience),
             ["SmartDocs__AppConfig__Endpoint"] = ("https://appcs.example.azconfig.io", sp => Deps(sp).AppConfig.Endpoint),
             ["SmartDocs__Llm__Provider"] = ("AzureOpenAI", sp => Llm(sp).Provider.ToString()),
             ["SmartDocs__Llm__Endpoint"] = ("https://aoai.example.openai.azure.com/", sp => Llm(sp).Endpoint),
@@ -65,6 +82,12 @@ public sealed partial class BicepSettingsBindingTests
 
     private static LlmClientOptions Llm(IServiceProvider sp) =>
         sp.GetRequiredService<IOptions<LlmClientOptions>>().Value;
+
+    private static JwtBearerOptions Jwt(IServiceProvider sp) =>
+        sp.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>().Get(JwtBearerDefaults.AuthenticationScheme);
+
+    [GeneratedRegex(@"name:\s*'SmartDocs__Composition'\s*value:\s*'([^']*)'", RegexOptions.CultureInvariant)]
+    private static partial Regex CompositionSetting();
 
     private static string FindRepoFile(string relativePath)
     {
@@ -125,7 +148,7 @@ public sealed partial class BicepSettingsBindingTests
     [InlineData(QdrantBackend)]
     public void The_api_binds_every_setting_appService_bicep_writes(string backend)
     {
-        using var host = new ApiTestHost("Production", AppServiceSettings(backend));
+        using var host = new ApiTestHost("Production", AppServiceSettings(backend), headerAuth: false);
         var services = host.Services;
 
         foreach (var (name, (value, bound)) in Expected)
@@ -165,11 +188,31 @@ public sealed partial class BicepSettingsBindingTests
         var key = name.Replace("__", ":", StringComparison.Ordinal);
         settings.Remove(key);
 
-        using var host = new ApiTestHost("Production", settings);
+        using var host = new ApiTestHost("Production", settings, headerAuth: false);
         var ex = Record.Exception(() => host.Services.GetRequiredService<IVectorStore>());
 
         Assert.NotNull(ex);
         Assert.Contains(key, AllMessages(ex), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Appservice_bicep_runs_the_AzureReference_composition()
+    {
+        var match = CompositionSetting().Match(ReadDeployFile("modules", "appService.bicep"));
+
+        Assert.True(match.Success, "appService.bicep does not write SmartDocs__Composition.");
+        Assert.Equal(nameof(SmartDocsComposition.AzureReference), match.Groups[1].Value);
+    }
+
+    [Fact]
+    public void The_bicep_settings_compose_a_valid_AzureReference()
+    {
+        using var host = new ApiTestHost("Production", AppServiceSettings(AzureSearchBackend), headerAuth: false);
+
+        var report = host.Services.GetRequiredService<CompositionReport>();
+
+        Assert.Equal(SmartDocsComposition.AzureReference, report.Composition);
+        Assert.True(report.IsValid, string.Join("; ", report.Checks.Where(c => !c.Passed).Select(c => c.Detail)));
     }
 
     [Fact]
