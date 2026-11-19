@@ -1,7 +1,7 @@
 using Azure;
 using Azure.Core;
-using Microsoft.Extensions.AI;
 using Azure.Search.Documents.Indexes;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Qdrant.Client;
