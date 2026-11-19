@@ -1,6 +1,6 @@
 using SmartDocs.Core.Generations;
-using SmartDocs.Ingestion.Generations;
 using SmartDocs.Ingestion.Chunking;
+using SmartDocs.Ingestion.Generations;
 using SmartDocs.Operations;
 using SmartDocs.Operations.Generations;
 using SmartDocs.UnitTests.Generations;
