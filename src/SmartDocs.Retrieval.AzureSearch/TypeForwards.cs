@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using SmartDocs.Retrieval.Generations;
 using SmartDocs.Retrieval.Hybrid;
 using SmartDocs.Retrieval.VectorStores;
 
@@ -9,3 +10,7 @@ using SmartDocs.Retrieval.VectorStores;
 // both — so they stay put and are re-exported here for a genuine dependency edge.
 [assembly: TypeForwardedTo(typeof(AzureAiSearchVectorStore))]
 [assembly: TypeForwardedTo(typeof(AzureAiSearchHybridRetriever))]
+// Second edition: the alias pointer (ETag compare-and-swap) and the per-generation
+// index provisioner live beside the store in the umbrella, for the same reason.
+[assembly: TypeForwardedTo(typeof(AzureSearchAliasGenerationPointer))]
+[assembly: TypeForwardedTo(typeof(AzureSearchGenerationIndexProvisioner))]

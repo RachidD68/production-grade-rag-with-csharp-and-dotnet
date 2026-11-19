@@ -124,6 +124,25 @@ internal sealed class FakeSearchClient : SearchClient
 
     public List<object> Uploaded { get; } = [];
 
+    public List<(string? SearchText, SearchOptions Options)> Searches { get; } = [];
+
+    /// <summary>Records the request, then throws: the tests assert on what was sent, not on results.</summary>
+    public override Task<Response<SearchResults<T>>> SearchAsync<T>(
+        string searchText, SearchOptions options = null!, CancellationToken cancellationToken = default)
+    {
+        Searches.Add((searchText, options));
+        throw new SearchCapturedException();
+    }
+
+    /// <summary>Thrown by <see cref="SearchAsync{T}"/> once the request is captured.</summary>
+    public sealed class SearchCapturedException : Exception
+    {
+        public SearchCapturedException()
+            : base("search request captured")
+        {
+        }
+    }
+
     public override Task<Response<IndexDocumentsResult>> DeleteDocumentsAsync(
         string keyName, IEnumerable<string> keyValues, IndexDocumentsOptions options = null!, CancellationToken cancellationToken = default)
     {
