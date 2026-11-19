@@ -383,6 +383,13 @@ public sealed class HybridRetrieverOptions
     public int QdrantPort { get; init; } = 6334;
 
     /// <summary>The hybrid collection name for the <c>qdrant</c> backend.</summary>
+    /// <remarks>
+    /// The collection must carry the named dense and sparse vectors below. Under index
+    /// generations the retriever reads the pinned <c>PhysicalIndexName</c> instead, and
+    /// <c>QdrantGenerationIndexProvisioner</c> creates single unnamed-vector collections
+    /// today, so a generation built by it cannot serve the Qdrant hybrid until a hybrid
+    /// provisioning mode exists.
+    /// </remarks>
     public string? QdrantCollectionName { get; init; }
 
     /// <summary>The named dense vector for the <c>qdrant</c> backend. Default <c>dense</c>.</summary>
