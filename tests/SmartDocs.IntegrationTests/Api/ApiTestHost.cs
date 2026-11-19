@@ -22,11 +22,16 @@ internal sealed class ApiTestHost : WebApplicationFactory<Program>
 {
     private readonly string _environment;
     private readonly IReadOnlyDictionary<string, string?> _settings;
+    private readonly Action<IServiceCollection>? _configureServices;
 
-    public ApiTestHost(string environment = "Development", IReadOnlyDictionary<string, string?>? settings = null)
+    public ApiTestHost(
+        string environment = "Development",
+        IReadOnlyDictionary<string, string?>? settings = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         _environment = environment;
         _settings = settings ?? new Dictionary<string, string?>();
+        _configureServices = configureServices;
     }
 
     /// <summary>The chat client every chat call reaches (generation and LLM reranking).</summary>
@@ -47,6 +52,7 @@ internal sealed class ApiTestHost : WebApplicationFactory<Program>
             services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(new HashingEmbeddingGenerator());
             services.AddAuthentication(HeaderAuthHandler.SchemeName)
                 .AddScheme<AuthenticationSchemeOptions, HeaderAuthHandler>(HeaderAuthHandler.SchemeName, _ => { });
+            _configureServices?.Invoke(services);
         });
     }
 }

@@ -187,12 +187,20 @@ or environment variables:
 | `SmartDocs:Retrieval:Qdrant:Host` / `Collection` | `localhost`, `smartdocs-chunks` | gRPC on `Qdrant:Port` (6334); the readiness probe uses `Qdrant:HttpPort` (6333) |
 | `SmartDocs:Retrieval:AzureSearch:Endpoint` / `IndexName` | `https://<name>.search.windows.net` | managed-identity search |
 | `SmartDocs:Cache:Redis:Host` | `localhost:6379` | Redis cache and conversation store; TLS on port 6380 unless `Cache:Redis:Ssl` says otherwise |
-| `SmartDocs:Audit:Cosmos:Endpoint` | | audit store (readiness probe) |
-| `SmartDocs:Graph:Neo4j:Uri` / `Password` | `bolt://localhost:7687` | graph store (bound; no graph retriever in this host) |
-| `SmartDocs:AppConfig:Endpoint`, `SmartDocs:Storage:BlobEndpoint` | | bound; not composed by this host |
+| `SmartDocs:Audit:Cosmos:Endpoint` | | audit store (optional readiness probe) |
+| `SmartDocs:Graph:Neo4j:Uri` / `Password` | `bolt://localhost:7687` | graph store (optional readiness probe; no graph retriever in this host) |
+| `SmartDocs:AppConfig:Endpoint`, `SmartDocs:Storage:BlobEndpoint` | | optional readiness probes |
 
 `tests/SmartDocs.IntegrationTests/Api/BicepSettingsBindingTests.cs` parses the Bicep
 list and fails when a setting is added or renamed there without the API binding it.
+
+`/health/ready` (the App Service health-check path) follows the composed
+configuration. The LLM, the vector backend `Retrieval:Backend` selects (`qdrant` or
+`azure-search`) and a configured Redis are **required**: unconfigured or unreachable
+is `Unhealthy` and the endpoint answers **503**. Everything else (the unselected
+backend, Cosmos, Neo4j, App Configuration, blob storage, an unset Redis) is
+optional and reports `Degraded`, which still answers 200. So a local run is ready
+only when Ollama (or your Azure OpenAI endpoint) answers.
 
 ---
 

@@ -294,11 +294,14 @@ NuGet pin; only the shared framework + already-pinned packages.
   documented in XML + `ResilienceWiring.StandardProfile`. Wired into
   `Program.cs` for the `llm` and `embeddings` clients.
 - **3.3 Health checks** — package-free `IHealthCheck`s in
-  `SmartDocs.Api/HealthChecks/`: `QdrantHealthCheck`, `OpenAiHealthCheck`,
-  `RedisHealthCheck`, `CosmosHealthCheck` (+ shared `HttpProbe`,
-  `DependencyEndpointOptions`, `SmartDocsHealthChecks` registration — renamed from
-  `HealthCheckRegistration` to avoid a clash with the framework type). Each degrades
-  (not throws) offline. `/health/live` (tag `live`) + `/health/ready` (tag `ready`)
+  `SmartDocs.Api/HealthChecks/`: `LlmHealthCheck` (was `OpenAiHealthCheck`),
+  `QdrantHealthCheck`, `AzureSearchHealthCheck`, `RedisHealthCheck`,
+  `CosmosHealthCheck`, `Neo4jHealthCheck`, `AppConfigHealthCheck`,
+  `BlobStorageHealthCheck` (+ shared `HttpProbe`, `DependencyEndpointOptions` bound
+  from the `SmartDocs` section with the names appService.bicep writes,
+  `SmartDocsHealthChecks` registration — renamed from `HealthCheckRegistration` to
+  avoid a clash with the framework type). No probe throws; a dependency the composed
+  configuration requires is Unhealthy (503) when missing or down, the others degrade. `/health/live` (tag `live`) + `/health/ready` (tag `ready`)
   mapped; `/health` kept.
 - **3.5 Conversation state** — `IConversationStateStore` (Core) +
   `InMemoryConversationStateStore` (Core) + `DistributedConversationStateStore`

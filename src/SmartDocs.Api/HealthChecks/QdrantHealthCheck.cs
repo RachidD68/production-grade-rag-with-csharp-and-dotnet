@@ -1,15 +1,16 @@
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
+using SmartDocs.Api.Composition;
 
 namespace SmartDocs.Api.HealthChecks;
 
 /// <summary>
 /// Readiness probe for the Qdrant vector store (Ch 25). Hits Qdrant's
 /// <c>/healthz</c> liveness endpoint on <c>SmartDocs:Retrieval:Qdrant:Host</c> and the
-/// REST port <c>SmartDocs:Retrieval:Qdrant:HttpPort</c> (default 6333). Reports <c>Healthy</c> when it answers 200,
-/// <c>Unhealthy</c> when the configured endpoint is unreachable or erroring, and
-/// <c>Degraded</c> when no Qdrant endpoint is configured (the in-memory store is
-/// in use) — so the probe is safe to run offline.
+/// REST port <c>SmartDocs:Retrieval:Qdrant:HttpPort</c> (default 6333). Reports <c>Healthy</c>
+/// when it answers 200. When <c>SmartDocs:Retrieval:Backend</c> is <c>qdrant</c> the store is
+/// required, so a missing host or a failed probe is <c>Unhealthy</c> (503); under any
+/// other backend Qdrant is optional and those cases are <c>Degraded</c>.
 /// </summary>
 public sealed class QdrantHealthCheck : IHealthCheck
 {
@@ -43,7 +44,8 @@ public sealed class QdrantHealthCheck : IHealthCheck
             endpoint,
             probeUrl,
             "Qdrant",
-            treatUnauthorizedAsReachable: false,
+            required: string.Equals(_options.Retrieval.Backend?.Trim(), RetrievalBackends.Qdrant, StringComparison.Ordinal),
+            ProbeAnswer.SuccessOnly,
             cancellationToken);
     }
 }

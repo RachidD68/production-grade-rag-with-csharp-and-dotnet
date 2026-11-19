@@ -11,11 +11,13 @@ namespace SmartDocs.Api.HealthChecks;
 /// reserved key. Reports <c>Degraded</c> when <c>SmartDocs:Cache:Redis:Host</c> is not set
 /// (the host falls back to an in-memory distributed cache, so a round-trip would
 /// pass and falsely look "Healthy" — the configuration gate is what makes the
-/// signal honest), <c>Unhealthy</c> when the round-trip throws.
+/// signal honest). A configured Redis is the composed cache and conversation store,
+/// so it is required: <c>Unhealthy</c> (503) when the round-trip throws or times out.
 /// </summary>
 public sealed class RedisHealthCheck : IHealthCheck
 {
     private const string ProbeKey = "health:redis-probe";
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(2);
 
     private readonly IDistributedCache _cache;
     private readonly DependencyEndpointOptions _options;
@@ -45,17 +47,24 @@ public sealed class RedisHealthCheck : IHealthCheck
         try
         {
             var token = Guid.NewGuid().ToByteArray();
+            // StackExchange.Redis waits for its own sync timeout (5 s) when the server is
+            // down; cap the round-trip so readiness answers within the probe budget.
             await _cache.SetAsync(
                 ProbeKey,
                 token,
                 new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(30) },
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken).WaitAsync(ProbeTimeout, cancellationToken).ConfigureAwait(false);
 
-            var roundTripped = await _cache.GetAsync(ProbeKey, cancellationToken).ConfigureAwait(false);
+            var roundTripped = await _cache.GetAsync(ProbeKey, cancellationToken)
+                .WaitAsync(ProbeTimeout, cancellationToken).ConfigureAwait(false);
 
             return roundTripped is not null && roundTripped.AsSpan().SequenceEqual(token)
                 ? HealthCheckResult.Healthy("Redis round-trip succeeded.")
                 : HealthCheckResult.Unhealthy("Redis round-trip did not return the written value.");
+        }
+        catch (TimeoutException)
+        {
+            return HealthCheckResult.Unhealthy("Redis probe timed out.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

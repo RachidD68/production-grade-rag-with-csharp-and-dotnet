@@ -7,8 +7,8 @@ namespace SmartDocs.Api.HealthChecks;
 /// Readiness probe for Azure Cosmos DB (Ch 25) — the audit store at
 /// <c>SmartDocs:Audit:Cosmos:Endpoint</c>. Hits the account endpoint with an unauthenticated GET;
 /// a 401 is the expected "service is up, present a key" answer and counts as
-/// <c>Healthy</c>. Reports <c>Degraded</c> when no Cosmos endpoint is configured,
-/// <c>Unhealthy</c> when a configured endpoint is unreachable. Probing over plain
+/// <c>Healthy</c>. This host does not compose Cosmos, so it is optional: unconfigured
+/// or unreachable reads as <c>Degraded</c>, never <c>Unhealthy</c>. Probing over plain
 /// HTTP keeps the API package free of the <c>Microsoft.Azure.Cosmos</c> SDK.
 /// </summary>
 public sealed class CosmosHealthCheck : IHealthCheck
@@ -39,7 +39,8 @@ public sealed class CosmosHealthCheck : IHealthCheck
             endpoint,
             endpoint ?? string.Empty,
             "Cosmos DB",
-            treatUnauthorizedAsReachable: true,
+            required: false,
+            ProbeAnswer.AnyAnswerBelow500,
             cancellationToken);
     }
 }

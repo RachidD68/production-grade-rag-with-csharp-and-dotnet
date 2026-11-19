@@ -7,8 +7,9 @@ namespace SmartDocs.IntegrationTests.Api;
 /// <summary>
 /// Boots SmartDocs.Api via <see cref="WebApplicationFactory{TEntryPoint}"/> and
 /// exercises the Ch 25 liveness / readiness split end to end. No external service
-/// is configured, so liveness is healthy (200) and readiness degrades to a 503 —
-/// the orchestrator would keep the pod running but route no traffic to it.
+/// answers, so liveness is healthy (200) and readiness, which needs the LLM, is a
+/// 503: the platform keeps the instance running but routes no traffic to it.
+/// <see cref="ReadinessEndpointTests"/> covers the 200 and the other 503 cases.
 /// </summary>
 public sealed class HealthEndpointMappingTests : IClassFixture<WebApplicationFactory<Program>>
 {
@@ -31,17 +32,20 @@ public sealed class HealthEndpointMappingTests : IClassFixture<WebApplicationFac
     }
 
     [Fact]
-    public async Task Readiness_responds_without_throwing_when_dependencies_are_absent()
+    public async Task Readiness_is_503_not_500_when_the_required_llm_is_down()
     {
-        using var client = _factory.CreateClient();
+        // Nothing listens on port 9. The LLM is required by every composition, so
+        // readiness is Unhealthy -> 503; the optional probes (all unconfigured here)
+        // degrade. The probes map the failure instead of throwing (which would be a 500).
+        using var host = new ApiTestHost(settings: new Dictionary<string, string?>
+        {
+            ["SmartDocs:Llm:Endpoint"] = "http://127.0.0.1:9/",
+        });
+        using var client = host.CreateClient();
 
         var response = await client.GetAsync(new Uri("/health/ready", UriKind.Relative));
 
-        // Every dependency probe degrades (not throws) when unconfigured. Under the
-        // default status-code mapping Degraded -> 200, so readiness answers 200 with
-        // no external service present — the key guarantee being that the probes do
-        // not throw out of the pipeline (which would surface as a 500).
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
     }
 
     [Fact]

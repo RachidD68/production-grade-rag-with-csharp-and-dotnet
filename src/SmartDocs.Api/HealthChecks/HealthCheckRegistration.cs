@@ -17,8 +17,18 @@ namespace SmartDocs.Api.HealthChecks;
 ///     to decide whether to route to the pod.
 ///   </description></item>
 /// </list>
-/// The Ch 25 Bicep points its container probe at <c>/health/ready</c>; the two
+/// The Ch 25 Bicep points the App Service health probe at <c>/health/ready</c>; the two
 /// endpoints are mapped in <c>Program.cs</c> by tag predicate.
+/// <para>
+/// Readiness follows the composed configuration. A dependency the host needs to serve
+/// traffic is <em>required</em>: the LLM (always), the vector backend that
+/// <c>SmartDocs:Retrieval:Backend</c> selects (<c>qdrant</c> or <c>azure-search</c>) and
+/// Redis when <c>SmartDocs:Cache:Redis:Host</c> composes it. A required dependency that
+/// is unconfigured or unreachable is <c>Unhealthy</c>, so <c>/health/ready</c> answers
+/// 503. Every other probe (the unselected backend, Cosmos, Neo4j, App Configuration,
+/// blob storage, an unconfigured Redis) is <em>optional</em> and reports
+/// <c>Degraded</c>, which still answers 200.
+/// </para>
 /// </summary>
 public static class SmartDocsHealthChecks
 {
@@ -52,19 +62,25 @@ public static class SmartDocsHealthChecks
         services.AddOptions<DependencyEndpointOptions>()
             .Bind(configuration.GetSection(DependencyEndpointOptions.SectionName));
 
-        // One short-timeout client shared by the HTTP probes (Qdrant/LLM/Cosmos).
+        // One short-timeout client shared by the HTTP probes.
         services.AddHttpClient(ProbeClientName, client => client.Timeout = ProbeTimeout);
 
         services.AddHealthChecks()
             // Liveness: a trivial always-healthy self check. No dependency touched.
             .AddCheck("self", () => HealthCheckResult.Healthy("Process is live."), tags: [LiveTag])
-            // Readiness: each dependency probe degrades (not throws) when offline.
-            // The HTTP probes pull the named short-timeout client from the factory;
-            // Redis uses the app's IDistributedCache. All resolved from the container.
-            .AddCheck<QdrantHealthCheck>("qdrant", tags: [ReadyTag])
+            // Readiness: Unhealthy for a required dependency that is missing or down,
+            // Degraded for an optional one; no probe throws. The HTTP probes pull the
+            // named short-timeout client from the factory; Redis uses the app's
+            // IDistributedCache, capped at the probe timeout. The always-optional checks
+            // also report Degraded if they ever throw.
             .AddCheck<LlmHealthCheck>("llm", tags: [ReadyTag])
+            .AddCheck<QdrantHealthCheck>("qdrant", tags: [ReadyTag])
+            .AddCheck<AzureSearchHealthCheck>("azure-search", tags: [ReadyTag])
             .AddCheck<RedisHealthCheck>("redis", tags: [ReadyTag])
-            .AddCheck<CosmosHealthCheck>("cosmos", tags: [ReadyTag]);
+            .AddCheck<CosmosHealthCheck>("cosmos", failureStatus: HealthStatus.Degraded, tags: [ReadyTag])
+            .AddCheck<Neo4jHealthCheck>("neo4j", failureStatus: HealthStatus.Degraded, tags: [ReadyTag])
+            .AddCheck<AppConfigHealthCheck>("app-config", failureStatus: HealthStatus.Degraded, tags: [ReadyTag])
+            .AddCheck<BlobStorageHealthCheck>("blob-storage", failureStatus: HealthStatus.Degraded, tags: [ReadyTag]);
 
         return services;
     }

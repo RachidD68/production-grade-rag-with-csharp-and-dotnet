@@ -9,8 +9,10 @@ namespace SmartDocs.Api.HealthChecks;
 /// <c>SmartDocs:Llm:Endpoint</c>, the same value <see cref="LlmClientOptions"/> binds
 /// (the <c>SmartDocs__Llm__Endpoint</c> app setting in Azure). It issues an
 /// unauthenticated GET against the endpoint purely to confirm the service answers:
-/// an Azure OpenAI 401/403 counts as reachable ("up, just wants a key"), and a local
-/// Ollama answers 200 on its root. The probe never needs a credential.
+/// any Azure OpenAI answer below 500 counts as reachable ("up, just wants a key"), and a local
+/// Ollama answers 200 on its root. The probe never needs a credential. Every
+/// composition calls the LLM, so it is always required: a blank or unreachable
+/// endpoint is <c>Unhealthy</c> and <c>/health/ready</c> answers 503.
 /// </summary>
 public sealed class LlmHealthCheck : IHealthCheck
 {
@@ -33,15 +35,15 @@ public sealed class LlmHealthCheck : IHealthCheck
         HealthCheckContext context,
         CancellationToken cancellationToken = default)
     {
-        // Probed for Azure OpenAI only; any other provider reads as not configured.
-        var endpoint = _options.Provider == LlmProvider.AzureOpenAI ? _options.Endpoint : null;
+        var endpoint = _options.Endpoint;
 
         return HttpProbe.ProbeAsync(
             _httpClientFactory.CreateClient(SmartDocsHealthChecks.ProbeClientName),
             endpoint,
             endpoint ?? string.Empty,
             $"LLM ({_options.Provider})",
-            treatUnauthorizedAsReachable: true,
+            required: true,
+            ProbeAnswer.AnyAnswerBelow500,
             cancellationToken);
     }
 }

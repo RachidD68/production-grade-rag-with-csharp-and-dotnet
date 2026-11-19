@@ -54,9 +54,11 @@ builder.Services.AddSmartDocsDistributedCache(builder.Configuration);
 // a flag changes when the app's own configuration reloads, not centrally.
 builder.Services.AddFeatureGate();
 
-// 3.3 Health checks: a `self` liveness check (tag `live`) plus the Qdrant /
-// OpenAI / Redis / Cosmos readiness probes (tag `ready`). All degrade gracefully
-// offline rather than throwing.
+// 3.3 Health checks: a `self` liveness check (tag `live`) plus the dependency
+// readiness probes (tag `ready`): LLM, Qdrant, Azure AI Search, Redis, Cosmos,
+// Neo4j, App Configuration and blob storage. A dependency the composed
+// configuration requires (the LLM, the selected backend, a configured Redis) is
+// Unhealthy when missing or down, so /health/ready answers 503; the rest degrade.
 builder.Services.AddSmartDocsHealthChecks(builder.Configuration);
 
 // --- Retrieval and generation (Ch 10, Ch 25) -----------------------------------
