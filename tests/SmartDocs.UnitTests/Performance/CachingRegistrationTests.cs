@@ -12,7 +12,48 @@ namespace SmartDocs.UnitTests.Performance;
 public sealed class CachingRegistrationTests
 {
     [Fact]
-    public async Task AddRetrievalCache_partitions_by_the_request_security_context_and_keeps_a_singleton_inner()
+    public async Task AddRetrievalCache_partitions_by_the_ambient_retrieval_context_and_keeps_a_singleton_inner()
+    {
+        var inner = new CountingRetriever();
+        var services = new ServiceCollection();
+        services.AddDistributedMemoryCache();
+        services.AddSingleton<IRetriever>(_ => inner);
+        services.AddSingleton<IRetrievalContextAccessor, AmbientRetrievalContextAccessor>();
+        services.AddRetrievalCache();
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+
+        await AskAsync(provider, CacheScopeIsolationTests.Ctx("Confidential"));
+        await AskAsync(provider, CacheScopeIsolationTests.Ctx("Confidential"));                    // same partition: hit
+        await AskAsync(provider, CacheScopeIsolationTests.Ctx("Internal"));                        // other clearance: miss
+        await AskAsync(provider, CacheScopeIsolationTests.Ctx("Confidential", tenant: "tenant-b")); // other tenant: miss
+
+        Assert.Equal(3, inner.Calls);
+    }
+
+    [Fact]
+    public async Task AddSmartDocsCacheScope_registers_the_retrieval_context_scope_when_an_accessor_exists()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IRetrievalContextAccessor, AmbientRetrievalContextAccessor>();
+        services.AddSmartDocsCacheScope();
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+
+        var cacheScope = scope.ServiceProvider.GetRequiredService<ICacheScope>();
+
+        Assert.IsType<RetrievalContextCacheScope>(cacheScope);
+        Assert.Null(cacheScope.PartitionKey);   // outside a retrieval scope: bypass
+        var ctx = CacheScopeIsolationTests.Ctx("Internal");
+        using (AmbientRetrievalContextAccessor.Begin(ctx))
+        {
+            Assert.Equal(ctx.PartitionKey, cacheScope.PartitionKey);
+            Assert.Same(ctx, cacheScope.Context);
+        }
+    }
+
+    [Fact]
+    public async Task Without_an_accessor_a_scoped_security_context_keeps_its_partition_until_the_api_moves_to_the_ambient_context()
     {
         var inner = new CountingRetriever();
         var services = new ServiceCollection();
@@ -31,7 +72,7 @@ public sealed class CachingRegistrationTests
     }
 
     [Fact]
-    public async Task Without_a_registered_security_context_every_lookup_bypasses()
+    public async Task Without_an_accessor_or_a_security_context_every_lookup_bypasses()
     {
         var inner = new CountingRetriever();
         var services = new ServiceCollection();
@@ -74,6 +115,13 @@ public sealed class CachingRegistrationTests
     }
 
     private static readonly AsyncLocal<SecurityContext?> CurrentSecurity = new();
+
+    private static async Task AskAsync(IServiceProvider provider, RetrievalContext context)
+    {
+        using var ambient = AmbientRetrievalContextAccessor.Begin(context);
+        await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IRetriever>().RetrieveAsync("bonus policy", 5);
+    }
 
     private static async Task AskAsync(IServiceProvider provider, SecurityContext security)
     {

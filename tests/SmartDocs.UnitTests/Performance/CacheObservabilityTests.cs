@@ -3,7 +3,6 @@ using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using SmartDocs.Core.Abstractions;
-using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Generation;
 using SmartDocs.Performance;
@@ -15,7 +14,7 @@ namespace SmartDocs.UnitTests.Performance;
 [Collection(CacheMetricsGroup.Name)]
 public sealed class CacheObservabilityTests
 {
-    private static readonly ICacheScope Scope = new SecurityContextCacheScope(new SecurityContext("Internal"));
+    private static readonly ICacheScope Scope = CacheTestScopes.Internal;
 
     private static MemoryDistributedCache NewCache() =>
         new(Options.Create(new MemoryDistributedCacheOptions()));

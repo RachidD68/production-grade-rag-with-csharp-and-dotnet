@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Caching.Memory;
-using SmartDocs.Core.Authorization;
 using SmartDocs.Performance;
 using SmartDocs.Performance.Caching;
 
@@ -50,7 +49,7 @@ public sealed class PerformanceTests
     {
         var cache = new QueryCache(
             new MemoryCache(new MemoryCacheOptions()),
-            new SecurityContextCacheScope(new SecurityContext("Internal")));
+            CacheTestScopes.Internal);
         var resp = new SmartDocs.Generation.RagResponse(
             Answer: "ok",
             Sources: [],

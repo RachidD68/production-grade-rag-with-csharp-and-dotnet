@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
-using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Generation;
 using SmartDocs.Performance;
@@ -14,7 +13,7 @@ public sealed class ResponseCacheTests
     private static MemoryDistributedCache NewCache() =>
         new(Options.Create(new MemoryDistributedCacheOptions()));
 
-    private static readonly ICacheScope Scope = new SecurityContextCacheScope(new SecurityContext("Internal"));
+    private static readonly ICacheScope Scope = CacheTestScopes.Internal;
     private static readonly ResponseCacheIdentity Identity = new("prompt-v1", "test-model");
 
     private static ResponseCache NewResponseCache(IRagPipeline inner) => new(inner, NewCache(), Scope, Identity);
@@ -102,7 +101,10 @@ public sealed class ResponseCacheTests
     private static DocumentChunk Chunk(string id, string text)
     {
         var meta = new DocumentMetadata(id, "x", "x", "x", "Internal", "Policy",
-            2026, "x", new DateOnly(2026, 1, 1), "x");
+            2026, "x", new DateOnly(2026, 1, 1), "x")
+        {
+            TenantId = CacheTestScopes.Tenant,
+        };
         return new DocumentChunk(id + "#0", id, 0, text, 0, text.Length, meta);
     }
 

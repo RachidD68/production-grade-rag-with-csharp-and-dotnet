@@ -8,34 +8,44 @@ using SmartDocs.Generation;
 namespace SmartDocs.Performance.Caching;
 
 /// <summary>
-/// DI wiring for the scoped response and retrieval caches (Ch 21). Call
+/// DI wiring for the partitioned response and retrieval caches (Ch 24). Call
 /// <see cref="AddSmartDocsCacheScope"/> once, then decorate the already
 /// registered <see cref="IRetriever"/> and/or <see cref="IRagPipeline"/> with
 /// <see cref="AddRetrievalCache"/> / <see cref="AddResponseCache"/>. The host must
-/// also register an <see cref="IDistributedCache"/> and, for a real partition, a
-/// scoped <see cref="SecurityContext"/> built from the authenticated caller;
-/// without one every lookup bypasses the cache.
+/// also register an <see cref="IDistributedCache"/> and, for a real partition, an
+/// <see cref="IRetrievalContextAccessor"/> whose context a per-request
+/// <see cref="IRetrievalScopeFactory"/> begins; without a context every lookup
+/// bypasses the cache. When an <see cref="IDisclosureGuard"/> is registered, every
+/// hit is reauthorized through it.
 /// </summary>
 public static class CachingRegistration
 {
     /// <summary>
     /// Register the cache-partition services: a singleton
-    /// <see cref="IIndexGenerationSource"/> (<see cref="StaticIndexGeneration"/>
-    /// unless one is already registered), a singleton
-    /// <see cref="CachedDependencyTracker"/>, and a <em>scoped</em>
-    /// <see cref="ICacheScope"/> derived from the request's
-    /// <see cref="SecurityContext"/> (bypass when none is registered).
+    /// <see cref="CachedDependencyTracker"/> and a <em>scoped</em>
+    /// <see cref="ICacheScope"/>. The scope is a <see cref="RetrievalContextCacheScope"/>
+    /// over the registered <see cref="IRetrievalContextAccessor"/>; without an accessor
+    /// it is <see cref="BypassCacheScope"/>.
     /// </summary>
+    /// <remarks>
+    /// Transitional, until the API begins a <see cref="RetrievalContext"/> per request
+    /// (wave 4): a host that registers no accessor but a scoped
+    /// <see cref="SecurityContext"/> keeps its former clearance / office / silo
+    /// partition. That partition has no tenant and no policy version; a host with
+    /// more than one tenant must register the accessor.
+    /// </remarks>
     /// <param name="services">The DI service collection.</param>
     /// <returns>The same <paramref name="services"/> for chaining.</returns>
     public static IServiceCollection AddSmartDocsCacheScope(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.TryAddSingleton<IIndexGenerationSource>(new StaticIndexGeneration());
         services.TryAddSingleton(sp => new CachedDependencyTracker(sp.GetService<TimeProvider>()));
-        services.TryAddScoped<ICacheScope>(sp => new SecurityContextCacheScope(
-            sp.GetService<SecurityContext>(),
-            sp.GetRequiredService<IIndexGenerationSource>()));
+        services.TryAddScoped<ICacheScope>(sp =>
+            sp.GetService<IRetrievalContextAccessor>() is { } accessor
+                ? new RetrievalContextCacheScope(accessor)
+                : sp.GetService<SecurityContext>() is { } security
+                    ? new SecurityContextBridgeScope(security)
+                    : BypassCacheScope.Instance);
         return services;
     }
 
@@ -115,5 +125,23 @@ public static class CachingRegistration
 
         services.Add(keyed);
         return key;
+    }
+
+    // The pre-RetrievalContext partition (clearance, office, silo), kept only for a host
+    // that has no IRetrievalContextAccessor yet. It has no Context, so with an
+    // IDisclosureGuard registered the caches bypass instead of serving unauthorized hits.
+    private sealed class SecurityContextBridgeScope(SecurityContext security) : ICacheScope
+    {
+        public string? PartitionKey { get; } = string.IsNullOrWhiteSpace(security.ClearanceLevel)
+            ? null
+            : CacheKeys.Digest(
+                "scope:security:v1",
+                security.ClearanceLevel,
+                string.IsNullOrWhiteSpace(security.Office) ? string.Empty : security.Office,
+                string.IsNullOrWhiteSpace(security.Silo) ? string.Empty : security.Silo);
+
+        public RetrievalContext? Context => null;
+
+        public bool Permits(Core.Documents.DocumentMetadata metadata) => security.ToFilter().Matches(metadata);
     }
 }

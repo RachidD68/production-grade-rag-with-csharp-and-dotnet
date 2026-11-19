@@ -2,7 +2,6 @@ using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using SmartDocs.Core.Abstractions;
-using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Generation;
 using SmartDocs.Performance;
@@ -18,7 +17,7 @@ public sealed class DocumentCacheInvalidationTests
 {
     private static readonly float[] EmbeddingVector = [0.1f, 0.2f];
 
-    private static readonly ICacheScope Scope = new SecurityContextCacheScope(new SecurityContext("Internal"));
+    private static readonly ICacheScope Scope = CacheTestScopes.Internal;
     private static readonly ResponseCacheIdentity Identity = new("prompt-v1", "test-model");
 
     private static MemoryDistributedCache NewCache() =>
@@ -27,7 +26,10 @@ public sealed class DocumentCacheInvalidationTests
     private static DocumentChunk Chunk(string docId, int index, string text)
     {
         var meta = new DocumentMetadata(docId, "x", "x", "x", "Internal", "Policy",
-            2026, "x", new DateOnly(2026, 1, 1), "x");
+            2026, "x", new DateOnly(2026, 1, 1), "x")
+        {
+            TenantId = CacheTestScopes.Tenant,
+        };
         return new DocumentChunk($"{docId}#{index}", docId, index, text, 0, text.Length, meta);
     }
 
