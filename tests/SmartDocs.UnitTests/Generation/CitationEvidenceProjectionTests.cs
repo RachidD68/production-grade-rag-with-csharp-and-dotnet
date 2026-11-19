@@ -49,6 +49,26 @@ public sealed class CitationEvidenceProjectionTests
     }
 
     [Fact]
+    public void A_located_chunk_is_matched_by_storage_key_and_hash_not_by_record_equality()
+    {
+        // The pin keeps the offsets only; the chunk's own locator also carries the page,
+        // region and section. Replay and audit code must compare with Pins, never ==.
+        var plain = Stamped("contoso", "hr-001", "25 vacation days per year.");
+        var located = plain with
+        {
+            Chunk = plain.Chunk with { Locator = new EvidenceLocator(12, 38, PageNumber: 4, SectionPath: "Leave/Annual") },
+        };
+        var c = Assert.Single(CitationPipeline.ExtractCitations("25 days [Source 1].", [located]));
+
+        Assert.NotEqual(located.ToEvidence(), c.Evidence);
+        Assert.True(CitationEvidence.Pins(c, located.ToEvidence()));
+        Assert.False(CitationEvidence.Pins(c, Stamped("fabrikam", "hr-001", "25 vacation days per year.").ToEvidence()));
+        Assert.False(CitationEvidence.Pins(c, Stamped("contoso", "hr-001", "30 vacation days per year.").ToEvidence()));
+        Assert.False(CitationEvidence.Pins(c, Stamped("contoso", "hr-001", "25 vacation days per year.", version: "sha-ffffffffffffffff").ToEvidence()));
+        Assert.False(CitationEvidence.Pins(new Citation("claim", 1, "hr-001#0", "hr-001", "T", "SUPPORTED"), located.ToEvidence()));
+    }
+
+    [Fact]
     public void Evidence_is_null_for_an_unpinned_citation_and_for_an_invalid_marker()
     {
         var legacy = new Citation("claim", 1, "doc-1#0", "doc-1", "T", "SUPPORTED");

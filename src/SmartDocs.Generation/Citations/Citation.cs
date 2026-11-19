@@ -201,6 +201,10 @@ public sealed record Citation
     /// (<see cref="ContentSha256"/> is null: a first-edition row or an invalid marker).
     /// The locator holds the offsets only (missing offsets read as 0); the page, region
     /// and section of the chunk's own <see cref="DocumentChunk.Locator"/> are not pinned.
+    /// So for a located chunk this projection is <em>not</em> equal, as a record, to the
+    /// chunk's <see cref="EvidenceIdentity"/> (nor to its <see cref="AuditEntry.RetrievedEvidence"/>
+    /// entry): match a citation against evidence with <see cref="CitationEvidence.Pins"/>
+    /// (storage key plus content hash), never with record equality.
     /// </summary>
     [JsonIgnore]
     public EvidenceIdentity? Evidence => ContentSha256 is { } sha
@@ -226,6 +230,24 @@ public static class CitationEvidence
 {
     /// <summary>Lowercase hex SHA-256 of the UTF-8 bytes of <paramref name="text"/>; delegates to <see cref="ContentHash.Sha256Hex(string)"/>.</summary>
     public static string Sha256(string text) => ContentHash.Sha256Hex(text);
+
+    /// <summary>
+    /// True when <paramref name="citation"/> pins <paramref name="evidence"/>: the same
+    /// <see cref="StorageKey"/> (tenant, chunk id, document version) and the same
+    /// <see cref="EvidenceIdentity.ContentSha256"/>. Replay and audit code must match a
+    /// citation against <see cref="AuditEntry.RetrievedEvidence"/> or a current row this
+    /// way. Record equality with <see cref="Citation.Evidence"/> also compares the locator,
+    /// whose page, region and section the citation does not pin, and the generation,
+    /// which a re-embedding of the same version changes. False for an unpinned citation.
+    /// </summary>
+    public static bool Pins(Citation citation, EvidenceIdentity evidence)
+    {
+        ArgumentNullException.ThrowIfNull(citation);
+        ArgumentNullException.ThrowIfNull(evidence);
+        return citation.Evidence is { } pinned
+            && pinned.StorageKey == evidence.StorageKey
+            && string.Equals(pinned.ContentSha256, evidence.ContentSha256, StringComparison.Ordinal);
+    }
 
     /// <summary>
     /// Re-check <paramref name="citation"/> against <paramref name="current"/>,
