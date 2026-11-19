@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Registry;
 using SmartDocs.Ingestion.Persistence;
@@ -68,15 +69,30 @@ public sealed class FileDocumentRegistry : IDocumentRegistry, IAsyncDisposable
     /// </summary>
     /// <param name="directory">The registry directory; created when missing.</param>
     /// <param name="time">Clock for the state-change stamps; the system clock by default.</param>
-    /// <param name="logger">Receives the torn-line warning when the last write was cut by a crash.</param>
     /// <param name="cancellationToken">Cancels the open.</param>
     /// <exception cref="IOException">Another writer holds the directory.</exception>
     public static Task<FileDocumentRegistry> OpenWriterAsync(
         string directory,
         TimeProvider? time = null,
-        ILogger? logger = null,
+        CancellationToken cancellationToken = default) =>
+        OpenWriterAsync(directory, NullLogger.Instance, time, cancellationToken);
+
+    /// <summary>
+    /// Open (or create) the registry in <paramref name="directory"/> as its single writer, with
+    /// a logger for the recovery warnings.
+    /// </summary>
+    /// <param name="directory">The registry directory; created when missing.</param>
+    /// <param name="logger">Receives the torn-line warning when the last write was cut by a crash.</param>
+    /// <param name="time">Clock for the state-change stamps; the system clock by default.</param>
+    /// <param name="cancellationToken">Cancels the open.</param>
+    /// <exception cref="IOException">Another writer holds the directory.</exception>
+    public static Task<FileDocumentRegistry> OpenWriterAsync(
+        string directory,
+        ILogger logger,
+        TimeProvider? time = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(logger);
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         cancellationToken.ThrowIfCancellationRequested();
         var full = Path.GetFullPath(directory);

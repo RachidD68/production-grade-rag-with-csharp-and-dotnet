@@ -90,6 +90,20 @@ public sealed class FileDocumentRegistryTests
     }
 
     [Fact]
+    public async Task The_writer_opens_with_the_positional_signature_of_the_spec()
+    {
+        using var dir = new TempDirectory();
+        var clock = new MutableTimeProvider(Start);
+        using var cts = new CancellationTokenSource();
+
+        // Spec 3.2: OpenWriterAsync(string directory, TimeProvider? time, CancellationToken cancellationToken).
+        await using var writer = await FileDocumentRegistry.OpenWriterAsync(dir.Path, clock, cts.Token);
+        await PublishAsync(writer, Key(), sequence: 1, "v1");
+
+        Assert.Equal(Start, (await writer.GetAsync(Key()))!.UpdatedUtc);
+    }
+
+    [Fact]
     public async Task A_second_writer_on_the_same_directory_fails_fast()
     {
         using var dir = new TempDirectory();
