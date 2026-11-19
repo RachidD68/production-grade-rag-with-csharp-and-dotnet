@@ -1,9 +1,11 @@
-using System.Globalization;
 using System.Text.RegularExpressions;
 using Qdrant.Client;
 using Qdrant.Client.Grpc;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
+using SmartDocs.Retrieval.Filtering;
+using SmartDocs.Retrieval.VectorStores;
 
 namespace SmartDocs.Retrieval.Hybrid;
 
@@ -24,6 +26,17 @@ namespace SmartDocs.Retrieval.Hybrid;
 /// the engine, not in .NET. The dense vector is produced by the injected
 /// <see cref="IEmbeddingService"/>; the sparse query vector is built from the
 /// query terms (see <see cref="BuildSparseQueryVector"/>).
+/// </para>
+/// <para>
+/// <b>Retrieval context.</b> Given an <see cref="IRetrievalContextAccessor"/>, every
+/// query reads the ambient <see cref="RetrievalContext"/>: it runs against the
+/// context's pinned <see cref="RetrievalContext.PhysicalIndexName"/> (never the alias)
+/// and carries <see cref="RetrievalContext.ToFilter"/> as a native pre-filter on both
+/// prefetch legs and on the fused query, so no leg can surface another tenant's row.
+/// With an accessor but no current context it throws
+/// <see cref="RetrievalContextRequiredException"/>: access is denied by default. The
+/// pinned collection must hold the named dense and sparse vectors this retriever
+/// queries.
 /// </para>
 /// <para>
 /// Integration adapter: build-verified and correct-by-construction, but not
@@ -48,18 +61,25 @@ public sealed partial class QdrantHybridRetriever : IRetriever
     private readonly string _collectionName;
     private readonly string _denseVectorName;
     private readonly string _sparseVectorName;
+    private readonly IRetrievalContextAccessor? _contextAccessor;
 
     /// <param name="client">An initialized Qdrant gRPC client (default port 6334).</param>
     /// <param name="embeddings">Embeds the query (query-task prefix applied), mirroring the dense retriever.</param>
     /// <param name="collectionName">The hybrid Qdrant collection (named dense + sparse vectors).</param>
     /// <param name="denseVectorName">The collection's named dense vector. Default <c>dense</c>.</param>
     /// <param name="sparseVectorName">The collection's named sparse vector (IDF-modified). Default <c>sparse</c>.</param>
+    /// <param name="contextAccessor">
+    /// The ambient retrieval context. When given, the context's base filter and pinned
+    /// physical index enter the native query, and a call without a context is refused.
+    /// <see langword="null"/> keeps the first-edition behavior (no filter, <paramref name="collectionName"/>).
+    /// </param>
     public QdrantHybridRetriever(
         QdrantClient client,
         IEmbeddingService embeddings,
         string collectionName,
         string denseVectorName = "dense",
-        string sparseVectorName = "sparse")
+        string sparseVectorName = "sparse",
+        IRetrievalContextAccessor? contextAccessor = null)
     {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(embeddings);
@@ -72,6 +92,7 @@ public sealed partial class QdrantHybridRetriever : IRetriever
         _collectionName = collectionName;
         _denseVectorName = denseVectorName;
         _sparseVectorName = sparseVectorName;
+        _contextAccessor = contextAccessor;
     }
 
     public string Strategy => "hybrid-qdrant";
@@ -87,6 +108,13 @@ public sealed partial class QdrantHybridRetriever : IRetriever
         ArgumentException.ThrowIfNullOrWhiteSpace(query);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(topK);
 
+        // Resolve the context before any work: no context, no query (deny by default).
+        var context = _contextAccessor is null
+            ? null
+            : _contextAccessor.Current ?? throw new RetrievalContextRequiredException(DisclosureBoundary.VectorSearch);
+        var baseFilter = context is null ? null : QdrantFilterCompiler.ToGrpcFilter(context.ToFilter());
+        var collectionName = context?.PhysicalIndexName ?? _collectionName;
+
         var denseVec = await _embeddings.EmbedQueryAsync(query, cancellationToken).ConfigureAwait(false);
         var (sparseValues, sparseIndices) = BuildSparseQueryVector(query);
 
@@ -98,6 +126,7 @@ public sealed partial class QdrantHybridRetriever : IRetriever
             Query = denseVec.ToArray(), // float[] -> VectorInput -> Query (dense nearest)
             Using = _denseVectorName,
             Limit = candidateLimit,
+            Filter = baseFilter,
         };
 
         // Sparse prefetch leg: (values, indices) tuple -> sparse Query. With
@@ -108,18 +137,20 @@ public sealed partial class QdrantHybridRetriever : IRetriever
             Query = (sparseValues, sparseIndices),
             Using = _sparseVectorName,
             Limit = candidateLimit,
+            Filter = baseFilter,
         };
 
         // Server-side Reciprocal Rank Fusion over the two prefetch legs.
         var scored = await _client.QueryAsync(
-            collectionName: _collectionName,
+            collectionName: collectionName,
             query: Fusion.Rrf, // Fusion -> Query (fuse the prefetch results)
             prefetch: [densePrefetch, sparsePrefetch],
+            filter: baseFilter,
             limit: (ulong)topK,
             payloadSelector: true,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return [.. scored.Select(p => new RetrievalResult(BuildChunk(p.Payload), p.Score))];
+        return [.. scored.Select(p => new RetrievalResult(QdrantVectorStore.BuildChunk(p.Payload), p.Score))];
     }
 
     /// <summary>
@@ -174,35 +205,5 @@ public sealed partial class QdrantHybridRetriever : IRetriever
             hash = (hash ^ ch) * Prime;
         }
         return hash % SparseIndexSpace;
-    }
-
-    /// <summary>
-    /// Reconstructs a <see cref="DocumentChunk"/> from a Qdrant point payload.
-    /// The payload schema matches what <see cref="VectorStores.QdrantVectorStore"/>
-    /// writes (chunk text + full metadata co-located on the point).
-    /// </summary>
-    private static DocumentChunk BuildChunk(Google.Protobuf.Collections.MapField<string, Value> payload)
-    {
-        var meta = new DocumentMetadata(
-            Id: payload["document_id"].StringValue,
-            Silo: payload["silo"].StringValue,
-            Department: payload["department"].StringValue,
-            Office: payload["office"].StringValue,
-            ConfidentialityLevel: payload["confidentiality"].StringValue,
-            DocumentType: payload["document_type"].StringValue,
-            FiscalYear: (int)payload["fiscal_year"].IntegerValue,
-            Author: payload["author"].StringValue,
-            LastModified: DateOnly.ParseExact(
-                payload["last_modified"].StringValue, "yyyy-MM-dd", CultureInfo.InvariantCulture),
-            Title: payload["title"].StringValue);
-
-        return new DocumentChunk(
-            ChunkId: payload["chunk_id"].StringValue,
-            DocumentId: meta.Id,
-            ChunkIndex: (int)payload["chunk_index"].IntegerValue,
-            Text: payload["text"].StringValue,
-            StartCharOffset: (int)payload["start_offset"].IntegerValue,
-            EndCharOffset: (int)payload["end_offset"].IntegerValue,
-            Metadata: meta);
     }
 }
