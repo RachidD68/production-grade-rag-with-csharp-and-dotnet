@@ -44,6 +44,15 @@ jobs:
       - name: Test
         run: dotnet test RAG-in-DotNet.slnx --configuration Release --no-build --logger "trx;LogFileName=test-results.trx" --results-directory ./TestResults
 
+      # The version-pair failure lab (Chapter 28) lives outside the solution: one of
+      # its two pin sets builds but throws TypeLoadException when it runs. The gated
+      # test restores, builds and runs samples/FailureLabs.VersionPair in both pin
+      # sets and asserts exit 3 (Broken) and exit 0 (Fixed).
+      - name: Failure labs (version pair, both pin sets)
+        env:
+          RUN_BUILD_LABS: "1"
+        run: dotnet test tests/SmartDocs.FailureLabs.Tests --configuration Release --no-build --filter "FullyQualifiedName~VersionPairLabTests" --logger "trx;LogFileName=build-labs.trx" --results-directory ./TestResults
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
