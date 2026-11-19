@@ -14,9 +14,13 @@ namespace SmartDocs.Generation.Citations;
 /// <param name="Response">The answer text, verbatim.</param>
 /// <param name="Citations">The parsed citations with their status and evidence pins.</param>
 /// <param name="FaithfulnessScore">Faithfulness score; see <paramref name="FaithfulnessMethod"/> for how it was obtained.</param>
-/// <param name="UserId">The caller's user id, when known.</param>
+/// <param name="UserId">
+/// The authenticated principal, when known. With a retrieval context this is
+/// <see cref="Core.Authorization.RetrievalContext.SubjectId"/> (the OIDC <c>sub</c>), not the
+/// GDPR data subject, which is <paramref name="SubjectId"/>.
+/// </param>
 /// <param name="QueryId">Key of this row (what <c>IAuditRecordStore.GetAsync</c> looks up).</param>
-/// <param name="TenantId">The caller's tenant, when known.</param>
+/// <param name="TenantId">The caller's tenant, when known (the retrieval context's tenant when there is one).</param>
 /// <param name="SubjectId">The data subject the request concerns, when known.</param>
 /// <param name="ModelId">The generation model id reported by the provider (or the requested one).</param>
 /// <param name="GenerationOptions">Summary of the generation parameters (<see cref="GenerationOptionsSummary"/>).</param>
@@ -35,6 +39,21 @@ namespace SmartDocs.Generation.Citations;
 /// How <paramref name="FaithfulnessScore"/> was obtained: null when the caller
 /// supplied it, otherwise e.g. <see cref="CitationGroundingPipeline.VerifierFaithfulnessMethod"/>
 /// or <see cref="CitationGroundingPipeline.NotScoredFaithfulnessMethod"/> (score is 0 and means nothing).
+/// </param>
+/// <param name="RequestId">The request the answer belongs to (<see cref="Core.Authorization.RetrievalContext.RequestId"/>), when the request had a retrieval context.</param>
+/// <param name="AclPolicyVersion">
+/// The entitlements digest the answer was produced under
+/// (<see cref="Core.Authorization.RetrievalContext.AclPolicyVersion"/>): a later replay can tell
+/// whether the caller's grants changed since.
+/// </param>
+/// <param name="IndexGeneration">
+/// The index generation the request was pinned to; without a retrieval context, the
+/// generation stamped on the sources when they all agree, otherwise null.
+/// </param>
+/// <param name="RetrievedEvidence">
+/// The <see cref="EvidenceIdentity"/> of each source in context (tenant, document, version,
+/// chunk-text hash, locator, chunk id, generation), parallel to <paramref name="RetrievedChunkIds"/>.
+/// Null on rows written before it existed.
 /// </param>
 public sealed record AuditEntry(
     DateTimeOffset TimestampUtc,
@@ -56,7 +75,11 @@ public sealed record AuditEntry(
     string? ResponseSha256 = null,
     string? PromptSha256 = null,
     IReadOnlyList<string>? RetrievedChunkSha256 = null,
-    string? FaithfulnessMethod = null);
+    string? FaithfulnessMethod = null,
+    string? RequestId = null,
+    string? AclPolicyVersion = null,
+    string? IndexGeneration = null,
+    IReadOnlyList<EvidenceIdentity>? RetrievedEvidence = null);
 
 /// <summary>
 /// EU AI Act-aware audit logger. Captures the request shape — query,
@@ -80,7 +103,7 @@ public sealed class AuditLogger
 
     /// <summary>
     /// Build and write an entry from the raw request parts. The query, response
-    /// and context-chunk hashes are computed here.
+    /// and context-chunk hashes, and the evidence identity of each source, are computed here.
     /// </summary>
     public Task LogAsync(
         string query,
@@ -106,7 +129,8 @@ public sealed class AuditLogger
             UserId: userId,
             QuerySha256: CitationEvidence.Sha256(query),
             ResponseSha256: CitationEvidence.Sha256(response),
-            RetrievedChunkSha256: [.. retrievedSources.Select(s => CitationEvidence.Sha256(s.Chunk.Text))]);
+            RetrievedChunkSha256: [.. retrievedSources.Select(s => CitationEvidence.Sha256(s.Chunk.Text))],
+            RetrievedEvidence: [.. retrievedSources.Select(s => s.ToEvidence())]);
         return LogAsync(entry, cancellationToken);
     }
 

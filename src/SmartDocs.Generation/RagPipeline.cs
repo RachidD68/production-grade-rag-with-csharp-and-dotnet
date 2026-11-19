@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Generation.Citations;
 
@@ -45,6 +46,44 @@ public sealed record RagResponse(
 
     /// <summary>The audit-log key of this answer, set by <see cref="CitationGroundingPipeline"/>.</summary>
     public string? QueryId { get; init; }
+
+    /// <summary>
+    /// The request this answer belongs to (<see cref="RetrievalContext.RequestId"/>), when
+    /// the request ran under a retrieval context; null otherwise.
+    /// </summary>
+    public string? RequestId { get; init; }
+
+    /// <summary>
+    /// The index generation the answer was retrieved from: the generation the request was
+    /// pinned to (<see cref="RetrievalContext.IndexGeneration"/>), or, without a context, the
+    /// <see cref="DocumentMetadata.IndexGeneration"/> stamped on the sources when they all
+    /// agree; null otherwise.
+    /// </summary>
+    public string? IndexGeneration { get; init; }
+}
+
+/// <summary>Request stamps shared by <see cref="RagPipeline"/> and <see cref="CitationGroundingPipeline"/>.</summary>
+internal static class AnswerStamps
+{
+    /// <summary>The pinned generation, else the one generation the sources agree on, else null.</summary>
+    public static string? GenerationOf(RetrievalContext? context, IReadOnlyList<RetrievalResult> sources)
+    {
+        if (context is not null)
+        {
+            return context.IndexGeneration;
+        }
+        string? generation = null;
+        foreach (var source in sources)
+        {
+            if (source.Chunk.Metadata.IndexGeneration is not { } stamp
+                || (generation is not null && !string.Equals(generation, stamp, StringComparison.Ordinal)))
+            {
+                return null;
+            }
+            generation = stamp;
+        }
+        return generation;
+    }
 }
 
 /// <summary>A streaming-event variant of <see cref="RagResponse"/>.</summary>
@@ -114,6 +153,7 @@ public sealed partial class RagPipeline : IRagPipeline
     private readonly PromptTemplateEngine _promptEngine;
     private readonly IChatClient _chat;
     private readonly ILogger? _logger;
+    private readonly IRetrievalContextAccessor? _contextAccessor;
     public int TopK { get; set; } = 5;
 
     /// <summary>
@@ -127,11 +167,21 @@ public sealed partial class RagPipeline : IRagPipeline
     /// </summary>
     public ChatOptions? ChatOptions { get; set; }
 
+    /// <summary>Create the pipeline.</summary>
+    /// <param name="retriever">The retriever.</param>
+    /// <param name="promptEngine">Builds the numbered-sources prompt.</param>
+    /// <param name="chat">The generation model.</param>
+    /// <param name="logger">Optional logger for streaming faults.</param>
+    /// <param name="contextAccessor">
+    /// Optional ambient retrieval context; when present, each <see cref="RagResponse"/>
+    /// carries its <see cref="RagResponse.RequestId"/> and pinned <see cref="RagResponse.IndexGeneration"/>.
+    /// </param>
     public RagPipeline(
         IRetriever retriever,
         PromptTemplateEngine promptEngine,
         IChatClient chat,
-        ILogger<RagPipeline>? logger = null)
+        ILogger<RagPipeline>? logger = null,
+        IRetrievalContextAccessor? contextAccessor = null)
     {
         ArgumentNullException.ThrowIfNull(retriever);
         ArgumentNullException.ThrowIfNull(promptEngine);
@@ -140,12 +190,14 @@ public sealed partial class RagPipeline : IRagPipeline
         _promptEngine = promptEngine;
         _chat = chat;
         _logger = logger;
+        _contextAccessor = contextAccessor;
     }
 
     public async Task<RagResponse> AskAsync(string question, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(question);
         var sw = Stopwatch.StartNew();
+        var context = _contextAccessor?.Current;
         var retrieved = await _retriever.RetrieveAsync(question, TopK, ct).ConfigureAwait(false);
         var (prompt, used) = _promptEngine.Build(question, retrieved);
         var options = ChatOptions?.Clone();
@@ -161,6 +213,8 @@ public sealed partial class RagPipeline : IRagPipeline
             ModelId = response.ModelId ?? RequestedModelId(options),
             GenerationOptions = optionsSummary,
             PromptSha256 = CitationEvidence.Sha256(prompt),
+            RequestId = context?.RequestId,
+            IndexGeneration = AnswerStamps.GenerationOf(context, used),
         };
     }
 

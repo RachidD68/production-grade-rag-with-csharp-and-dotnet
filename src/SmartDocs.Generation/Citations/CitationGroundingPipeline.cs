@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 
 namespace SmartDocs.Generation.Citations;
@@ -36,6 +37,16 @@ public sealed class CitationGroundingOptions
     /// <summary>Supplies user/tenant/subject for the audit row. Null records them as null.</summary>
     public IAuditCallerAccessor? Caller { get; init; }
 
+    /// <summary>
+    /// The ambient retrieval context. When a request has one, the audit row records its
+    /// <see cref="RetrievalContext.RequestId"/>, <see cref="RetrievalContext.AclPolicyVersion"/>
+    /// and pinned <see cref="RetrievalContext.IndexGeneration"/>, takes the tenant and the user id
+    /// (<see cref="RetrievalContext.SubjectId"/>) from it rather than from <see cref="Caller"/>,
+    /// and the response carries the request id and generation. <see cref="Caller"/> still
+    /// supplies the GDPR data subject. Null records none of these.
+    /// </summary>
+    public IRetrievalContextAccessor? ContextAccessor { get; init; }
+
     /// <summary>Clock for the audit timestamps and latency. Defaults to <see cref="TimeProvider.System"/>.</summary>
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
 
@@ -50,7 +61,9 @@ public sealed class CitationGroundingOptions
 /// sources in context, runs the optional <see cref="ICitationVerifier"/>, puts
 /// the result on <see cref="RagResponse.Citations"/> (streaming: a
 /// <see cref="RagStreamEventKind.Citations"/> event just before
-/// <see cref="RagStreamEventKind.Done"/>), and writes one <see cref="AuditEntry"/>.
+/// <see cref="RagStreamEventKind.Done"/>), and writes one <see cref="AuditEntry"/>
+/// pinning the request, the entitlements digest, the generation and the evidence
+/// identity of every source in context (see <see cref="CitationGroundingOptions.ContextAccessor"/>).
 /// <para>
 /// The audit write is awaited and its failure propagates. For
 /// <see cref="AskAsync"/> that is fail closed: an answer the audit log could not
@@ -97,17 +110,29 @@ public sealed class CitationGroundingPipeline : IRagPipeline
         var clock = _options.TimeProvider;
         var startedUtc = clock.GetUtcNow();
         var started = clock.GetTimestamp();
+        var context = _options.ContextAccessor?.Current;
 
         var response = await _inner.AskAsync(question, ct).ConfigureAwait(false);
         var citations = await GroundAsync(response.Answer, response.Sources, ct).ConfigureAwait(false);
         var queryId = _options.QueryIdFactory();
+        var requestId = context?.RequestId ?? response.RequestId;
+        var generation = context?.IndexGeneration
+            ?? response.IndexGeneration
+            ?? AnswerStamps.GenerationOf(null, response.Sources);
 
         await AuditAsync(new AnswerFacts(
             queryId, question, response.Answer, response.Sources, citations, response.Strategy,
             response.ModelId, response.GenerationOptions, response.PromptSha256,
-            startedUtc, (long)clock.GetElapsedTime(started).TotalMilliseconds), ct).ConfigureAwait(false);
+            startedUtc, (long)clock.GetElapsedTime(started).TotalMilliseconds,
+            context, requestId, generation), ct).ConfigureAwait(false);
 
-        return response with { Citations = citations, QueryId = queryId };
+        return response with
+        {
+            Citations = citations,
+            QueryId = queryId,
+            RequestId = requestId,
+            IndexGeneration = generation,
+        };
     }
 
     /// <inheritdoc />
@@ -119,6 +144,7 @@ public sealed class CitationGroundingPipeline : IRagPipeline
         var clock = _options.TimeProvider;
         var startedUtc = clock.GetUtcNow();
         var started = clock.GetTimestamp();
+        var context = _options.ContextAccessor?.Current;
 
         IReadOnlyList<RetrievalResult> sources = [];
         string? strategy = null;
@@ -144,7 +170,8 @@ public sealed class CitationGroundingPipeline : IRagPipeline
                     await AuditAsync(new AnswerFacts(
                         queryId, question, text, sources, citations, ev.Strategy ?? strategy,
                         ev.ModelId, ev.GenerationOptions, ev.PromptSha256,
-                        startedUtc, (long)clock.GetElapsedTime(started).TotalMilliseconds), ct).ConfigureAwait(false);
+                        startedUtc, (long)clock.GetElapsedTime(started).TotalMilliseconds,
+                        context, context?.RequestId, AnswerStamps.GenerationOf(context, sources)), ct).ConfigureAwait(false);
                     yield return new RagStreamEvent(RagStreamEventKind.Citations) { Citations = citations };
                     yield return ev with { QueryId = queryId };
                     yield break;
@@ -181,9 +208,9 @@ public sealed class CitationGroundingPipeline : IRagPipeline
             Response: facts.Answer,
             Citations: facts.Citations,
             FaithfulnessScore: score,
-            UserId: caller?.UserId,
+            UserId: facts.Context?.SubjectId ?? caller?.UserId,
             QueryId: facts.QueryId,
-            TenantId: caller?.TenantId,
+            TenantId: facts.Context?.TenantId ?? caller?.TenantId,
             SubjectId: caller?.SubjectId,
             ModelId: facts.ModelId,
             GenerationOptions: facts.GenerationOptions,
@@ -194,7 +221,11 @@ public sealed class CitationGroundingPipeline : IRagPipeline
             ResponseSha256: CitationEvidence.Sha256(facts.Answer),
             PromptSha256: facts.PromptSha256,
             RetrievedChunkSha256: [.. facts.Sources.Select(s => CitationEvidence.Sha256(s.Chunk.Text))],
-            FaithfulnessMethod: method);
+            FaithfulnessMethod: method,
+            RequestId: facts.RequestId,
+            AclPolicyVersion: facts.Context?.AclPolicyVersion,
+            IndexGeneration: facts.IndexGeneration,
+            RetrievedEvidence: [.. facts.Sources.Select(s => s.ToEvidence())]);
         return logger.LogAsync(entry, ct);
     }
 
@@ -226,7 +257,10 @@ public sealed class CitationGroundingPipeline : IRagPipeline
         string? GenerationOptions,
         string? PromptSha256,
         DateTimeOffset StartedUtc,
-        long LatencyMs);
+        long LatencyMs,
+        RetrievalContext? Context,
+        string? RequestId,
+        string? IndexGeneration);
 }
 
 /// <summary>Opt-in registration helpers for <see cref="CitationGroundingPipeline"/>.</summary>
