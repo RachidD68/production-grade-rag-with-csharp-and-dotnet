@@ -51,7 +51,7 @@ public sealed record ReindexStatus(ActiveGeneration? Active, IReadOnlyList<Index
                 : string.Empty;
             var reason = g.History.Count > 0 ? g.History[^1].Reason : "discovered";
             lines.Add(string.Create(CultureInfo.InvariantCulture,
-                $"{star} {g.Id}  {g.State,-9}  {g.Spec.Embedding.ModelId}/{g.Spec.Embedding.Dimensions}  {counts}{recall}  erasures<={g.ErasureWatermark}  {reason}"));
+                $"{star} {g.Id}  {g.State,-10}  {g.Spec.Embedding.ModelId}/{g.Spec.Embedding.Dimensions}  {counts}{recall}  erasures<={g.ErasureWatermark}  {reason}"));
         }
         return lines;
     }

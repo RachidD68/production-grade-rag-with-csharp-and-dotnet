@@ -97,7 +97,7 @@ public static class ReindexCli
 
                 case "rollback" when positional.Count <= 1:
                     var restored = await commands.RollbackAsync(positional.Count == 1 ? positional[0] : null, cancellationToken).ConfigureAwait(false);
-                    await output.WriteLineAsync($"rolled back to {restored.Id}: pointer -> {restored.PhysicalIndexName}").ConfigureAwait(false);
+                    await output.WriteLineAsync($"rolled back to {restored.Id}: pointer -> {restored.PhysicalIndexName} ({restored.History[^1].Reason})").ConfigureAwait(false);
                     return 0;
 
                 case "retire" when positional.Count == 1:

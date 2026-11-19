@@ -121,7 +121,9 @@ public sealed class ReindexCliTests
         var retire = await RunAsync(harness, "retire", g3.Id);
         var collect = await RunAsync(harness, "collect", g2.Id);
 
-        Assert.Equal((0, $"rolled back to {g1.Id}: pointer -> docs__{g1.Id}\n"), (rollback.Exit, rollback.Out));
+        Assert.Equal(
+            (0, $"rolled back to {g1.Id}: pointer -> docs__{g1.Id} (rolled back; erasures re-applied: 0 document(s); after erasure: 4 document(s), 4 chunk(s))\n"),
+            (rollback.Exit, rollback.Out));
         Assert.Equal((0, $"retired {g3.Id}\n"), (retire.Exit, retire.Out));
         Assert.Equal((0, $"collected {g2.Id}: index docs__{g2.Id} dropped\n"), (collect.Exit, collect.Out));
     }
