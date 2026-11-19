@@ -77,7 +77,7 @@ Every package version is pinned centrally in `Directory.Packages.props` (Central
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 - **[Ollama](https://ollama.com)** — the default provider, so the samples cost nothing and need no API key. The samples also support Azure OpenAI; Chapter 2 covers the switch.
 
-Everything installs **natively — there is no Docker**. The API and the whole test suite run against an in-memory vector store and cache, so Ollama is the only service you actually need:
+Everything installs **natively — there is no Docker**. The API's offline composition and the whole test suite need no service and no key at all; Ollama is the first service the samples and the `LocalReference` composition use:
 
 ```bash
 ollama pull nomic-embed-text
@@ -95,7 +95,7 @@ dotnet build RAG-in-DotNet.slnx
 dotnet test
 ```
 
-Open `RAG-in-DotNet.slnx` once and every project loads together. On a clean clone with no local services, `dotnet test` reports **464 passed and 5 skipped**: the ONNX real-model test and four live-service tests (two Ollama, one Qdrant, one Azure AI Search). Each skipped test names the `RUN_*_INTEGRATION=1` gate and the service it needs; see `docs/local-setup.md`.
+Open `RAG-in-DotNet.slnx` once and every project loads together. On a clean clone with no local services, `dotnet test` reports **1691 passed and 22 skipped**: the ONNX real-model test and 21 live-service tests (Qdrant, Azure AI Search, PostgreSQL and Ollama). Each skipped test names the `RUN_*_INTEGRATION=1` gate and the service it needs; see `docs/local-setup.md`.
 
 ### Run a sample
 
@@ -103,7 +103,7 @@ Open `RAG-in-DotNet.slnx` once and every project loads together. On a clean clon
 # Chapter 1: the 10-minute Hello-World RAG
 dotnet run --project samples/Ch01_HelloWorldRag
 
-# The Minimal API — /health shows the active provider and models
+# The Minimal API, offline (OfflineDemo): /health/composition shows how it was composed
 dotnet run --project src/SmartDocs.Api
 ```
 
@@ -113,15 +113,33 @@ First generate the synthetic Contoso corpus (six document silos) if a sample nee
 dotnet run --project tools/generate-dataset -- --small --output data
 ```
 
+### What each profile runs
+
+`SmartDocs.Api` starts as one of three named compositions, chosen with `SmartDocs:Composition`. Startup checks the configuration against the profile and refuses to start, naming every failed check; `GET /health/composition` reports the checks and the revocation SLA the host runs with.
+
+| | `OfflineDemo` | `LocalReference` | `AzureReference` |
+|---|---|---|---|
+| For | readers without keys; Development only (the default there) | a developer machine or a staging box | Azure, any environment |
+| Model | offline extractive client and hashing embeddings: no key, no network | Ollama | Azure OpenAI |
+| Vectors | the seeded demo corpus, in memory | Qdrant | Azure AI Search or Qdrant |
+| Document and generation registries | in memory, reseeded on start | durable file journals written by the reindex job | the same, on the App Service shared mount |
+| Callers | none: one fixed demo subject (tenant `contoso-demo`) | JWT bearer; entitlements from a revocable `entitlements.json` | Entra ID JWT; entitlements from the token's claims |
+| Revocation SLA | ≤ 30 s (entitlement cache TTL) | ≤ 2 s file reload + 30 s TTL | the token lifetime |
+| Cache | in process | in process | Redis |
+
+The settings each profile needs, how to run it, and the startup checks are in [`docs/compositions.md`](docs/compositions.md). Where SmartDocs decides what a caller may see is in [`docs/authorization.md`](docs/authorization.md).
+
 ### Configuration
 
-Provider settings live in `appsettings.json`; secrets belong in a gitignored `appsettings.local.json` or in [.NET User Secrets](https://learn.microsoft.com/aspnet/core/security/app-secrets) — never in source control. The default is Ollama on `http://localhost:11434`. To switch to Azure OpenAI:
+Provider settings live in `appsettings.json` (the API's own file selects the `Offline` provider, for `OfflineDemo`); secrets belong in a gitignored `appsettings.local.json` or in [.NET User Secrets](https://learn.microsoft.com/aspnet/core/security/app-secrets) — never in source control. Without a setting, the provider is Ollama on `http://localhost:11434`. To switch to Azure OpenAI:
 
 ```bash
 dotnet user-secrets set "SmartDocs:Llm:Provider" "AzureOpenAI"
 dotnet user-secrets set "SmartDocs:Llm:Endpoint" "https://YOUR-RESOURCE.openai.azure.com/"
 dotnet user-secrets set "SmartDocs:Llm:ApiKey" "YOUR-KEY"
 ```
+
+The API also checks the provider against its composition: `OfflineDemo` accepts only `Offline`, so the API takes Ollama under `LocalReference` and Azure OpenAI under `AzureReference` (see [`docs/compositions.md`](docs/compositions.md)).
 
 Embedding dimensions differ between providers (`nomic-embed-text` is 768, `text-embedding-3-small` is 1536), and vector collections are dimension-bound — switching providers means re-embedding the corpus. Chapter 22 makes that an explicit lesson rather than an accident.
 
@@ -145,10 +163,10 @@ Embedding dimensions differ between providers (`nomic-embed-text` is 768, `text-
 | `src/SmartDocs.Api/` | 10, 25 | ASP.NET Core Minimal API with first-class SSE streaming |
 | `src/SmartDocs.Dashboard/` | 20 | Blazor evaluation dashboard |
 | `samples/` | 1–22 | One runnable micro-project per chapter that has one |
-| `tests/` | — | 469 xUnit tests: unit, security (25-case red team), integration (live-service tests skip without their service) |
+| `tests/` | — | 1713 xUnit tests: unit, security (25-case red team), evaluation, integration (live-service tests skip without their service) |
 | `tools/` | 20, 22, 25 | Dataset generator, eval-runner (`--gate`), smoke/load test, reindex |
 | `deploy/` | 25 | Bicep templates, prod deployment and NuGet publish workflows |
-| `docs/` | — | Local setup, architecture, ADRs, runbooks, preflight checklist |
+| `docs/` | — | Local setup, named compositions, authorization boundaries, architecture, ADRs, runbooks, preflight checklist |
 
 ## A note on the workflow badges
 
