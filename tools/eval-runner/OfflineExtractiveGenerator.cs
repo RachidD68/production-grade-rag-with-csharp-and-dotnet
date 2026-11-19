@@ -9,8 +9,9 @@ namespace RagInDotNet.Tools.EvalRunner;
 /// <see cref="PromptTemplateEngine"/> builds, picks the source sentence that
 /// shares the most content words with the question (ties go to the
 /// higher-ranked source), and answers with that sentence plus a
-/// <c>[Source N]</c> citation. With no context, or no sentence sharing a word
-/// with the question, it abstains with the template's refusal sentence.
+/// <c>[Source N]</c> citation. With no context, or when the best sentence shares
+/// only one content word with a question that has three or more, it abstains
+/// with the template's refusal sentence.
 /// </summary>
 /// <remarks>
 /// It exists to exercise the real question → retrieval → prompt → generation →
@@ -76,7 +77,12 @@ internal sealed class OfflineExtractiveGenerator : IChatClient
             }
         }
 
-        return best is null ? EvalHarness.AbstentionMarker : $"{best} [Source {bestSource}].";
+        // Abstain unless the best sentence shares at least two of the question's
+        // content words, or at least half of them: one shared word out of three
+        // ("office" in a dress-code question) is not evidence of an answer.
+        return best is null || (bestScore < 2 && bestScore * 2 < questionWords.Count)
+            ? EvalHarness.AbstentionMarker
+            : $"{best} [Source {bestSource}].";
     }
 
     public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(

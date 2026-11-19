@@ -47,6 +47,27 @@ public sealed class OfflineExtractiveGeneratorTests
         Assert.Equal(EvalHarness.AbstentionMarker, OfflineExtractiveGenerator.Answer(prompt));
     }
 
+    [Fact]
+    public void Abstains_when_the_best_sentence_shares_one_word_out_of_three()
+    {
+        // "office" is the only shared word out of dress, code, office: a grounded
+        // generator does not answer a dress-code question with the stipend policy.
+        var (prompt, _) = Prompts.Build("What is the dress code at the office?",
+            [Source("stipend", "The home office equipment stipend is fifteen hundred dollars per year.")]);
+
+        Assert.Equal(EvalHarness.AbstentionMarker, OfflineExtractiveGenerator.Answer(prompt));
+    }
+
+    [Fact]
+    public void Answers_when_the_best_sentence_covers_half_of_the_question()
+    {
+        var (prompt, _) = Prompts.Build("When can I enroll in benefits?",
+            [Source("probation", "Benefits enrollment opens on the first day of employment.")]);
+
+        Assert.Equal("Benefits enrollment opens on the first day of employment [Source 1].",
+            OfflineExtractiveGenerator.Answer(prompt));
+    }
+
     [Theory]
     [InlineData("", "Empty")]
     [InlineData("  \n", "Empty")]

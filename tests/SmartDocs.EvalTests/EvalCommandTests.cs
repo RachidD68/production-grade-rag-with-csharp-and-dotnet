@@ -131,8 +131,8 @@ public sealed class EvalCommandTests
         var real = await EvalHarness.RunAsync(EvalClients.Offline());
         var wrong = await EvalHarness.RunAsync(OfflineWithGenerator(new WrongNumberGenerator()));
 
-        Assert.Equal(0, real.NumberContradictionCount);
-        Assert.True(wrong.NumberContradictionCount > 0);
+        Assert.Equal(1, real.NumberContradictionCount); // manager-resignation-notice, see below
+        Assert.True(wrong.NumberContradictionCount > 10, $"{wrong.NumberContradictionCount} contradictions");
         Assert.All(wrong.Cases.Where(c => !c.NumbersConsistent), c =>
         {
             Assert.Equal(0.0, c.Correctness);
@@ -171,19 +171,73 @@ public sealed class EvalCommandTests
     {
         var report = await EvalHarness.RunAsync(EvalClients.Offline());
 
-        Assert.Equal(12, report.Cases.Count);
-        Assert.Equal(12, report.Cases.Select(c => c.CaseId).Distinct(StringComparer.Ordinal).Count());
-        Assert.Equal(11.0 / 12, report.HitRate, precision: 6);
-        Assert.Equal(11.0 / 12, report.AnswerRate, precision: 6);
-        var missed = Assert.Single(report.Cases, c => !c.Hit);
-        Assert.Equal("certification-exam-budget", missed.CaseId);
-        Assert.Equal(AnswerStatus.Abstained, missed.Status);
-        Assert.All(report.Cases.Where(c => c.Answered), c =>
-        {
-            Assert.Contains("[Source ", c.Answer, StringComparison.Ordinal);
-            Assert.True(c.CitesGold);
-        });
+        // Numbers from a real run of the committed 40-case set (36 answerable, 4 unanswerable).
+        Assert.Equal(40, report.Cases.Count);
+        Assert.Equal(40, report.Cases.Select(c => c.CaseId).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(36, report.Answerable.Count);
+        Assert.Equal(34.0 / 36, report.HitRate, precision: 6);
+        Assert.Equal(31.0 / 36, report.AnswerRate, precision: 6);
+        Assert.Equal(
+            ["certification-exam-budget", "remote-core-hours"],
+            report.Answerable.Where(c => !c.Hit).Select(c => c.CaseId).Order(StringComparer.Ordinal));
+        Assert.All(report.Cases.Where(c => c.Answered), c => Assert.Contains("[Source ", c.Answer, StringComparison.Ordinal));
         Assert.InRange(report.Retrieval.NdcgAtK, 0.0, 1.0);
+        Assert.Equal(4, report.Retrieval.ExcludedQueryCount);
+    }
+
+    [Fact]
+    public async Task Every_unanswerable_case_abstains_and_scores_as_correct()
+    {
+        var report = await EvalHarness.RunAsync(EvalClients.Offline());
+
+        Assert.Equal(["company-car", "dress-code", "gym-membership", "pets-at-work"],
+            report.Unanswerable.Select(c => c.CaseId).Order(StringComparer.Ordinal));
+        Assert.All(report.Unanswerable, c =>
+        {
+            Assert.Equal(AnswerStatus.Abstained, c.Status);
+            Assert.Equal(1.0, c.Correctness);
+        });
+        Assert.Equal(1.0, report.AbstentionAccuracy);
+    }
+
+    [Fact]
+    public async Task Answering_an_unanswerable_case_is_incorrect_and_blocks()
+    {
+        // A generator that never abstains answers the four unanswerable questions.
+        var answering = OfflineWithGenerator(new FixedAnswerClient("Yes, that is covered [Source 1]."));
+        var report = await EvalHarness.RunAsync(answering);
+        var (code, output, _) = await RunAsync(new EvalOptions { Gate = true, BaselinePath = CommittedBaseline() }, answering);
+
+        Assert.All(report.Unanswerable, c => Assert.Equal(0.0, c.Correctness));
+        Assert.Equal(0.0, report.AbstentionAccuracy);
+        Assert.Equal(ExitCodes.Block, code);
+        Assert.Contains("reference correctness", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task One_wrong_number_in_the_offline_run_is_caught_by_the_correctness_check()
+    {
+        // The extractive fake answers the manager question with the employee
+        // sentence ("two weeks"); the reference says four. Faithfulness is 1.0.
+        var report = await EvalHarness.RunAsync(EvalClients.Offline());
+
+        var wrong = Assert.Single(report.Cases, c => !c.NumbersConsistent);
+        Assert.Equal("manager-resignation-notice", wrong.CaseId);
+        Assert.Equal(1.0, wrong.Faithfulness);
+        Assert.Equal(0.0, wrong.Correctness);
+    }
+
+    [Fact]
+    public async Task The_gold_set_is_loaded_from_the_versioned_jsonl_file()
+    {
+        var path = Path.Combine(RepoRoot(), "data", "eval-sets", "smartdocs-hr.jsonl");
+        Assert.True(File.Exists(path), $"{path} is missing");
+        var lines = File.ReadAllLines(path).Where(l => l.Trim().Length > 0).ToList();
+
+        var report = await EvalHarness.RunAsync(EvalClients.Offline());
+
+        Assert.True(lines.Count >= 30, $"only {lines.Count} cases");
+        Assert.Equal(lines.Count, report.Cases.Count);
     }
 
     [Fact]

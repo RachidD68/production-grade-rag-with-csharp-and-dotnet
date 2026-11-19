@@ -12,6 +12,7 @@ namespace RagInDotNet.Tools.EvalRunner;
 /// <param name="CitesGold">Whether the answer cited a gold document.</param>
 /// <param name="Correctness">Reference correctness of the answer, 0 when unanswered or contradicting a number.</param>
 /// <param name="NumbersConsistent">Whether the answer's numbers agreed with the reference.</param>
+/// <param name="ExpectAbstain">Whether the case is unanswerable (abstaining is correct).</param>
 internal sealed record BaselineCase(
     string CaseId,
     bool Hit,
@@ -20,7 +21,8 @@ internal sealed record BaselineCase(
     double Faithfulness,
     bool CitesGold,
     double Correctness,
-    bool NumbersConsistent);
+    bool NumbersConsistent,
+    bool ExpectAbstain);
 
 /// <summary>
 /// A serialisable snapshot of one eval run's per-case outcomes, keyed by case
@@ -55,7 +57,7 @@ internal sealed record EvalBaseline(
             report.CorpusFingerprint,
             [.. report.Cases.Select(c => new BaselineCase(
                 c.CaseId, c.Hit, c.ReferenceSupport, c.Status, c.Faithfulness, c.CitesGold,
-                c.Correctness, c.NumbersConsistent))]);
+                c.Correctness, c.NumbersConsistent, c.ExpectAbstain))]);
     }
 }
 
@@ -75,6 +77,7 @@ internal sealed record EvalReportFile(
     double MeanCorrectness,
     double MeanCorrectnessAnswered,
     int NumberContradictionCount,
+    double AbstentionAccuracy,
     IReadOnlyList<CaseResult> Cases)
 {
     public static EvalReportFile FromReport(EvalRunReport r)
@@ -83,7 +86,7 @@ internal sealed record EvalReportFile(
         return new EvalReportFile(r.Generator, r.Judge, r.K, r.CorpusFingerprint, r.Retrieval,
             r.HitRate, r.AnswerRate, r.MeanFaithfulness, r.MeanFaithfulnessAnswered,
             r.MeanReferenceSupport, r.CitesGoldRate, r.MeanCorrectness, r.MeanCorrectnessAnswered,
-            r.NumberContradictionCount, r.Cases);
+            r.NumberContradictionCount, r.AbstentionAccuracy, r.Cases);
     }
 }
 

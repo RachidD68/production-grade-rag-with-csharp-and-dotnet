@@ -28,4 +28,10 @@
     <InternalsVisibleTo Include="SmartDocs.EvalTests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The gold set is data: data/eval-sets/<name>.jsonl plus its manifest, copied next to the runner. -->
+    <None Include="..\..\data\eval-sets\smartdocs-hr.jsonl" Link="eval-sets\smartdocs-hr.jsonl" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\data\eval-sets\smartdocs-hr.manifest.json" Link="eval-sets\smartdocs-hr.manifest.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

@@ -21,7 +21,14 @@ internal static class ExitCodes
 /// <c>baseline − current</c>; the gate blocks when a drop is strictly greater
 /// than its tolerance.
 /// </summary>
-/// <param name="MaxHitRateDrop">Tolerated drop in hit-rate@K (share of cases whose top K contains a gold document).</param>
+/// <remarks>
+/// These are a backstop to the paired significance tests, not a quality bar, and
+/// they only make sense against the set size: on the 40-case HR set one case
+/// going from about 0.8 to 0 moves a mean by about 0.02, so the 0.03 tolerances
+/// let one such case through and block two. See tools/eval-runner/README.md,
+/// "Why absolute tolerances at all, and why these".
+/// </remarks>
+/// <param name="MaxHitRateDrop">Tolerated drop in hit-rate@K (share of answerable cases whose top K contains a gold document).</param>
 /// <param name="MaxFaithfulnessDrop">Tolerated drop in mean generated-answer faithfulness (unanswered = 0).</param>
 /// <param name="MaxAnswerRateDrop">Tolerated drop in answer rate.</param>
 /// <param name="Alpha">Significance level for McNemar's test on hit and answer flips.</param>
@@ -70,15 +77,22 @@ internal static class EvalGate
         // Pair by case id, in the current run's order.
         var byId = baseline.Cases.ToDictionary(c => c.CaseId, StringComparer.Ordinal);
         var paired = current.Cases.Select(c => (Base: byId[c.CaseId], Cur: c)).ToList();
+        // Hits, answers and faithfulness only mean something where an answer exists;
+        // correctness covers every case (abstaining on an unanswerable case scores 1).
+        var answerable = paired.Where(p => !p.Cur.ExpectAbstain).ToList();
+        if (answerable.Count == 0)
+        {
+            answerable = paired;
+        }
 
         var faithfulness = StatisticalSignificance.PairedBootstrapDelta(
-            [.. paired.Select(p => p.Base.Faithfulness)], [.. paired.Select(p => p.Cur.Faithfulness)], BootstrapSeed);
+            [.. answerable.Select(p => p.Base.Faithfulness)], [.. answerable.Select(p => p.Cur.Faithfulness)], BootstrapSeed);
         var correctness = StatisticalSignificance.PairedBootstrapDelta(
             [.. paired.Select(p => p.Base.Correctness)], [.. paired.Select(p => p.Cur.Correctness)], BootstrapSeed);
         var hitFlips = StatisticalSignificance.McNemar(
-            [.. paired.Select(p => p.Base.Hit)], [.. paired.Select(p => p.Cur.Hit)]);
+            [.. answerable.Select(p => p.Base.Hit)], [.. answerable.Select(p => p.Cur.Hit)]);
         var answerFlips = StatisticalSignificance.McNemar(
-            [.. paired.Select(p => p.Base.Status == AnswerStatus.Answered)], [.. paired.Select(p => p.Cur.Answered)]);
+            [.. answerable.Select(p => p.Base.Status == AnswerStatus.Answered)], [.. answerable.Select(p => p.Cur.Answered)]);
 
         output.WriteLine("--- Comparison against baseline (paired by case id) ---");
         output.WriteLine($"Faithfulness delta (candidate - baseline): {Signed(faithfulness.Delta)}  " +
@@ -106,13 +120,11 @@ internal static class EvalGate
             }
         }
 
-        double baselineHitRate = Rate(baseline.Cases.Count(c => c.Hit), baseline.Cases.Count);
-        double baselineAnswerRate = Rate(baseline.Cases.Count(c => c.Status == AnswerStatus.Answered), baseline.Cases.Count);
-        double baselineFaithfulness = baseline.Cases.Average(c => c.Faithfulness);
-        double hitRateDrop = baselineHitRate - current.HitRate;
-        double faithfulnessDrop = baselineFaithfulness - current.MeanFaithfulness;
-        double correctnessDrop = baseline.Cases.Average(c => c.Correctness) - current.MeanCorrectness;
-        double answerRateDrop = baselineAnswerRate - current.AnswerRate;
+        double hitRateDrop = answerable.Average(p => p.Base.Hit ? 1.0 : 0.0) - answerable.Average(p => p.Cur.Hit ? 1.0 : 0.0);
+        double faithfulnessDrop = answerable.Average(p => p.Base.Faithfulness) - answerable.Average(p => p.Cur.Faithfulness);
+        double correctnessDrop = paired.Average(p => p.Base.Correctness) - paired.Average(p => p.Cur.Correctness);
+        double answerRateDrop = answerable.Average(p => p.Base.Status == AnswerStatus.Answered ? 1.0 : 0.0)
+                                - answerable.Average(p => p.Cur.Answered ? 1.0 : 0.0);
         output.WriteLine(
             $"Drops: hit-rate {Signed(hitRateDrop)} (max {Fixed(thresholds.MaxHitRateDrop)}), " +
             $"faithfulness {Signed(faithfulnessDrop)} (max {Fixed(thresholds.MaxFaithfulnessDrop)}), " +
@@ -212,8 +224,6 @@ internal static class EvalGate
 
     private static bool IsSignificantRegression(McNemarResult r, double alpha) =>
         r.IsSignificant(alpha) && r.BaselinePassCandidateFail > r.BaselineFailCandidatePass;
-
-    private static double Rate(int count, int total) => total == 0 ? 0 : (double)count / total;
 
     private static string Flips(McNemarResult r, double alpha) =>
         $"regressions={r.BaselinePassCandidateFail}, fixes={r.BaselineFailCandidatePass}, " +

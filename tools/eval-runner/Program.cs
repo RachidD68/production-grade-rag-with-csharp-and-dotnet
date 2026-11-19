@@ -1,6 +1,7 @@
 // tools/eval-runner — the offline RAG eval gate.
 //
-// Runs the fixed 12-case SmartDocs HR gold set (EvalCorpus.cs) through two paths
+// Runs the 40-case SmartDocs HR gold set (data/eval-sets/smartdocs-hr.jsonl, pinned
+// by smartdocs-hr.manifest.json; corpus in EvalCorpus.cs) through two paths
 // and prints every metric, with a confidence interval where it matters:
 //
 //   1. Reference-answer support (a harness check): retrieve, then grade the

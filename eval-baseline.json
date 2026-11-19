@@ -3,7 +3,7 @@
   "Generator": "offline-extractive",
   "Judge": "offline-word-overlap",
   "K": 5,
-  "CorpusFingerprint": "sha256:46c3c1de51ac193a6119b3c5e9d9434cd35bb7e1b1d180af0c99698ed714597a",
+  "CorpusFingerprint": "sha256:83242d009dae265cc28e2f4ad0c10a6538636df2c657b5bf84aa2b0b8cbe5c2a",
   "Cases": [
     {
       "CaseId": "remote-days-per-week",
@@ -13,7 +13,19 @@
       "Faithfulness": 1,
       "CitesGold": true,
       "Correctness": 0.6923076923076924,
-      "NumbersConsistent": true
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "remote-core-hours",
+      "Hit": false,
+      "ReferenceSupport": 0.5,
+      "Status": "Abstained",
+      "Faithfulness": 0,
+      "CitesGold": false,
+      "Correctness": 0,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
     },
     {
       "CaseId": "vacation-days-per-year",
@@ -23,17 +35,41 @@
       "Faithfulness": 1,
       "CitesGold": true,
       "Correctness": 0.7999999999999999,
-      "NumbersConsistent": true
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "vacation-rollover",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 0.923076923076923,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
     },
     {
       "CaseId": "sick-note-threshold",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Abstained",
+      "Faithfulness": 0,
+      "CitesGold": false,
+      "Correctness": 0,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "sick-leave-limit",
       "Hit": true,
       "ReferenceSupport": 1,
       "Status": "Answered",
       "Faithfulness": 1,
       "CitesGold": true,
       "Correctness": 0.2222222222222222,
-      "NumbersConsistent": true
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
     },
     {
       "CaseId": "parental-leave-length",
@@ -43,17 +79,41 @@
       "Faithfulness": 1,
       "CitesGold": true,
       "Correctness": 0.7826086956521738,
-      "NumbersConsistent": true
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "parental-leave-notice",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": false,
+      "Correctness": 0,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
     },
     {
       "CaseId": "home-office-stipend",
       "Hit": true,
       "ReferenceSupport": 1,
+      "Status": "Abstained",
+      "Faithfulness": 0,
+      "CitesGold": false,
+      "Correctness": 0,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "stipend-receipt-deadline",
+      "Hit": true,
+      "ReferenceSupport": 1,
       "Status": "Answered",
       "Faithfulness": 1,
       "CitesGold": true,
-      "Correctness": 0.9411764705882353,
-      "NumbersConsistent": true
+      "Correctness": 0,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
     },
     {
       "CaseId": "certification-exam-budget",
@@ -63,7 +123,19 @@
       "Faithfulness": 0,
       "CitesGold": false,
       "Correctness": 0,
-      "NumbersConsistent": true
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "training-budget-amount",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 0.7368421052631577,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
     },
     {
       "CaseId": "referral-bonus",
@@ -73,17 +145,41 @@
       "Faithfulness": 1,
       "CitesGold": true,
       "Correctness": 0.9411764705882353,
-      "NumbersConsistent": true
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
     },
     {
-      "CaseId": "report-harassment",
+      "CaseId": "referral-retention",
       "Hit": true,
       "ReferenceSupport": 1,
       "Status": "Answered",
       "Faithfulness": 1,
       "CitesGold": true,
-      "Correctness": 0.125,
-      "NumbersConsistent": true
+      "Correctness": 0,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "report-harassment",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Abstained",
+      "Faithfulness": 0,
+      "CitesGold": false,
+      "Correctness": 0,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "conduct-prohibitions",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
     },
     {
       "CaseId": "travel-meal-limit",
@@ -93,7 +189,19 @@
       "Faithfulness": 1,
       "CitesGold": true,
       "Correctness": 0.8000000000000002,
-      "NumbersConsistent": true
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "travel-receipts",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
     },
     {
       "CaseId": "payroll-date",
@@ -103,7 +211,19 @@
       "Faithfulness": 1,
       "CitesGold": true,
       "Correctness": 0.8695652173913044,
-      "NumbersConsistent": true
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "tax-documents",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
     },
     {
       "CaseId": "internal-service-access",
@@ -113,7 +233,19 @@
       "Faithfulness": 1,
       "CitesGold": true,
       "Correctness": 1,
-      "NumbersConsistent": true
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "vpn-tunnel-drop",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
     },
     {
       "CaseId": "records-retention",
@@ -123,7 +255,195 @@
       "Faithfulness": 1,
       "CitesGold": true,
       "Correctness": 1,
-      "NumbersConsistent": true
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "records-destruction",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "public-holidays",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 0.7777777777777778,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "holiday-work-pay",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": false,
+      "Correctness": 0.08333333333333333,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "probation-length",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "benefits-enrollment",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "resignation-notice",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "manager-resignation-notice",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 0,
+      "NumbersConsistent": false,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "overtime-threshold",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "overtime-approval",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "bereavement-days",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "jury-duty-pay",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 0.888888888888889,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "retirement-match",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "retirement-vesting",
+      "Hit": true,
+      "ReferenceSupport": 1,
+      "Status": "Answered",
+      "Faithfulness": 1,
+      "CitesGold": true,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": false
+    },
+    {
+      "CaseId": "gym-membership",
+      "Hit": false,
+      "ReferenceSupport": 0,
+      "Status": "Abstained",
+      "Faithfulness": 0,
+      "CitesGold": false,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": true
+    },
+    {
+      "CaseId": "company-car",
+      "Hit": false,
+      "ReferenceSupport": 0,
+      "Status": "Abstained",
+      "Faithfulness": 0,
+      "CitesGold": false,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": true
+    },
+    {
+      "CaseId": "dress-code",
+      "Hit": false,
+      "ReferenceSupport": 0,
+      "Status": "Abstained",
+      "Faithfulness": 0,
+      "CitesGold": false,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": true
+    },
+    {
+      "CaseId": "pets-at-work",
+      "Hit": false,
+      "ReferenceSupport": 0,
+      "Status": "Abstained",
+      "Faithfulness": 0,
+      "CitesGold": false,
+      "Correctness": 1,
+      "NumbersConsistent": true,
+      "ExpectAbstain": true
     }
   ]
 }

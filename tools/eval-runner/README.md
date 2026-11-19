@@ -1,8 +1,26 @@
 # eval-runner
 
-The offline eval gate for SmartDocs (Chapter 20). It runs the fixed 12-case
-SmartDocs HR gold set (`EvalCorpus.cs`: 12 single-chunk documents, one gold
-document per case, each case with a stable id) and reports two things:
+The offline eval gate for SmartDocs (Chapter 20). It runs the SmartDocs HR
+gold set over a fixed corpus of 19 single-chunk HR policy documents
+(`EvalCorpus.cs`) and reports two things.
+
+The gold set is data, not code: `data/eval-sets/smartdocs-hr.jsonl` holds one
+case per line (`id`, `question`, `relevantDocumentIds`, `referenceAnswer`,
+`tags`): 40 cases, 36 answerable from the corpus and 4 tagged `unanswerable`
+(empty `relevantDocumentIds`), where the right behavior is to abstain.
+`smartdocs-hr.manifest.json` pins it: case count, SHA-256 of the `.jsonl`
+(line endings normalized to LF), the corpus fingerprint and K. The runner
+refuses to run (exit 2) when the file, the corpus or K no longer match the
+manifest, when two cases share an id, or when a case names an unknown
+document. After a deliberate change to the set, re-pin it and re-record the
+baseline, and review both diffs:
+
+```bash
+dotnet run --project tools/eval-runner -c Release -- --write-manifest --eval-set data/eval-sets/smartdocs-hr.jsonl
+dotnet run --project tools/eval-runner -c Release -- --write-baseline eval-baseline.json
+```
+
+The runner reports:
 
 1. **Reference-answer support (harness check).** Retrieve, then grade the
    hand-written reference answer against the retrieved passages with the
@@ -24,6 +42,23 @@ the case 0 when the answer states a number that contradicts the number the
 reference gives for the same thing (`thirty days` against `twenty days`). The
 word-overlap faithfulness judge cannot see such a swap; this check can. The
 per-case table marks a contradiction `WRONG` and the gate output prints it.
+
+Two numbers are compared when the words after them share a word; when that
+word is only a unit (`day`, `week`, `dollar`...), their clauses must share
+another content word too, so "submit the form within 3 days" is not held
+against "twenty paid vacation days". "One" used as a pronoun ("no one", "one
+of") is not read as a number. The check is a heuristic with a known false
+negative: an answer number is cleared by any comparable reference number with
+the same value, even one the reference states about something else ("you get
+thirty days" passes against "twenty paid vacation days; up to thirty days total
+with carry-over"). It catches a quantity the reference never states, not every
+misattributed one; a model-graded equivalence check (`--judge configured`) is
+the stronger test.
+
+Hit-rate, answer rate, faithfulness and reference support are computed over
+the answerable cases. Correctness covers every case: abstaining on an
+unanswerable case scores 1, answering it scores 0, and the gate blocks a
+regression on it like any other correctness drop.
 
 Retrieval metrics are document level: K counts chunk slots and each gold
 document is credited once, at its first slot (`RetrievalEvaluator`).
@@ -69,8 +104,31 @@ ids. It **blocks** (exit 1) when:
 `--recall-threshold` and `--faithfulness-threshold` are deprecated aliases of
 the first two (the old name compared hit-rate, not recall).
 
-The offline generator is a deterministic extractive fake and the offline judge
-measures word overlap, so a wrong number in an answer can still score as
-faithful; the reference-correctness check is what catches it (the test
-`Answers_that_state_the_wrong_number_block_the_gate` proves the gate blocks). They make CI reproducible with no key; they are not a quality
-benchmark. Use `--generator configured --judge configured` for a model run.
+**Why absolute tolerances at all, and why these.** Chapter 20 argues against
+gating on absolute thresholds, and the significance tests above are the main
+gate. The absolute drops are a backstop for a set this small, where a paired
+test has little power. Read them against the set size: with 36 answerable
+cases, one hit or one answered case is 0.028, so `--max-hit-rate-drop 0.02`
+tolerates no lost hit and `--max-answer-rate-drop 0` no lost answer. One case
+falling from a typical faithfulness or correctness of about 0.8 to 0 moves the
+mean by about 0.02 (faithfulness over 36 cases, correctness over all 40). So
+the 0.03 tolerances let one such case through to the paired bootstrap and
+block two. That is deliberately tight for correctness: a case goes to 0 when
+the answer contradicts a reference number, and wrong numbers in HR answers are
+the regression this check exists for. On the 12-case set of the first edition
+the same 0.03 blocked any single case; the tolerance did not change, the set
+did. The tolerances are not a quality bar; revisit them whenever the set size
+changes, and record why.
+
+The offline generator is a deterministic extractive fake (it answers with the
+source sentence sharing the most content words with the question, and abstains
+when that sentence shares only one word with a question of three or more) and
+the offline judge measures word overlap, so a wrong number in an answer can
+still score as faithful. The reference-correctness check is what catches it:
+in the committed run, `manager-resignation-notice` is answered with the
+employee sentence ("two weeks"), faithfulness 1.0, correctness 0 because the
+reference says four weeks; and the test
+`Answers_that_state_the_wrong_number_block_the_gate` proves the gate blocks a
+generator that swaps numbers. The offline pair makes CI reproducible with no
+key; it is not a quality benchmark. Use `--generator configured --judge
+configured` for a model run.

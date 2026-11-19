@@ -28,7 +28,37 @@ internal static class EvalCommand
             error.WriteLine($"warning: {warning}");
         }
 
-        var report = await EvalHarness.RunAsync(clients, cancellationToken).ConfigureAwait(false);
+        var corpus = EvalCorpus.BuildChunks();
+        if (options.WriteManifest)
+        {
+            try
+            {
+                var written = EvalSetLoader.WriteManifest(
+                    options.EffectiveEvalSetPath, corpus, DateOnly.FromDateTime(DateTime.UtcNow));
+                output.WriteLine(
+                    $"Wrote {EvalSetLoader.ManifestPathFor(options.EffectiveEvalSetPath)}: " +
+                    $"{written.CaseCount} cases, {written.JsonlSha256}");
+                return ExitCodes.Pass;
+            }
+            catch (EvalSetException ex)
+            {
+                error.WriteLine($"EVAL SET: INVALID — {ex.Message}");
+                return ExitCodes.Invalid;
+            }
+        }
+
+        EvalSet evalSet;
+        try
+        {
+            evalSet = EvalSetLoader.Load(options.EffectiveEvalSetPath, corpus);
+        }
+        catch (EvalSetException ex)
+        {
+            error.WriteLine($"EVAL SET: INVALID — {ex.Message}");
+            return ExitCodes.Invalid;
+        }
+
+        var report = await EvalHarness.RunAsync(clients, evalSet, cancellationToken).ConfigureAwait(false);
         Print(report, output);
 
         int exitCode = ExitCodes.Pass;
@@ -100,7 +130,8 @@ internal static class EvalCommand
 
         output.WriteLine("=== eval-runner: SmartDocs HR gold set, offline retrieval ===");
         output.WriteLine(
-            $"Corpus: {report.ChunkCount} chunks | Cases: {n} | K={report.K} | " +
+            $"Corpus: {report.ChunkCount} chunks | Cases: {n} ({report.Answerable.Count} answerable, " +
+            $"{report.Unanswerable.Count} unanswerable) | K={report.K} | " +
             $"generator: {report.Generator} | judge: {report.Judge}");
         output.WriteLine($"Corpus fingerprint: {report.CorpusFingerprint}");
         output.WriteLine();
@@ -113,7 +144,8 @@ internal static class EvalCommand
         output.WriteLine($"  {"nDCG@" + report.K,-26} {Pct(r.NdcgAtK)}");
         output.WriteLine(
             $"  {"hit-rate@" + report.K,-26} {Pct(report.HitRate)}   " +
-            $"95% CI {PctCi(StatisticalSignificance.WilsonInterval(report.HitCount, n))} (Wilson, n={n})");
+            $"95% CI {PctCi(StatisticalSignificance.WilsonInterval(report.HitCount, report.Answerable.Count))} " +
+            $"(Wilson, n={report.Answerable.Count} answerable)");
         if (r.ExcludedQueryCount > 0)
         {
             output.WriteLine($"  ({r.ExcludedQueryCount} case(s) without gold documents excluded from retrieval averages)");
@@ -127,11 +159,13 @@ internal static class EvalCommand
         output.WriteLine();
 
         output.WriteLine("Real answers — question -> retrieval -> generation (RagPipeline) -> grading");
+        int answerable = report.Answerable.Count;
         output.WriteLine(
             $"  {"answer rate",-26} {Pct(report.AnswerRate)}   " +
-            $"95% CI {PctCi(StatisticalSignificance.WilsonInterval(report.AnsweredCount, n))} (Wilson, n={n})");
-        var faithfulnessCi = n == 0 ? new ConfidenceInterval(0, 0)
-            : StatisticalSignificance.BootstrapMean([.. report.Cases.Select(c => c.Faithfulness)], EvalGate.BootstrapSeed);
+            $"95% CI {PctCi(StatisticalSignificance.WilsonInterval(report.AnsweredCount, answerable))} " +
+            $"(Wilson, n={answerable} answerable)");
+        var faithfulnessCi = answerable == 0 ? new ConfidenceInterval(0, 0)
+            : StatisticalSignificance.BootstrapMean([.. report.Answerable.Select(c => c.Faithfulness)], EvalGate.BootstrapSeed);
         output.WriteLine(
             $"  {"faithfulness (mean)",-26} {report.MeanFaithfulness.ToString("F3", ic),8}   " +
             $"95% CI {EvalGate.Ci(faithfulnessCi)} (bootstrap, seed={EvalGate.BootstrapSeed}; unanswered = 0)");
@@ -148,13 +182,17 @@ internal static class EvalCommand
             $"  {"correctness (answered)",-26} {report.MeanCorrectnessAnswered.ToString("F3", ic),8}   " +
             $"over {report.AnsweredCount} answered case(s)");
         output.WriteLine($"  {"number contradictions",-26} {report.NumberContradictionCount,8}");
+        output.WriteLine(
+            $"  {"abstention (unanswerable)",-26} {Pct(report.AbstentionAccuracy)}   " +
+            $"{report.AbstainedCorrectlyCount} of {report.Unanswerable.Count} unanswerable case(s) abstained");
         output.WriteLine();
 
+        output.WriteLine("  (unanswerable cases are marked '*': correct = abstained)");
         output.WriteLine($"  {"case",-27} {"hit",-5} {"ref",5} {"status",-9} {"faith",5} {"corr",5} {"nums",-5} cites-gold");
         foreach (var c in report.Cases)
         {
             output.WriteLine(
-                $"  {c.CaseId,-27} {(c.Hit ? "yes" : "no"),-5} {c.ReferenceSupport.ToString("F2", ic),5} " +
+                $"  {(c.ExpectAbstain ? c.CaseId + "*" : c.CaseId),-27} {(c.Hit ? "yes" : c.ExpectAbstain ? "-" : "no"),-5} {c.ReferenceSupport.ToString("F2", ic),5} " +
                 $"{c.Status,-9} {c.Faithfulness.ToString("F2", ic),5} {c.Correctness.ToString("F2", ic),5} " +
                 $"{(c.NumbersConsistent ? "ok" : "WRONG"),-5} {(c.CitesGold ? "yes" : "no")}");
         }

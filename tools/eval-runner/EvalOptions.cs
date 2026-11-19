@@ -36,6 +36,15 @@ internal sealed record EvalOptions
 
     public string? ReportPath { get; init; }
 
+    /// <summary>The eval-set <c>.jsonl</c> to run; its manifest sits beside it. Defaults to the bundled smartdocs-hr set.</summary>
+    public string? EvalSetPath { get; init; }
+
+    /// <summary>Re-pin the eval set: write its manifest from the current file and exit.</summary>
+    public bool WriteManifest { get; init; }
+
+    /// <summary>The eval set this invocation runs.</summary>
+    public string EffectiveEvalSetPath => EvalSetPath ?? EvalSetLoader.DefaultPath;
+
     public GateThresholds Thresholds { get; init; } = new();
 
     /// <summary>Notes about deprecated options that were accepted.</summary>
@@ -56,6 +65,9 @@ internal sealed record EvalOptions
           --bootstrap-baseline             if the baseline file is missing, write it from this run and pass
           --write-baseline <file>          save this run as a baseline
           --report <file>                  save per-case answers, sources and verdicts as JSON
+          --eval-set <file.jsonl>          the gold set to run (default: the bundled smartdocs-hr.jsonl);
+                                           <name>.manifest.json beside it must match, or the run exits 2
+          --write-manifest                 write the eval set's manifest from the file as it is now, then exit
           --max-hit-rate-drop <x>          tolerated hit-rate@K drop (default 0.02)
           --max-faithfulness-drop <x>      tolerated mean-faithfulness drop (default 0.03)
           --max-answer-rate-drop <x>       tolerated answer-rate drop (default 0)
@@ -83,6 +95,9 @@ internal sealed record EvalOptions
                     continue;
                 case "--bootstrap-baseline":
                     options = options with { BootstrapBaseline = true };
+                    continue;
+                case "--write-manifest":
+                    options = options with { WriteManifest = true };
                     continue;
             }
 
@@ -114,6 +129,9 @@ internal sealed record EvalOptions
                     break;
                 case "--report":
                     options = options with { ReportPath = value };
+                    break;
+                case "--eval-set":
+                    options = options with { EvalSetPath = value };
                     break;
                 case "--max-hit-rate-drop":
                 case "--recall-threshold":
@@ -154,7 +172,7 @@ internal sealed record EvalOptions
     }
 
     private static bool IsKnownValueOption(string arg) => arg is "--generator" or "--judge" or "--config"
-        or "--baseline" or "--write-baseline" or "--report" or "--max-hit-rate-drop" or "--recall-threshold"
+        or "--baseline" or "--write-baseline" or "--report" or "--eval-set" or "--max-hit-rate-drop" or "--recall-threshold"
         or "--max-faithfulness-drop" or "--faithfulness-threshold" or "--max-answer-rate-drop"
         or "--max-correctness-drop";
 

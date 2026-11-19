@@ -7,16 +7,32 @@ namespace RagInDotNet.Tools.EvalRunner;
 
 /// <summary>One labeled eval case: a stable id, a query, the documents that answer it, and a reference answer.</summary>
 /// <param name="Id">Stable case id. Baselines are matched by this id, never by list position.</param>
-/// <param name="Gold">The query and the ids of the documents that answer it.</param>
-/// <param name="ReferenceAnswer">A hand-written answer, used only by the reference-support harness check.</param>
-internal sealed record EvalCase(string Id, GoldenItem Gold, string ReferenceAnswer);
+/// <param name="Gold">The query and the ids of the documents that answer it (none for an unanswerable case).</param>
+/// <param name="ReferenceAnswer">
+/// A hand-written answer: graded against the retrieved passages by the reference-support
+/// harness check, and compared with the generated answer by the correctness check.
+/// </param>
+/// <param name="Tags">Free-form labels from the eval-set file (topic, <c>numeric</c>, <c>unanswerable</c>, ...).</param>
+internal sealed record EvalCase(string Id, GoldenItem Gold, string ReferenceAnswer, IReadOnlyList<string> Tags)
+{
+    /// <summary>The tag that marks a case the corpus cannot answer.</summary>
+    public const string UnanswerableTag = "unanswerable";
+
+    /// <summary>
+    /// <see langword="true"/> for a case no corpus document answers: the right
+    /// behavior is to abstain, and an answer counts as incorrect.
+    /// </summary>
+    public bool ExpectAbstain => Gold.ExpectedDocumentIds.Count == 0;
+}
 
 /// <summary>
-/// A small, fixed SmartDocs HR corpus and gold set for the offline eval gate.
-/// Twelve single-chunk documents; twelve gold queries, each with a stable case id,
-/// the one document that answers it, and a reference answer. Deterministic and
-/// self-contained — no dataset files, no model. <see cref="Fingerprint"/> hashes
-/// the whole set so a baseline recorded on different data is rejected.
+/// The small, fixed SmartDocs HR corpus for the offline eval gate: nineteen
+/// single-chunk policy documents, deterministic and self-contained. The gold
+/// set is data, not code: <c>data/eval-sets/smartdocs-hr.jsonl</c> and its
+/// manifest (see <see cref="EvalSetLoader"/>). <see cref="CorpusFingerprint"/>
+/// hashes the corpus alone (the manifest records it); <see cref="Fingerprint"/>
+/// hashes corpus, cases and K together (the baseline records it), so a baseline
+/// recorded on different data is rejected.
 /// </summary>
 internal static class EvalCorpus
 {
@@ -60,6 +76,27 @@ internal static class EvalCorpus
         ("hr-records", "Records Retention",
             "Employment records are kept for the duration of employment plus three years. " +
             "Expired records are destroyed through the certified shredding vendor."),
+        ("hr-holidays", "Public Holidays",
+            "The company observes eleven paid public holidays each calendar year. " +
+            "Employees who work on a public holiday are paid double their regular rate."),
+        ("hr-probation", "Probationary Period",
+            "New employees serve a probationary period of ninety days. " +
+            "Benefits enrollment opens on the first day of employment."),
+        ("hr-notice", "Resignation Notice",
+            "Employees who resign must give at least two weeks of written notice. " +
+            "Managers and directors must give four weeks of notice."),
+        ("hr-overtime", "Overtime Policy",
+            "Overtime applies to hours worked beyond forty in a single week. " +
+            "Overtime must be approved in advance by a manager."),
+        ("hr-bereavement", "Bereavement Leave",
+            "Bereavement leave provides five paid days for the death of an immediate family member. " +
+            "Up to two additional unpaid days may be taken for travel."),
+        ("hr-jury", "Jury Duty",
+            "Employees summoned for jury duty receive full pay for up to ten working days. " +
+            "Give your manager a copy of the court summons."),
+        ("hr-retirement", "Retirement Plan",
+            "The company matches retirement plan contributions up to four percent of base salary. " +
+            "Matching contributions vest fully after two years of service."),
     ];
 
     public static IReadOnlyList<DocumentChunk> BuildChunks()
@@ -78,52 +115,25 @@ internal static class EvalCorpus
         return chunks;
     }
 
-    public static IReadOnlyList<EvalCase> BuildCases()
+    /// <summary>
+    /// A SHA-256 over the corpus alone: every chunk's id, document id and text.
+    /// The eval-set manifest records it, so a gold set written for another
+    /// corpus is refused before any case runs.
+    /// </summary>
+    public static string CorpusFingerprint(IReadOnlyList<DocumentChunk> chunks)
     {
-        (string Id, string Query, string DocId, string Reference)[] cases =
-        [
-            ("remote-days-per-week", "How many days a week can I work from home?", "hr-remote",
-                "You can work remotely up to three days a week with manager approval."),
-            ("vacation-days-per-year", "How many paid vacation days do I get each year?", "hr-vacation",
-                "Employees get twenty paid vacation days per fiscal year."),
-            ("sick-note-threshold", "When do I need a doctor's note for being out sick?", "hr-sick",
-                "A medical certificate is required after ten consecutive sick days."),
-            ("parental-leave-length", "How much parental leave do new parents get?", "hr-parental",
-                "New parents get sixteen weeks of fully paid parental leave."),
-            ("home-office-stipend", "What is the budget for a desk and chair at home?", "hr-stipend",
-                "The home office stipend is fifteen hundred dollars per year."),
-            ("certification-exam-budget", "Can the company pay for a certification exam?", "hr-training",
-                "The professional development budget of two thousand dollars covers certification exams."),
-            ("referral-bonus", "What is the bonus for referring someone we hire?", "hr-referral",
-                "The referral bonus is three thousand dollars per successful hire."),
-            ("report-harassment", "Where do I report harassment anonymously?", "hr-conduct",
-                "Harassment can be reported anonymously through the ethics hotline."),
-            ("travel-meal-limit", "What is the daily meal limit when I travel for work?", "hr-expenses",
-                "The daily meal allowance is capped at seventy-five dollars while traveling."),
-            ("payroll-date", "When are salaries paid each month?", "hr-payroll",
-                "Salaries are paid on the last business day of each month."),
-            ("internal-service-access", "How do I connect to internal services securely?", "hr-security",
-                "Connect to the corporate VPN before reaching any internal service."),
-            ("records-retention", "How long are employment records kept?", "hr-records",
-                "Employment records are kept for the duration of employment plus three years."),
-        ];
-
-        return cases
-            .Select(c => new EvalCase(
-                c.Id,
-                new GoldenItem(
-                    Query: c.Query,
-                    ExpectedDocumentIds: new HashSet<string>(StringComparer.Ordinal) { c.DocId },
-                    ReferenceAnswer: c.Reference),
-                c.Reference))
-            .ToList();
+        ArgumentNullException.ThrowIfNull(chunks);
+        var canonical = new StringBuilder();
+        AppendChunks(canonical, chunks);
+        return Sha256(canonical.ToString());
     }
 
     /// <summary>
     /// A SHA-256 over everything that determines a run's numbers: every chunk
     /// (id, document id, text), every case (id, query, gold ids, reference
-    /// answer) and <see cref="K"/>. A baseline whose fingerprint differs was
-    /// recorded on different data and cannot be compared case by case.
+    /// answer) and <see cref="K"/>. Tags are labels only and are not hashed.
+    /// A baseline whose fingerprint differs was recorded on different data and
+    /// cannot be compared case by case.
     /// </summary>
     public static string Fingerprint(IReadOnlyList<DocumentChunk> chunks, IReadOnlyList<EvalCase> cases)
     {
@@ -131,18 +141,25 @@ internal static class EvalCorpus
         ArgumentNullException.ThrowIfNull(cases);
         var canonical = new StringBuilder();
         canonical.Append("k|").Append(K).Append('\n');
-        foreach (var chunk in chunks)
-        {
-            canonical.Append("chunk|").Append(chunk.ChunkId).Append('|').Append(chunk.DocumentId)
-                .Append('|').Append(chunk.Text).Append('\n');
-        }
+        AppendChunks(canonical, chunks);
         foreach (var c in cases)
         {
             canonical.Append("case|").Append(c.Id).Append('|').Append(c.Gold.Query).Append('|')
                 .AppendJoin(',', c.Gold.ExpectedDocumentIds.Order(StringComparer.Ordinal))
                 .Append('|').Append(c.ReferenceAnswer).Append('\n');
         }
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString()));
-        return "sha256:" + Convert.ToHexStringLower(hash);
+        return Sha256(canonical.ToString());
+    }
+
+    internal static string Sha256(string text) =>
+        "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+    private static void AppendChunks(StringBuilder canonical, IReadOnlyList<DocumentChunk> chunks)
+    {
+        foreach (var chunk in chunks)
+        {
+            canonical.Append("chunk|").Append(chunk.ChunkId).Append('|').Append(chunk.DocumentId)
+                .Append('|').Append(chunk.Text).Append('\n');
+        }
     }
 }
