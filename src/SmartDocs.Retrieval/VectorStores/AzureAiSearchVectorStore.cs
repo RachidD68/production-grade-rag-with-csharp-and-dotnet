@@ -178,10 +178,13 @@ public sealed class AzureAiSearchVectorStore : IVectorStore
 
         // Prefer a true pre-filter: translate the MetadataFilter into an OData
         // $filter that Azure AI Search evaluates server-side over the filterable
-        // fields. If the expression uses a node the OData translator does not
-        // cover, fall back to in-process post-filtering on filter.Matches.
-        var odata = filter is null ? null : AzureSearchFilterCompiler.TryCompile(filter);
-        var usePostFilter = filter is not null && odata is null;
+        // fields. The filter is compiled conjunct by conjunct, so a caller clause
+        // the translator does not cover (title, a StartsWith...) does not push the
+        // RetrievalContext clauses (tenant, ACL) out of the pre-filter: only that
+        // remainder falls back to in-process post-filtering on filter.Matches.
+        var (odata, usePostFilter) = filter is null
+            ? (null, false)
+            : AzureSearchFilterCompiler.CompileConjuncts(filter);
 
         var options = new SearchOptions
         {
@@ -211,7 +214,8 @@ public sealed class AzureAiSearchVectorStore : IVectorStore
         await foreach (var hit in response.Value.GetResultsAsync().ConfigureAwait(false))
         {
             var chunk = BuildChunk(hit.Document);
-            // post-filter fallback: only when the OData translation was impractical.
+            // post-filter fallback: only when part of the filter did not translate.
+            // The whole filter is re-checked; the compiled conjuncts hold already.
             if (usePostFilter && !filter!.Matches(chunk.Metadata))
             {
                 continue;

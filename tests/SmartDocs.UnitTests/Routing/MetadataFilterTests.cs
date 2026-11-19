@@ -328,6 +328,47 @@ public sealed class MetadataFilterTests
     }
 
     [Fact]
+    public void Azure_compiler_splits_conjuncts_and_keeps_every_context_clause_server_side()
+    {
+        var ctx = AuthorizationFixtures.Context(tenant: "tenant-a", clearance: "Internal", groups: ["hr"]);
+        var filter = ctx.ToFilter()
+            .And(MetadataFilter.Where(m => m.Title == "Vacation Policy"))
+            .And(MetadataFilter.Where(m => m.Department == "HR"));
+
+        // The whole filter does not compile (title), but its conjuncts mostly do.
+        Assert.Null(AzureSearchFilterCompiler.TryCompile(filter));
+        var (odata, hasRemainder) = AzureSearchFilterCompiler.CompileConjuncts(filter);
+
+        Assert.True(hasRemainder);
+        Assert.NotNull(odata);
+        Assert.Contains("tenant_id eq 'tenant-a'", odata, StringComparison.Ordinal);
+        Assert.Contains("search.in(confidentiality, 'Public|Internal', '|')", odata, StringComparison.Ordinal);
+        Assert.Contains("(access_group eq null or search.in(access_group, 'hr', '|'))", odata, StringComparison.Ordinal);
+        Assert.Contains("department eq 'HR'", odata, StringComparison.Ordinal);
+        Assert.DoesNotContain("title", odata, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Azure_compiler_conjunct_split_of_a_compilable_filter_has_no_remainder()
+    {
+        var filter = MetadataFilter.Where(m => m.TenantId == "tenant-a" && m.Office == "Paris");
+
+        Assert.Equal(("(tenant_id eq 'tenant-a' and office eq 'Paris')", false), AzureSearchFilterCompiler.CompileConjuncts(filter));
+        Assert.Equal((null, true), AzureSearchFilterCompiler.CompileConjuncts(MetadataFilter.Where(m => m.Title == "x")));
+    }
+
+    [Fact]
+    public void Azure_compiler_never_splits_a_disjunction()
+    {
+        // An Or with one uncompilable side cannot be narrowed server-side: dropping
+        // that side would lose rows, so the whole Or is the remainder.
+        var filter = MetadataFilter.Where(m => m.TenantId == "tenant-a")
+            .And(MetadataFilter.Where(m => m.Office == "Paris" || m.Title == "x"));
+
+        Assert.Equal(("tenant_id eq 'tenant-a'", true), AzureSearchFilterCompiler.CompileConjuncts(filter));
+    }
+
+    [Fact]
     public void Azure_compiler_escapes_single_quotes()
     {
         Assert.Equal("author eq 'O''Brien'", AzureSearchFilterCompiler.TryCompile(MetadataFilter.Where(m => m.Author == "O'Brien")));

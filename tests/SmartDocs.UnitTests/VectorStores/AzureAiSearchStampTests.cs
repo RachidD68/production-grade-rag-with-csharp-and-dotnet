@@ -1,5 +1,6 @@
 using Azure.Search.Documents.Indexes.Models;
 using SmartDocs.Core.Documents;
+using SmartDocs.Core.Filtering;
 using SmartDocs.Retrieval.VectorStores;
 
 namespace SmartDocs.UnitTests.VectorStores;
@@ -112,6 +113,42 @@ public sealed class AzureAiSearchStampTests
         Assert.Equal(
             [AzureAiSearchVectorStore.KeyOf(a1), AzureAiSearchVectorStore.EncodeKey("doc-2#0")],
             service.SearchClients["smartdocs-g-1"].DeletedKeys);
+    }
+
+    [Fact]
+    public async Task An_uncompilable_caller_clause_keeps_the_context_clauses_server_side()
+    {
+        var service = new FakeSearchIndexClient();
+        var store = new AzureAiSearchVectorStore(service, "smartdocs-g-1", vectorSize: 3);
+        var ctx = SmartDocs.UnitTests.Contracts.AuthorizationFixtures.Context(tenant: "tenant-a", groups: ["hr"]);
+        // title is searchable, not filterable: that conjunct alone is post-filtered.
+        var filter = ctx.ToFilter().And(MetadataFilter.Where(m => m.Title == "Remote Work"));
+
+        await Assert.ThrowsAsync<FakeSearchClient.SearchCapturedException>(
+            () => store.SearchAsync(new ReadOnlyMemory<float>([0.1f, 0.2f, 0.3f]), 5, filter));
+
+        var captured = Assert.Single(service.SearchClients["smartdocs-g-1"].Searches);
+        Assert.NotNull(captured.Options.Filter);
+        Assert.Contains("tenant_id eq 'tenant-a'", captured.Options.Filter, StringComparison.Ordinal);
+        Assert.Contains("(access_group eq null or search.in(access_group, 'hr', '|'))", captured.Options.Filter, StringComparison.Ordinal);
+        Assert.DoesNotContain("title", captured.Options.Filter, StringComparison.Ordinal);
+        // The remainder is checked in process, so the candidate set is over-fetched.
+        Assert.Equal(20, captured.Options.Size);
+    }
+
+    [Fact]
+    public async Task A_fully_compilable_filter_is_sent_whole_without_over_fetching()
+    {
+        var service = new FakeSearchIndexClient();
+        var store = new AzureAiSearchVectorStore(service, "smartdocs-g-1", vectorSize: 3);
+        var filter = MetadataFilter.Where(m => m.TenantId == "tenant-a").And(MetadataFilter.Where(m => m.Office == "Paris"));
+
+        await Assert.ThrowsAsync<FakeSearchClient.SearchCapturedException>(
+            () => store.SearchAsync(new ReadOnlyMemory<float>([0.1f, 0.2f, 0.3f]), 5, filter));
+
+        var captured = Assert.Single(service.SearchClients["smartdocs-g-1"].Searches);
+        Assert.Equal("(tenant_id eq 'tenant-a' and office eq 'Paris')", captured.Options.Filter);
+        Assert.Equal(5, captured.Options.Size);
     }
 
     [Fact]

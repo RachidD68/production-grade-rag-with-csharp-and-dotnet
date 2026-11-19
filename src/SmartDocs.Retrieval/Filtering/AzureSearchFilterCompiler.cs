@@ -53,6 +53,72 @@ internal static class AzureSearchFilterCompiler
         }
     }
 
+    /// <summary>
+    /// Compile a filter conjunct by conjunct: the top-level <c>and</c> chain is split,
+    /// each conjunct that compiles stays in the OData <c>$filter</c>, and
+    /// <c>HasRemainder</c> says whether at least one conjunct did not compile and must
+    /// be checked in process. An <c>or</c> is never split, since dropping one side
+    /// would lose rows.
+    /// </summary>
+    /// <remarks>
+    /// This keeps a <c>RetrievalContext.ToFilter()</c> conjunct (tenant, clearance,
+    /// office, access groups) server-side even when the caller ANDs in a clause the
+    /// index cannot filter on (<c>title</c>, <c>last_modified</c>, a
+    /// <c>StartsWith</c>). Without the split the whole filter would fall back to the
+    /// post-filter over candidates drawn from every tenant, and recall for a small
+    /// tenant could collapse to zero.
+    /// </remarks>
+    /// <returns>
+    /// The OData filter of the compilable conjuncts (<see langword="null"/> when none
+    /// compiles) and whether a remainder must be post-filtered. When nothing is left
+    /// over, the filter is exactly <see cref="TryCompile"/>'s.
+    /// </returns>
+    public static (string? OData, bool HasRemainder) CompileConjuncts(MetadataFilter filter)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        var whole = TryCompile(filter);
+        if (whole is not null)
+        {
+            return (whole, false);
+        }
+
+        var param = filter.Predicate.Parameters[0];
+        var conjuncts = new List<Expression>();
+        Flatten(InvocationInliner.Inline(filter.Predicate.Body), conjuncts);
+
+        var compiled = new List<string>(conjuncts.Count);
+        var hasRemainder = false;
+        foreach (var conjunct in conjuncts)
+        {
+            try
+            {
+                compiled.Add(Visit(conjunct, param));
+            }
+            catch (NotSupportedException)
+            {
+                hasRemainder = true;
+            }
+        }
+        var odata = compiled.Count switch
+        {
+            0 => null,
+            1 => compiled[0],
+            _ => $"({string.Join(" and ", compiled)})",
+        };
+        return (odata, hasRemainder);
+    }
+
+    private static void Flatten(Expression node, List<Expression> conjuncts)
+    {
+        if (node is BinaryExpression { NodeType: ExpressionType.AndAlso } and)
+        {
+            Flatten(and.Left, conjuncts);
+            Flatten(and.Right, conjuncts);
+            return;
+        }
+        conjuncts.Add(node);
+    }
+
     private static string Visit(Expression node, ParameterExpression param) => node.NodeType switch
     {
         ExpressionType.AndAlso => Combine((BinaryExpression)node, "and", param),
