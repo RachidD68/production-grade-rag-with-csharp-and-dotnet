@@ -561,6 +561,13 @@ public sealed class QdrantFilterCompiler
         nameof(DocumentMetadata.Silo) => "silo",
         nameof(DocumentMetadata.Title) => "title",
         nameof(DocumentMetadata.Id) => "document_id",
+        // The second-edition row stamps. Spelled out (not left to the snake_case
+        // fallback) because the authorization pre-filter depends on them matching the
+        // keys QdrantVectorStore writes, and a rename must fail QdrantFilterStampTests.
+        nameof(DocumentMetadata.TenantId) => "tenant_id",
+        nameof(DocumentMetadata.AccessGroup) => "access_group",
+        nameof(DocumentMetadata.DocumentVersion) => "document_version",
+        nameof(DocumentMetadata.IndexGeneration) => "index_generation",
         _ => ToSnakeCase(property),
     };
 
