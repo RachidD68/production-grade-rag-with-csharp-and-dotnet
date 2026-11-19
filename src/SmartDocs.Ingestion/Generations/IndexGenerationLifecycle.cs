@@ -59,11 +59,31 @@ public sealed class PublishConflictException(string generationId, ActiveGenerati
 /// because the generation state machine has no Published-to-Ready move to compensate with.
 /// </para>
 /// <para>
-/// An erasure re-applied here deletes, in the target generation, the rows of every
-/// document revision observed at or before the erasure (all its chunks, or only the
-/// listed ones) and, for a whole-document erasure, tombstones the document and marks
-/// those revisions Collected. A revision observed after the erasure is a re-created
-/// document and is kept.
+/// Step 4 runs after the pointer has committed, so it is retried on a revision conflict
+/// (it re-reads the target and keeps the higher watermark). If the target is no longer
+/// in the state it was activated from (a racing collect moved it), the pointer is swapped
+/// back to the generation it named, that generation is restored to Published, and
+/// <see cref="InvalidGenerationTransitionException"/> is thrown. If step 4 still fails
+/// (the registry kept refusing it), the pointer names a generation the registry lists as
+/// Ready (or Retired) and the previous one is Retired; publishing the same target again
+/// with <c>expectedActive</c> set to what the pointer now reads completes the move.
+/// </para>
+/// <para>
+/// An erasure re-applied here deletes, in the target generation, the rows of EVERY
+/// revision of the document that exists when the tombstone is applied (all its chunks,
+/// or only the listed ones) and, for a whole-document erasure, tombstones the document
+/// and marks those revisions Collected. Wall-clock times are never compared: a revision
+/// the build reached after the erasure, from a source not purged yet, or one stamped by
+/// a host whose clock disagrees with the eraser's, is erased all the same.
+/// </para>
+/// <para>
+/// Events are ordered by the erasure log instead. A tombstone at or below a generation's
+/// watermark is never applied to it again, so a document re-created under an erased id
+/// AFTER the generation's watermark covers that erasure (written into it once it is
+/// published, or once the erasure store has advanced its watermark) is kept. A
+/// generation discovered later starts at watermark 0 and replays the whole log: a
+/// re-created document there is erased too (fail closed) until it is written again
+/// after the publish.
 /// </para>
 /// </remarks>
 public sealed class IndexGenerationLifecycle
@@ -214,22 +234,29 @@ public sealed class IndexGenerationLifecycle
         ActivateAsync(retiredGenerationId, IndexGenerationState.Retired, expectedActive, "rolled back", cancellationToken);
 
     /// <summary>
-    /// Drop the physical index of a Retired or Failed generation and mark it Collected.
+    /// Mark a Retired or Failed generation Collected, then drop its physical index.
     /// Refused for the generation the pointer names and for one that left service less
     /// than <see cref="GenerationLifecycleOptions.RetentionPeriod"/> ago.
     /// </summary>
+    /// <remarks>
+    /// The registry move comes first: it is a compare-and-swap that wins or loses against
+    /// a concurrent rollback of the same generation, and the index is dropped only once it
+    /// has won. If the drop fails, the generation stays Collected and calling this method
+    /// again retries the drop.
+    /// </remarks>
     public async Task<IndexGeneration> CollectAsync(string generationId, CancellationToken cancellationToken = default)
     {
         var generation = await RequireAsync(generationId, cancellationToken).ConfigureAwait(false);
+        if (generation.State == IndexGenerationState.Collected)
+        {
+            await DropUnlessActiveAsync(generation, cancellationToken).ConfigureAwait(false);   // retry of a failed drop
+            return generation;
+        }
         if (generation.State is not (IndexGenerationState.Retired or IndexGenerationState.Failed))
         {
             throw new InvalidGenerationTransitionException(generationId, generation.State, IndexGenerationState.Collected);
         }
-        var active = await _pointer.ReadAsync(cancellationToken).ConfigureAwait(false);
-        if (active is { } current && string.Equals(current.GenerationId, generationId, StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException($"Generation '{generationId}' is the active generation; it cannot be collected.");
-        }
+        await ThrowIfActiveAsync(generationId, cancellationToken).ConfigureAwait(false);
         var leftServiceUtc = generation.History.Count > 0 ? generation.History[^1].AtUtc : generation.CreatedUtc;
         var age = _time.GetUtcNow() - leftServiceUtc;
         if (age < _options.RetentionPeriod)
@@ -238,9 +265,28 @@ public sealed class IndexGenerationLifecycle
                 $"Generation '{generationId}' is inside its retention period ({age} of {_options.RetentionPeriod}); in-flight requests and rollback may still need it.");
         }
 
-        await _provisioner.DropAsync(generation, cancellationToken).ConfigureAwait(false);
-        return await _registry.TransitionAsync(
+        var collected = await _registry.TransitionAsync(
             generationId, IndexGenerationState.Collected, generation.Revision, "collected after retention", cancellationToken: cancellationToken).ConfigureAwait(false);
+        await DropUnlessActiveAsync(collected, cancellationToken).ConfigureAwait(false);
+        return collected;
+    }
+
+    // A rollback that read the generation before the Collected move can still swap the
+    // pointer to it; it then fails its own registry step and swaps the pointer back. Until
+    // it has, the index is kept, and a later collect drops it.
+    private async Task DropUnlessActiveAsync(IndexGeneration collected, CancellationToken cancellationToken)
+    {
+        await ThrowIfActiveAsync(collected.Id, cancellationToken).ConfigureAwait(false);
+        await _provisioner.DropAsync(collected, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ThrowIfActiveAsync(string generationId, CancellationToken cancellationToken)
+    {
+        var active = await _pointer.ReadAsync(cancellationToken).ConfigureAwait(false);
+        if (active is { } current && string.Equals(current.GenerationId, generationId, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Generation '{generationId}' is the active generation; it cannot be collected.");
+        }
     }
 
     private async Task<IndexGeneration> ActivateAsync(
@@ -284,11 +330,64 @@ public sealed class IndexGenerationLifecycle
             throw new PublishConflictException(generationId, expectedActive, await _pointer.ReadAsync(CancellationToken.None).ConfigureAwait(false));
         }
 
-        // 4. The registry follows the pointer. Only a writer that bypasses the lifecycle can
-        //    change the target's revision in between, and then this throws with the pointer moved.
-        return await _registry.TransitionAsync(
-            generationId, IndexGenerationState.Published, target.Revision, reason, erasureWatermark: watermark,
-            cancellationToken: CancellationToken.None).ConfigureAwait(false);
+        // 4. The registry follows the pointer, which has already committed.
+        return await CompleteActivationAsync(target, requiredState, previous, watermark, reason).ConfigureAwait(false);
+    }
+
+    private async Task<IndexGeneration> CompleteActivationAsync(
+        IndexGeneration target,
+        IndexGenerationState requiredState,
+        IndexGeneration? previous,
+        long watermark,
+        string reason)
+    {
+        var current = target;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await _registry.TransitionAsync(
+                    current.Id, IndexGenerationState.Published, current.Revision, reason,
+                    erasureWatermark: Math.Max(watermark, current.ErasureWatermark),
+                    cancellationToken: CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (GenerationConcurrencyException) when (attempt < RegistryWriteAttempts)
+            {
+                current = await RequireAsync(target.Id, CancellationToken.None).ConfigureAwait(false);
+                if (current.State == IndexGenerationState.Published)
+                {
+                    return current;   // another writer completed the same move
+                }
+                if (current.State != requiredState)
+                {
+                    await RevertPointerAsync(current, previous).ConfigureAwait(false);
+                    throw new InvalidGenerationTransitionException(current.Id, current.State, IndexGenerationState.Published);
+                }
+            }
+            catch (InvalidGenerationTransitionException)
+            {
+                current = await RequireAsync(target.Id, CancellationToken.None).ConfigureAwait(false);
+                await RevertPointerAsync(current, previous).ConfigureAwait(false);
+                throw;
+            }
+        }
+    }
+
+    // The target left its state while the pointer moved to it: put the pointer back on the
+    // generation it named and restore that one to Published. Nothing to swap back to when
+    // the pointer was unset or seeded outside the lifecycle.
+    private async Task RevertPointerAsync(IndexGeneration target, IndexGeneration? previous)
+    {
+        if (previous is null)
+        {
+            return;
+        }
+        var now = await _pointer.ReadAsync(CancellationToken.None).ConfigureAwait(false);
+        if (now is { } active && string.Equals(active.GenerationId, target.Id, StringComparison.Ordinal)
+            && await _pointer.TryCompareAndSwapAsync(now, previous, CancellationToken.None).ConfigureAwait(false))
+        {
+            await RestoreAsync(previous, "compensated: the activated generation left its state").ConfigureAwait(false);
+        }
     }
 
     private async Task<IndexGeneration?> RetireActiveAsync(string targetId, ActiveGeneration? active, CancellationToken cancellationToken)
@@ -349,13 +448,8 @@ public sealed class IndexGenerationLifecycle
             {
                 return;   // this generation never held the document
             }
-            var erased = record.Revisions.Where(r => r.Revision.ObservedUtc <= tombstone.ErasedUtc).ToList();
-            if (erased.Count == 0)
-            {
-                return;   // every revision was observed after the erasure: a re-created document
-            }
-
-            List<StorageKey> keys = [.. erased
+            // Every revision that exists now, whatever its ObservedUtc: clocks are never compared.
+            List<StorageKey> keys = [.. record.Revisions
                 .Where(r => r.State != PublicationState.Collected)
                 .SelectMany(r => r.Chunks)
                 .Where(c => wholeDocument || chunkIds.Contains(c.ChunkId))
@@ -365,7 +459,7 @@ public sealed class IndexGenerationLifecycle
             {
                 await store.DeleteByStorageKeyAsync(keys, cancellationToken).ConfigureAwait(false);
             }
-            if (!wholeDocument || await MarkErasedAsync(record, erased, cancellationToken).ConfigureAwait(false))
+            if (!wholeDocument || await MarkErasedAsync(record, cancellationToken).ConfigureAwait(false))
             {
                 return;
             }
@@ -377,15 +471,13 @@ public sealed class IndexGenerationLifecycle
         }
     }
 
-    // Tombstone the document when its published revision is erased, then mark every erased
-    // revision Collected (its rows are gone). False when a concurrent writer won a CAS.
-    private async Task<bool> MarkErasedAsync(DocumentRecord record, List<RevisionEntry> erased, CancellationToken cancellationToken)
+    // Tombstone the document, then mark every revision Collected (its rows are gone).
+    // False when a concurrent writer won a CAS.
+    private async Task<bool> MarkErasedAsync(DocumentRecord record, CancellationToken cancellationToken)
     {
         var revision = record.Revision;
-        var erasedVersions = erased.Select(r => r.Revision.Version).ToHashSet(StringComparer.Ordinal);
-        var publishedIsErased = record.PublishedVersion is { } published && erasedVersions.Contains(published);
-        var nothingSurvives = record.PublishedVersion is null && !record.Tombstoned && erased.Count == record.Revisions.Count;
-        if (publishedIsErased || nothingSurvives)
+        var erasedVersions = record.Revisions.Select(r => r.Revision.Version).ToHashSet(StringComparer.Ordinal);
+        if (!record.Tombstoned || record.PublishedVersion is not null)
         {
             var result = await _documents.TombstoneAsync(record.Key, revision, cancellationToken).ConfigureAwait(false);
             if (!result.Succeeded)

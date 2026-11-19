@@ -12,7 +12,9 @@ internal sealed class LifecycleHarness
     public LifecycleHarness(
         IActiveGenerationPointer? pointer = null,
         IEnumerable<IGenerationGate>? gates = null,
-        GenerationLifecycleOptions? options = null)
+        GenerationLifecycleOptions? options = null,
+        Func<IIndexGenerationRegistry, IIndexGenerationRegistry>? wrapRegistry = null,
+        Func<IGenerationIndexProvisioner, IIndexGenerationRegistry, IGenerationIndexProvisioner>? wrapProvisioner = null)
     {
         Time = new MutableTimeProvider(GenerationFixtures.Start);
         Registry = new InMemoryIndexGenerationRegistry("docs", Time);
@@ -20,7 +22,15 @@ internal sealed class LifecycleHarness
         Provisioner = new InMemoryGenerationIndexProvisioner(name => new InMemoryVectorStore(name));
         Erasures = new InMemoryErasureTombstoneLog();
         Documents = new InMemoryDocumentRegistry(Time);
-        Lifecycle = new IndexGenerationLifecycle(Registry, Pointer, Provisioner, Erasures, Documents, gates, options, Time);
+        Lifecycle = new IndexGenerationLifecycle(
+            wrapRegistry?.Invoke(Registry) ?? Registry,
+            Pointer,
+            wrapProvisioner?.Invoke(Provisioner, Registry) ?? Provisioner,
+            Erasures,
+            Documents,
+            gates,
+            options,
+            Time);
     }
 
     public MutableTimeProvider Time { get; }
