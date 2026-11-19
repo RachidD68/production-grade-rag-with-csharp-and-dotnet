@@ -206,6 +206,91 @@ public sealed class ComplianceTests
         Assert.Equal(step.PinnedContentSha256, step.CurrentContentSha256);
     }
 
+    // A chunk as the second edition stamps it: tenant, document version and generation.
+    private static DocumentChunk StampedChunk(
+        string text, HmacProvenanceSigner signer, string tenant = "tenant-a", string version = "sha-1111111111111111", string generation = "g-1")
+    {
+        var chunk = new DocumentChunk("doc-1#1", "doc-1", 1, text, 0, text.Length, Meta("doc-1") with
+        {
+            TenantId = tenant,
+            DocumentVersion = version,
+            IndexGeneration = generation,
+        });
+        return chunk with { Provenance = signer.Sign(chunk) };
+    }
+
+    [Fact]
+    public async Task CitationAuditor_flags_a_new_document_version_under_the_same_text_as_changed_since_answer()
+    {
+        // An ACL-only change publishes a new version with identical text: the hash
+        // still matches, the version does not.
+        var signer = new HmacProvenanceSigner(Key);
+        var (audit, queryId) = await GroundedAnswerAsync("It is b [Source 1].", StampedChunk("b", signer));
+        var republished = StampedChunk("b", signer, version: "sha-2222222222222222");
+
+        var auditor = new CitationAuditor(audit, new InMemoryChunkLookup([republished]), new InMemoryDocumentMetadataStore(), signer);
+        var step = Assert.Single((await auditor.TraceAsync(queryId)).Chain);
+
+        Assert.Equal(CitationStatus.ChangedSinceAnswer, step.Status);
+        Assert.False(step.SignatureValid);
+        Assert.Equal(step.PinnedContentSha256, step.CurrentContentSha256);
+        Assert.Equal("sha-1111111111111111", step.PinnedDocumentVersion);
+        Assert.Equal("sha-2222222222222222", step.CurrentDocumentVersion);
+    }
+
+    [Fact]
+    public async Task CitationAuditor_reports_a_generation_change_without_invalidating_the_same_evidence()
+    {
+        var signer = new HmacProvenanceSigner(Key);
+        var (audit, queryId) = await GroundedAnswerAsync("It is b [Source 1].", StampedChunk("b", signer));
+        var reembedded = StampedChunk("b", signer, generation: "g-2");
+
+        var auditor = new CitationAuditor(audit, new InMemoryChunkLookup([reembedded]), new InMemoryDocumentMetadataStore(), signer);
+        var step = Assert.Single((await auditor.TraceAsync(queryId)).Chain);
+
+        Assert.Equal(CitationStatus.Unverified, step.Status);
+        Assert.True(step.SignatureValid);
+        Assert.Equal("g-1", step.PinnedIndexGeneration);
+        Assert.Equal("g-2", step.CurrentIndexGeneration);
+        Assert.True(step.GenerationChanged);
+        Assert.Equal(step.PinnedDocumentVersion, step.CurrentDocumentVersion);
+    }
+
+    [Fact]
+    public async Task CitationAuditor_keeps_a_stamped_unchanged_chunk_valid_with_no_generation_change()
+    {
+        var signer = new HmacProvenanceSigner(Key);
+        var chunk = StampedChunk("b", signer);
+        var (audit, queryId) = await GroundedAnswerAsync("It is b [Source 1].", chunk);
+
+        var auditor = new CitationAuditor(audit, new InMemoryChunkLookup([chunk]), new InMemoryDocumentMetadataStore(), signer);
+        var step = Assert.Single((await auditor.TraceAsync(queryId)).Chain);
+
+        Assert.True(step.SignatureValid);
+        Assert.False(step.GenerationChanged);
+        Assert.Equal("sha-1111111111111111", step.CurrentDocumentVersion);
+    }
+
+    [Fact]
+    public async Task CitationAuditor_never_shows_another_tenants_chunk_under_the_cited_id()
+    {
+        // The chunk lookup is by id only; another tenant can own the same positional
+        // id. The auditor must treat that row as gone, never print its text.
+        var signer = new HmacProvenanceSigner(Key);
+        var (audit, queryId) = await GroundedAnswerAsync("It is b [Source 1].", StampedChunk("b", signer));
+        var foreign = StampedChunk("Tenant B salary bands.", signer, tenant: "tenant-b");
+
+        var auditor = new CitationAuditor(audit, new InMemoryChunkLookup([foreign]), new InMemoryDocumentMetadataStore(), signer);
+        var step = Assert.Single((await auditor.TraceAsync(queryId)).Chain);
+
+        Assert.Equal(CitationStatus.ChangedSinceAnswer, step.Status);
+        Assert.False(step.SignatureValid);
+        Assert.Equal(string.Empty, step.ChunkText);
+        Assert.Equal(string.Empty, step.ProvenanceSignature);
+        Assert.Null(step.CurrentContentSha256);
+        Assert.Null(step.CurrentDocumentVersion);
+    }
+
     // --- ModelCardGenerator ---
 
     private sealed class StubModelRegistry(IReadOnlyList<ModelEntry> models) : IModelRegistry

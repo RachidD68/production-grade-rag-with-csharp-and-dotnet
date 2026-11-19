@@ -231,8 +231,12 @@ public static class CitationEvidence
     /// Re-check <paramref name="citation"/> against <paramref name="current"/>,
     /// the chunk as the store holds it now. Returns
     /// <see cref="CitationStatus.ChangedSinceAnswer"/> when the chunk is gone, its
-    /// id differs, or its text hash differs from the pinned
-    /// <see cref="Citation.ContentSha256"/>; <see cref="CitationStatus.Unverified"/>
+    /// id differs, its text hash differs from the pinned
+    /// <see cref="Citation.ContentSha256"/>, or, when the citation pins them, its
+    /// tenant (another tenant's row under the same chunk id) or its document version
+    /// differs (an ACL-only change is a new version with the same text). The
+    /// generation is not compared: re-embedding the same version into a new
+    /// generation is the same evidence. <see cref="CitationStatus.Unverified"/>
     /// when the citation carries no pin (nothing to compare, so nothing is
     /// proven); otherwise the citation's own status, unchanged.
     /// <see cref="CitationStatus.InvalidMarker"/> is returned as is.
@@ -250,6 +254,8 @@ public static class CitationEvidence
         }
         if (current is null
             || !string.Equals(current.ChunkId, citation.ChunkId, StringComparison.Ordinal)
+            || (citation.TenantId is { } tenant && !string.Equals(current.Metadata.TenantId, tenant, StringComparison.Ordinal))
+            || (citation.DocumentVersion is { } version && !string.Equals(current.Metadata.DocumentVersion, version, StringComparison.Ordinal))
             || !string.Equals(Sha256(current.Text), pinned, StringComparison.Ordinal))
         {
             return CitationStatus.ChangedSinceAnswer;

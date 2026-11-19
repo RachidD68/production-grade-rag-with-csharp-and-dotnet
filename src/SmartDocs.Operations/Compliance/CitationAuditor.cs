@@ -14,7 +14,7 @@ namespace SmartDocs.Operations.Compliance;
 /// <param name="ChunkId">Stable id of the cited chunk.</param>
 /// <param name="ChunkText">
 /// The chunk's text as the store holds it <em>at audit time</em> (empty when the
-/// chunk is gone or the marker was invalid). When <paramref name="Status"/> is
+/// chunk is gone, belongs to another tenant, or the marker was invalid). When <paramref name="Status"/> is
 /// <see cref="CitationStatus.ChangedSinceAnswer"/> this is not the text the
 /// answer saw; <paramref name="PinnedContentSha256"/> identifies that text.
 /// </param>
@@ -33,12 +33,17 @@ namespace SmartDocs.Operations.Compliance;
 /// <param name="Status">
 /// The link's status at audit time: <see cref="CitationStatus.InvalidMarker"/>
 /// for a marker that pointed at no source, <see cref="CitationStatus.ChangedSinceAnswer"/>
-/// when the chunk is gone or its text hash differs from the pinned one,
+/// when the chunk is gone, belongs to another tenant, or its text hash or document
+/// version differs from the pinned one,
 /// otherwise the status recorded with the citation (<see cref="CitationStatus.Unverified"/>
 /// unless a verifier ran). See <see cref="CitationEvidence.Check"/>.
 /// </param>
 /// <param name="PinnedContentSha256">The chunk-text SHA-256 recorded with the answer; null for an unpinned (first-edition) citation.</param>
 /// <param name="CurrentContentSha256">SHA-256 of the chunk text the store holds now; null when the chunk is gone or the marker was invalid.</param>
+/// <param name="PinnedDocumentVersion">The document version recorded with the citation; null for an unstamped row.</param>
+/// <param name="CurrentDocumentVersion">The document version of the chunk the store holds now; null when the chunk is gone or unstamped.</param>
+/// <param name="PinnedIndexGeneration">The generation the cited row was read from when the answer was produced.</param>
+/// <param name="CurrentIndexGeneration">The generation stamped on the chunk the store holds now.</param>
 public sealed record ChainStep(
     int CitationN,
     string ChunkId,
@@ -50,7 +55,23 @@ public sealed record ChainStep(
     bool SignatureValid,
     CitationStatus Status = CitationStatus.Unverified,
     string? PinnedContentSha256 = null,
-    string? CurrentContentSha256 = null);
+    string? CurrentContentSha256 = null,
+    string? PinnedDocumentVersion = null,
+    string? CurrentDocumentVersion = null,
+    string? PinnedIndexGeneration = null,
+    string? CurrentIndexGeneration = null)
+{
+    /// <summary>
+    /// True when both generations are known and differ: the cited version was re-embedded
+    /// into another generation since the answer. That alone does not change the evidence,
+    /// so it does not change <see cref="Status"/> or <see cref="SignatureValid"/>; it is
+    /// reported so an auditor can tell which index served the answer.
+    /// </summary>
+    public bool GenerationChanged =>
+        PinnedIndexGeneration is not null
+        && CurrentIndexGeneration is not null
+        && !string.Equals(PinnedIndexGeneration, CurrentIndexGeneration, StringComparison.Ordinal);
+}
 
 /// <summary>
 /// The full, court-acceptable trace for one historical answer: the query id, the
@@ -78,7 +99,13 @@ public sealed record AuditTrace(
 /// written by <see cref="CitationPipeline.ExtractCitations"/>), the auditor also
 /// compares it with the current chunk and reports
 /// <see cref="CitationStatus.ChangedSinceAnswer"/> (with both hashes, and
-/// <c>SignatureValid = false</c>) when they differ. Invalid markers are traced
+/// <c>SignatureValid = false</c>) when they differ. It compares the document
+/// version too (an ACL-only change republishes the same text as a new version),
+/// and reports the generation the answer read next to the current one
+/// (<see cref="ChainStep.GenerationChanged"/>) without treating a re-embedding of the
+/// same version as changed evidence. The chunk lookup is by id only, so a row of
+/// another tenant under the cited id is traced as gone: its text, signature and
+/// stamps are never shown. Invalid markers are traced
 /// as <see cref="CitationStatus.InvalidMarker"/> without a lookup. The audit
 /// store holds the hash, not the text the answer saw; a trace cannot show that
 /// text once the chunk was re-ingested.
@@ -146,10 +173,20 @@ public sealed class CitationAuditor
                 ProvenanceSignature: string.Empty,
                 SignatureValid: false,
                 Status: CitationStatus.InvalidMarker,
-                PinnedContentSha256: citation.ContentSha256);
+                PinnedContentSha256: citation.ContentSha256,
+                PinnedDocumentVersion: citation.DocumentVersion,
+                PinnedIndexGeneration: citation.IndexGeneration);
         }
 
         var chunk = await _chunks.GetByIdAsync(citation.ChunkId, cancellationToken).ConfigureAwait(false);
+        if (chunk is not null
+            && citation.TenantId is { } tenant
+            && !string.Equals(chunk.Metadata.TenantId, tenant, StringComparison.Ordinal))
+        {
+            // Another tenant owns a row under the same positional id. It is not the
+            // evidence the answer saw, and it must not be disclosed: treat it as gone.
+            chunk = null;
+        }
         if (chunk is null)
         {
             // The cited chunk is gone (erased, or never existed). Record the gap
@@ -164,7 +201,9 @@ public sealed class CitationAuditor
                 ProvenanceSignature: string.Empty,
                 SignatureValid: false,
                 Status: CitationStatus.ChangedSinceAnswer,
-                PinnedContentSha256: citation.ContentSha256);
+                PinnedContentSha256: citation.ContentSha256,
+                PinnedDocumentVersion: citation.DocumentVersion,
+                PinnedIndexGeneration: citation.IndexGeneration);
         }
 
         // Prefer the canonical document record for the modified-at / source uri,
@@ -199,7 +238,11 @@ public sealed class CitationAuditor
             SignatureValid: valid,
             Status: status,
             PinnedContentSha256: citation.ContentSha256,
-            CurrentContentSha256: CitationEvidence.Sha256(chunk.Text));
+            CurrentContentSha256: CitationEvidence.Sha256(chunk.Text),
+            PinnedDocumentVersion: citation.DocumentVersion,
+            CurrentDocumentVersion: chunk.Metadata.DocumentVersion,
+            PinnedIndexGeneration: citation.IndexGeneration,
+            CurrentIndexGeneration: chunk.Metadata.IndexGeneration);
     }
 
     private static bool CryptographicEquals(string a, string b) =>
