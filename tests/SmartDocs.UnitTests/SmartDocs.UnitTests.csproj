@@ -21,12 +21,14 @@
     <ProjectReference Include="..\..\samples\AuthorizationBoundaries\AuthorizationBoundaries.csproj" />
     <ProjectReference Include="..\..\samples\ContextualRetrievalDemo\ContextualRetrievalDemo.csproj" />
     <ProjectReference Include="..\..\samples\HelloWorldRag\HelloWorldRag.csproj" />
+    <ProjectReference Include="..\..\samples\HumanInTheLoopApproval\HumanInTheLoopApproval.csproj" />
     <ProjectReference Include="..\..\samples\MeaiEvaluation\MeaiEvaluation.csproj" />
     <ProjectReference Include="..\..\samples\MeasuredBaseline\MeasuredBaseline.csproj" />
     <ProjectReference Include="..\..\samples\MultiAgentOrchestration\MultiAgentOrchestration.csproj" />
     <ProjectReference Include="..\..\samples\ReliableIngestion\ReliableIngestion.csproj" />
     <ProjectReference Include="..\..\samples\SafetyEval\SafetyEval.csproj" />
     <ProjectReference Include="..\..\samples\SkToMafMigration\SkToMafMigration.csproj" />
+    <ProjectReference Include="..\..\samples\TrustByDesign\TrustByDesign.csproj" />
     <ProjectReference Include="..\..\samples\VectorDbComparison\VectorDbComparison.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Agents\SmartDocs.Agents.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Core\SmartDocs.Core.csproj" />
