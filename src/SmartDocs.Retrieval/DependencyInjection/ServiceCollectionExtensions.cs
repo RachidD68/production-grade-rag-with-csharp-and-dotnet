@@ -7,7 +7,9 @@ using Npgsql;
 using Qdrant.Client;
 using Qdrant.Client.Grpc;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Generations;
+using SmartDocs.Retrieval.Authorization;
 using SmartDocs.Retrieval.Decorators;
 using SmartDocs.Retrieval.Generations;
 using SmartDocs.Retrieval.Hybrid;
@@ -223,6 +225,14 @@ public static class ServiceCollectionExtensions
     /// <c>AddSmartDocs…VectorStore</c> registrations — this adds the hybrid
     /// <see cref="IRetriever"/>, it does not replace any <see cref="IVectorStore"/>.
     /// </summary>
+    /// <remarks>
+    /// Each hybrid retriever queries its own index, so it is registered through
+    /// <see cref="AuthorizedRetrievalRegistration.AddSmartDocsAuthorizingRetriever"/>:
+    /// it receives the <see cref="IRetrievalContextAccessor"/> (the context's base filter
+    /// and pinned physical index enter the native query) and its output is wrapped in
+    /// <see cref="AuthorizingRetriever"/>. The container must therefore also supply an
+    /// <see cref="IDisclosureGuard"/>; without one the retriever does not resolve.
+    /// </remarks>
     /// <param name="services">The DI container being built.</param>
     /// <param name="backend">One of <c>postgres</c>, <c>qdrant</c>, or <c>azure</c> (case-insensitive).</param>
     /// <param name="options">The backend connection configuration. Exactly one backend's fields are read.</param>
@@ -243,22 +253,26 @@ public static class ServiceCollectionExtensions
                 var connectionString = options.PostgresConnectionString
                     ?? throw new InvalidOperationException(
                         "Hybrid backend 'postgres' requires HybridRetrieverOptions.PostgresConnectionString.");
-                services.AddSingleton<IRetriever>(sp =>
+                services.AddSmartDocsAuthorizingRetriever((sp, accessor) =>
                     new PostgresHybridRetriever(
                         sp.GetRequiredService<IEmbeddingService>(),
                         connectionString,
-                        options.PostgresOptions));
+                        options.PostgresOptions,
+                        accessor));
                 break;
 
             case "qdrant":
-                services.AddSingleton<IRetriever>(sp =>
+                var collectionName = options.QdrantCollectionName
+                    ?? throw new InvalidOperationException(
+                        "Hybrid backend 'qdrant' requires HybridRetrieverOptions.QdrantCollectionName.");
+                services.AddSmartDocsAuthorizingRetriever((sp, accessor) =>
                     new QdrantHybridRetriever(
                         new QdrantClient(options.QdrantHost, options.QdrantPort),
                         sp.GetRequiredService<IEmbeddingService>(),
-                        options.QdrantCollectionName ?? throw new InvalidOperationException(
-                            "Hybrid backend 'qdrant' requires HybridRetrieverOptions.QdrantCollectionName."),
+                        collectionName,
                         options.QdrantDenseVectorName,
-                        options.QdrantSparseVectorName));
+                        options.QdrantSparseVectorName,
+                        accessor));
                 break;
 
             case "azure":
@@ -270,19 +284,21 @@ public static class ServiceCollectionExtensions
                         "Hybrid backend 'azure' requires HybridRetrieverOptions.AzureIndexName.");
                 if (options.AzureTokenCredential is { } tokenCredential)
                 {
-                    services.AddSingleton<IRetriever>(sp =>
+                    services.AddSmartDocsAuthorizingRetriever((sp, accessor) =>
                         new AzureAiSearchHybridRetriever(
                             endpoint, indexName, tokenCredential,
                             sp.GetRequiredService<IEmbeddingService>(),
-                            semanticConfigurationName: options.AzureSemanticConfigurationName));
+                            semanticConfigurationName: options.AzureSemanticConfigurationName,
+                            contextAccessor: accessor));
                 }
                 else if (options.AzureKeyCredential is { } keyCredential)
                 {
-                    services.AddSingleton<IRetriever>(sp =>
+                    services.AddSmartDocsAuthorizingRetriever((sp, accessor) =>
                         new AzureAiSearchHybridRetriever(
                             endpoint, indexName, keyCredential,
                             sp.GetRequiredService<IEmbeddingService>(),
-                            semanticConfigurationName: options.AzureSemanticConfigurationName));
+                            semanticConfigurationName: options.AzureSemanticConfigurationName,
+                            contextAccessor: accessor));
                 }
                 else
                 {

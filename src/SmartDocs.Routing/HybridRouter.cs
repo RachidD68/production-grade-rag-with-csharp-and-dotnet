@@ -1,6 +1,8 @@
 using System.Text.RegularExpressions;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
+using SmartDocs.Retrieval.Authorization;
 
 namespace SmartDocs.Routing;
 
@@ -80,6 +82,15 @@ public sealed partial class KeywordRouteClassifier : IRouteClassifier
 /// router: it makes the structural-vs-vector choice explicit instead of always
 /// trying one then the other.
 /// </summary>
+/// <remarks>
+/// <b>Authorization.</b> The structural and fused legs usually query an index of their
+/// own (a document tree, a native hybrid), so in a multi-tenant host use the
+/// constructor that takes an <see cref="IRetrievalContextAccessor"/> and an
+/// <see cref="IDisclosureGuard"/>: both legs are then wrapped in
+/// <see cref="AuthorizingRetriever"/> (boundary <see cref="DisclosureBoundary.VectorSearch"/>),
+/// unless they already are one. The vector leg is left as given, because it reads
+/// through the authorized reader store and its hits have already crossed that check.
+/// </remarks>
 public sealed class HybridRouter : IRetriever
 {
     private readonly IRouteClassifier _classifier;
@@ -108,6 +119,26 @@ public sealed class HybridRouter : IRetriever
         _fused = fused;
     }
 
+    /// <summary>
+    /// Create a router whose structural and fused legs cross the retriever-exit check.
+    /// </summary>
+    /// <param name="classifier">Decides the route for each query.</param>
+    /// <param name="structural">Retriever for identifier queries; wrapped in <see cref="AuthorizingRetriever"/>.</param>
+    /// <param name="vector">Retriever for semantic queries, reading through the authorized store; not wrapped.</param>
+    /// <param name="fused">Retriever for mixed queries; wrapped in <see cref="AuthorizingRetriever"/>.</param>
+    /// <param name="accessor">The ambient retrieval-context accessor.</param>
+    /// <param name="guard">The disclosure guard.</param>
+    public HybridRouter(
+        IRouteClassifier classifier,
+        IRetriever structural,
+        IRetriever vector,
+        IRetriever fused,
+        IRetrievalContextAccessor accessor,
+        IDisclosureGuard guard)
+        : this(classifier, Authorize(structural, accessor, guard), vector, Authorize(fused, accessor, guard))
+    {
+    }
+
     /// <inheritdoc />
     public string Strategy => "hybrid";
 
@@ -128,5 +159,11 @@ public sealed class HybridRouter : IRetriever
             "both" => await _fused.RetrieveAsync(query, topK, cancellationToken).ConfigureAwait(false),
             _ => await _vector.RetrieveAsync(query, topK, cancellationToken).ConfigureAwait(false),
         };
+    }
+
+    private static IRetriever Authorize(IRetriever retriever, IRetrievalContextAccessor accessor, IDisclosureGuard guard)
+    {
+        ArgumentNullException.ThrowIfNull(retriever);
+        return retriever as AuthorizingRetriever ?? new AuthorizingRetriever(retriever, accessor, guard);
     }
 }
