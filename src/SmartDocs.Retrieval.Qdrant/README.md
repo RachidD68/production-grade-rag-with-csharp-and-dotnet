@@ -8,6 +8,11 @@ Provides `QdrantVectorStore`, an `IVectorStore` implementation over the official
 Install this package to retrieve from Qdrant; it brings the `SmartDocs.Retrieval`
 engine with it.
 
+For index generations it also surfaces `QdrantAliasGenerationPointer` (the active
+generation is a Qdrant collection alias), `QdrantGenerationIndexProvisioner` (one
+collection per generation, with `tenant_id` and `access_group` payload indexes) and
+the `AddSmartDocsQdrantGenerations` DI helper.
+
 ## Install
 
 ```bash

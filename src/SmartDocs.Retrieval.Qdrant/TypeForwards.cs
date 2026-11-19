@@ -1,4 +1,6 @@
 using System.Runtime.CompilerServices;
+using SmartDocs.Retrieval.DependencyInjection;
+using SmartDocs.Retrieval.Generations;
 using SmartDocs.Retrieval.VectorStores;
 
 // Surface the Qdrant adapter through this Qdrant-scoped package while the type
@@ -8,3 +10,9 @@ using SmartDocs.Retrieval.VectorStores;
 // forward gives consumers of SmartDocs.Retrieval.Qdrant a real, resolvable
 // QdrantVectorStore type and a genuine dependency edge onto the umbrella.
 [assembly: TypeForwardedTo(typeof(QdrantVectorStore))]
+
+// Index generations over Qdrant (alias pointer, per-generation collections and
+// their DI helper) live in the umbrella for the same reason.
+[assembly: TypeForwardedTo(typeof(QdrantAliasGenerationPointer))]
+[assembly: TypeForwardedTo(typeof(QdrantGenerationIndexProvisioner))]
+[assembly: TypeForwardedTo(typeof(QdrantGenerationRegistration))]
