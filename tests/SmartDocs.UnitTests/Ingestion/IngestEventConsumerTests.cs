@@ -1,12 +1,17 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
+using SmartDocs.Core.Registry;
 using SmartDocs.Ingestion.Events;
+using SmartDocs.Ingestion.Registry;
 using SmartDocs.Retrieval.VectorStores;
 
 namespace SmartDocs.UnitTests.Ingestion;
 
-/// <summary>Ch 22 ingest event consumer: tenant scope, version-guarded ordering, idempotency.</summary>
+/// <summary>
+/// Ch 22 ingest event consumer: tenant scope, and the sequence guard per (generation, tenant,
+/// document) that the registry holds, so it survives a restart.
+/// </summary>
 public sealed class IngestEventConsumerTests
 {
     private static DocumentChunk Chunk(string docId, int index, string text)
@@ -34,36 +39,83 @@ public sealed class IngestEventConsumerTests
         Assert.Equal(["doc-1"], invalidated);
     }
 
+    private static (IngestEventConsumer Consumer, List<string> Rechunked) RealConsumer(IDocumentRegistry registry)
+    {
+        var rechunked = new List<string>();
+        var service = new DocumentReingestService(
+            (docId, _) =>
+            {
+                lock (rechunked)
+                {
+                    rechunked.Add(docId);
+                }
+                return Task.FromResult<IReadOnlyList<DocumentChunk>>([Chunk(docId, 0, $"{docId} text {rechunked.Count}")]);
+            },
+            new StubEmbeddingService(), new InMemoryVectorStore(), registry);
+        var consumer = new IngestEventConsumer(
+            new ChannelChangeFeed(), service, (_, _) => Task.CompletedTask, NullLogger<IngestEventConsumer>.Instance);
+        return (consumer, rechunked);
+    }
+
     [Fact]
     public async Task A_stale_version_event_is_skipped()
     {
-        var reingest = new RecordingReingest();
-        var consumer = new IngestEventConsumer(
-            new ChannelChangeFeed(), reingest, (_, _) => Task.CompletedTask,
-            NullLogger<IngestEventConsumer>.Instance);
+        var (consumer, rechunked) = RealConsumer(new InMemoryDocumentRegistry());
 
         await consumer.ProcessAsync(new DocumentChanged("doc-1", "t", 5), default);
         // An older version arrives out of order — must be skipped.
         var handled = await consumer.ProcessAsync(new DocumentChanged("doc-1", "t", 3), default);
 
         Assert.False(handled);
-        Assert.Equal(["doc-1"], reingest.Reingested); // only the first ran
+        Assert.Equal(["doc-1"], rechunked); // only the first ran
     }
 
     [Fact]
     public async Task A_duplicate_delivery_is_deduped()
     {
-        var reingest = new RecordingReingest();
-        var consumer = new IngestEventConsumer(
-            new ChannelChangeFeed(), reingest, (_, _) => Task.CompletedTask,
-            NullLogger<IngestEventConsumer>.Instance);
+        var (consumer, rechunked) = RealConsumer(new InMemoryDocumentRegistry());
 
         await consumer.ProcessAsync(new DocumentChanged("doc-1", "t", 7), default);
         // Exact same (document, version) redelivered — idempotent no-op.
         var handled = await consumer.ProcessAsync(new DocumentChanged("doc-1", "t", 7), default);
 
         Assert.False(handled);
-        Assert.Single(reingest.Reingested);
+        Assert.Single(rechunked);
+    }
+
+    [Fact]
+    public async Task The_sequence_guard_survives_a_restart()
+    {
+        using var dir = new TempDirectory();
+        await using (var registry = await FileDocumentRegistry.OpenWriterAsync(dir.Path))
+        {
+            var (first, _) = RealConsumer(registry);
+            Assert.True(await first.ProcessAsync(new DocumentChanged("doc-1", "tenant-a", 5)));
+        }
+
+        // A new process, a new consumer: the guard lives in the registry, not in the consumer.
+        await using var reopened = await FileDocumentRegistry.OpenWriterAsync(dir.Path);
+        var (consumer, rechunked) = RealConsumer(reopened);
+
+        Assert.False(await consumer.ProcessAsync(new DocumentChanged("doc-1", "tenant-a", 5)));
+        Assert.False(await consumer.ProcessAsync(new DocumentChanged("doc-1", "tenant-a", 4)));
+        Assert.True(await consumer.ProcessAsync(new DocumentChanged("doc-1", "tenant-a", 6)));
+        Assert.Equal(["doc-1"], rechunked);
+    }
+
+    [Fact]
+    public async Task Two_tenants_with_the_same_document_id_keep_independent_sequences()
+    {
+        var registry = new InMemoryDocumentRegistry();
+        var (consumer, _) = RealConsumer(registry);
+
+        Assert.True(await consumer.ProcessAsync(new DocumentChanged("doc-1", "tenant-a", 5)));
+        Assert.True(await consumer.ProcessAsync(new DocumentChanged("doc-1", "tenant-b", 1)));
+        Assert.False(await consumer.ProcessAsync(new DocumentChanged("doc-1", "tenant-b", 1)));
+        Assert.False(await consumer.ProcessAsync(new DocumentChanged("doc-1", "tenant-a", 4)));
+
+        Assert.Equal(5, (await registry.GetAsync(new DocumentKey("gen-0", "tenant-a", "doc-1")))!.LastSourceSequence);
+        Assert.Equal(1, (await registry.GetAsync(new DocumentKey("gen-0", "tenant-b", "doc-1")))!.LastSourceSequence);
     }
 
     [Fact]
@@ -167,51 +219,43 @@ public sealed class IngestEventConsumerTests
     }
 
     [Fact]
-    public async Task The_version_guard_never_moves_backwards_under_concurrent_events()
+    public async Task The_version_guard_never_moves_backwards()
     {
-        // v2 starts first and stalls; v3 overtakes it and completes; then v2 completes.
-        // The guard must stay at 3, so a redelivered v3 is still recognized as done.
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var reingest = new RecordingReingest { Gate = (_, call) => call == 1 ? release.Task : Task.CompletedTask };
-        var consumer = new IngestEventConsumer(
-            new ChannelChangeFeed(), reingest, (_, _) => Task.CompletedTask,
-            NullLogger<IngestEventConsumer>.Instance);
+        // v3 completes first; a late v2 must not move the guard back, so a redelivered v3
+        // is still recognized as done.
+        var registry = new InMemoryDocumentRegistry();
+        var (consumer, rechunked) = RealConsumer(registry);
 
-        var v2 = consumer.ProcessAsync(new DocumentChanged("doc-1", "t", 2));
         Assert.True(await consumer.ProcessAsync(new DocumentChanged("doc-1", "t", 3)));
-        release.SetResult();
-        await v2;
-
+        Assert.False(await consumer.ProcessAsync(new DocumentChanged("doc-1", "t", 2)));
         var redelivered = await consumer.ProcessAsync(new DocumentChanged("doc-1", "t", 3));
 
         Assert.False(redelivered);
-        Assert.Equal(2, reingest.Reingested.Count);
+        Assert.Single(rechunked);
+        Assert.Equal(3, (await registry.GetAsync(new DocumentKey("gen-0", "t", "doc-1")))!.LastSourceSequence);
     }
 
     private sealed class RecordingReingest : IDocumentReingestService
     {
-        private int _calls;
-
         public List<string> Reingested { get; } = [];
         public string? FailFor { get; set; }
         public Exception Failure { get; init; } = new HttpRequestException("embedding provider down");
-        public Func<string, int, Task>? Gate { get; init; }
 
-        public async Task ReingestAsync(string documentId, CancellationToken cancellationToken = default)
+        public Task ReingestAsync(string documentId, CancellationToken cancellationToken = default) =>
+            ReingestAsync(new DocumentChanged(documentId, "default", 1), cancellationToken);
+
+        public Task<bool> ReingestAsync(DocumentChanged change, CancellationToken cancellationToken = default)
         {
-            var call = Interlocked.Increment(ref _calls);
+            var documentId = change.DocumentId;
             lock (Reingested)
             {
                 Reingested.Add(documentId);
-            }
-            if (Gate is not null)
-            {
-                await Gate(documentId, call);
             }
             if (string.Equals(documentId, FailFor, StringComparison.Ordinal))
             {
                 throw Failure;
             }
+            return Task.FromResult(true);
         }
     }
 

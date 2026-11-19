@@ -1,5 +1,7 @@
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
+using SmartDocs.Core.Registry;
+using SmartDocs.Ingestion.Publication;
 
 namespace SmartDocs.Ingestion.Events;
 
@@ -11,82 +13,117 @@ namespace SmartDocs.Ingestion.Events;
 public interface IDocumentReingestService
 {
     /// <summary>
-    /// Re-chunk, re-embed, and re-index <paramref name="documentId"/>, then remove the
-    /// document's previous chunks that the new version no longer produces.
+    /// Re-chunk, re-embed, and re-index <paramref name="documentId"/> in the default tenant
+    /// with the next local sequence, then remove the rows of the version it replaced.
     /// </summary>
     Task ReingestAsync(string documentId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Re-ingest the document named by <paramref name="change"/>, in its tenant, ordered by
+    /// its sequence (<see cref="DocumentChanged.Version"/>).
+    /// </summary>
+    /// <returns>
+    /// <see langword="false"/> when the event is stale or a duplicate: its sequence is not
+    /// above the one the registry recorded for (generation, tenant, document).
+    /// </returns>
+    Task<bool> ReingestAsync(DocumentChanged change, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Reference (not printed): settings of <see cref="DocumentReingestService"/>.</summary>
+public sealed record DocumentReingestOptions
+{
+    /// <summary>The generation the service writes into. Default <c>gen-0</c>.</summary>
+    public string IndexGeneration { get; init; } = "gen-0";
+
+    /// <summary>The tenant of <see cref="DocumentReingestService.ReingestAsync(string, CancellationToken)"/> calls. Default <c>default</c>.</summary>
+    public string DefaultTenantId { get; init; } = "default";
+
+    /// <summary>The parser identity recorded on each revision (part of its version).</summary>
+    public ParserIdentity Parser { get; init; } = new("rechunk", "1.0.0");
+
+    /// <summary>
+    /// The publication settings. The default collects superseded rows immediately after the
+    /// publish (grace period zero), which is the first-edition behavior; give a grace period to
+    /// keep the previous rows until the next re-ingest of the document collects them.
+    /// </summary>
+    public PublicationOptions Publication { get; init; } = new() { CollectGracePeriod = TimeSpan.Zero };
+
+    /// <summary>Told after every publish and unpublish (cache invalidation).</summary>
+    public IReadOnlyList<IPublicationObserver> Observers { get; init; } = [];
+
+    /// <summary>The clock for the grace period and the revision stamps; the system clock by default.</summary>
+    public TimeProvider? Time { get; init; }
 }
 
 /// <summary>
-/// What one <see cref="DocumentReingestService.ReingestDocumentAsync"/> call changed.
+/// What one <see cref="DocumentReingestService.ReingestDocumentAsync(string, CancellationToken)"/> call changed.
 /// </summary>
 /// <param name="DocumentId">The re-ingested document.</param>
-/// <param name="UpsertedChunkIds">The chunk ids written (the document's new chunk set).</param>
-/// <param name="DeletedChunkIds">The leftover ids from the previous version that were deleted.</param>
+/// <param name="UpsertedChunkIds">The chunk ids of the new version (the document's new chunk set).</param>
+/// <param name="DeletedChunkIds">The chunk ids of the previous version that the new version no longer produces.</param>
 /// <param name="ChangedTextChunkIds">
 /// Ids present before <em>and</em> after the re-ingest whose text cannot be shown to be
-/// unchanged: the stored <see cref="ChunkContentHash"/> differs, or no hash was recorded
-/// for the previous version. A positional id surviving a re-ingest keeps a citation
-/// <em>resolvable</em>; it does not prove the cited text is the same. Use this list to
-/// evict caches and flag citations that pinned these ids.
+/// unchanged: the manifest's content hash differs, or no hash was recorded for the previous
+/// version. A positional id surviving a re-ingest keeps a citation <em>resolvable</em>; it
+/// does not prove the cited text is the same. Use this list to evict caches and flag
+/// citations that pinned these ids.
 /// </param>
 /// <param name="PriorVersionKnown">
-/// <see langword="false"/> when the registry had no record of the document (first
-/// ingest, or a non-durable registry after a restart). In that case leftovers from an
-/// earlier version, if any, could not be identified and were not deleted.
+/// <see langword="false"/> when the registry is volatile and had no record of the document
+/// (first ingest, or an in-memory registry after a restart). In that case leftovers from an
+/// earlier version, if any, could not be identified and were not deleted. Always
+/// <see langword="true"/> with a durable registry.
 /// </param>
 public sealed record ReingestOutcome(
     string DocumentId,
     IReadOnlyList<string> UpsertedChunkIds,
     IReadOnlyList<string> DeletedChunkIds,
     IReadOnlyList<string> ChangedTextChunkIds,
-    bool PriorVersionKnown);
+    bool PriorVersionKnown)
+{
+    /// <summary>True when nothing was written: the same content, parser and ACL stamps as the published version.</summary>
+    public bool Unchanged { get; init; }
+
+    /// <summary>The version readers see after the call; <see langword="null"/> after a delete.</summary>
+    public string? PublishedVersion { get; init; }
+}
 
 /// <summary>
-/// Re-ingest implementation that <strong>prepares the new version before touching the
-/// old one</strong> (Ch 22 §6 #1). Re-chunking shifts boundaries — the new chunk count
-/// and offsets differ from the old ones — so a per-chunk-id upsert alone would leave
-/// <em>orphan chunks</em>: stale slices of the previous version that no new chunk
-/// overwrites and that keep getting retrieved. The service therefore diffs the new
-/// chunk set against the document's previously indexed set and deletes the leftovers.
-///
-/// <para>
-/// The order is: re-chunk → embed every chunk (one batched call through
-/// <see cref="IEmbeddingService.EmbedAsync(IAsyncEnumerable{DocumentChunk}, CancellationToken)"/>)
-/// → upsert the new rows → delete only the previous ids the new version no longer
-/// produces → record the new set in the <see cref="IIndexedChunkRegistry"/>. A failure or
-/// cancellation before the upsert leaves the previous version fully searchable. A
-/// failure after the upsert leaves the new rows plus some leftovers; the registry still
-/// lists the leftovers, so the next re-ingest of the document removes them.
-/// </para>
-///
-/// <para>
-/// Not atomic for readers: between the upsert and the leftover delete a query can see
-/// the new chunks alongside old trailing chunks. Hiding that window needs a
-/// version/generation marker filtered at read time, which this service does not add.
-/// </para>
-///
-/// <para>
-/// Work is serialized per document inside this instance (an in-process async lock), so
-/// concurrent calls for one document cannot interleave and the last one to run reads the
-/// newest source. Calls for different documents run in parallel. The lock does not span
-/// processes or service instances: two instances writing the same index (for example two
-/// consumer replicas) can still interleave.
-/// </para>
-///
-/// <para>
-/// Chunk ids are the positional <c>{DocumentId}#{ChunkIndex}</c> form. They keep a citation
-/// resolvable when a slot survives, but the text under a surviving id can change; the
-/// registry records a <see cref="ChunkContentHash"/> per id and
-/// <see cref="ReingestOutcome.ChangedTextChunkIds"/> reports the ids whose text changed.
-/// </para>
+/// Re-ingest implementation over <see cref="DocumentPublicationService"/>: prepare, validate,
+/// publish, collect (Ch5, Ch22 §6 #1). Re-chunking shifts boundaries, so a per-chunk-id upsert
+/// alone would leave <em>orphan chunks</em>; here the new version is written beside the old
+/// one under new storage keys, the registry switches the published version in one
+/// compare-and-swap, and the old version's rows are collected by storage key.
 /// </summary>
+/// <remarks>
+/// <para>
+/// The order is: read the registry (a stale sequence stops here) → re-chunk → stamp and embed
+/// every chunk in one batched call → upsert the new rows → record, validate and publish → delete
+/// the superseded rows. A failure or cancellation before the publish leaves the previous version
+/// published and searchable; the prepared rows are invisible to readers (the disclosure guard
+/// drops a hit whose version is not the published one) and are collected later.
+/// </para>
+/// <para>
+/// The registry is the record of what was indexed, with a content hash per chunk. A durable
+/// registry (<c>FileDocumentRegistry</c>) survives a restart, so the first re-ingest after a
+/// restart still finds and deletes the previous rows. The default
+/// <see cref="InMemoryDocumentRegistry"/> does not; seed it with <see cref="RegisterExistingAsync"/>.
+/// </para>
+/// <para>
+/// Work is serialized per (tenant, document) inside this instance, so concurrent calls for one
+/// document cannot interleave and the last one to run reads the newest source. Across
+/// processes the registry's compare-and-swap decides: a stale writer is refused.
+/// </para>
+/// </remarks>
 public sealed class DocumentReingestService : IDocumentReingestService
 {
+    private const string UnknownHash = "";
+
     private readonly Func<string, CancellationToken, Task<IReadOnlyList<DocumentChunk>>> _rechunk;
-    private readonly IEmbeddingService _embedder;
-    private readonly IVectorStore _store;
-    private readonly IIndexedChunkRegistry _registry;
+    private readonly IDocumentRegistry _registry;
+    private readonly DocumentReingestOptions _options;
+    private readonly DocumentPublicationService _publication;
+    private readonly TimeProvider _time;
     private readonly KeyedAsyncLock _locks = new();
 
     /// <summary>
@@ -99,124 +136,248 @@ public sealed class DocumentReingestService : IDocumentReingestService
     /// path (<c>SmartDocs.Ingestion.Chunking.IChunker</c>).
     /// </param>
     /// <param name="embedder">The current embedding service.</param>
-    /// <param name="store">The vector store to upsert into and delete from.</param>
+    /// <param name="store">The vector store of the generation to upsert into and delete from.</param>
     /// <param name="registry">
-    /// Where the per-document set of indexed chunk ids (and their content hashes) is kept.
-    /// Defaults to a new <see cref="InMemoryIndexedChunkRegistry"/>, which is
-    /// <strong>not durable</strong>: see <see cref="IIndexedChunkRegistry"/> for what
-    /// happens after a restart.
+    /// The document registry. Defaults to a new <see cref="InMemoryDocumentRegistry"/>, which is
+    /// <strong>not durable</strong>: after a restart the first re-ingest of a document cannot see
+    /// its previous rows. Pass a <c>FileDocumentRegistry</c> to keep them across restarts.
     /// </param>
+    /// <param name="options">Generation, default tenant, parser identity and publication settings.</param>
     public DocumentReingestService(
         Func<string, CancellationToken, Task<IReadOnlyList<DocumentChunk>>> rechunk,
         IEmbeddingService embedder,
         IVectorStore store,
-        IIndexedChunkRegistry? registry = null)
+        IDocumentRegistry? registry = null,
+        DocumentReingestOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(rechunk);
         ArgumentNullException.ThrowIfNull(embedder);
         ArgumentNullException.ThrowIfNull(store);
         _rechunk = rechunk;
-        _embedder = embedder;
-        _store = store;
-        _registry = registry ?? new InMemoryIndexedChunkRegistry();
+        _options = options ?? new DocumentReingestOptions();
+        ArgumentException.ThrowIfNullOrWhiteSpace(_options.DefaultTenantId, nameof(options));
+        _time = _options.Time ?? TimeProvider.System;
+        _registry = registry ?? new InMemoryDocumentRegistry(_time);
+        _publication = new DocumentPublicationService(
+            embedder, store, _registry, _options.IndexGeneration, _options.Publication, _options.Observers, _time);
     }
 
+    /// <summary>The registry the service records into.</summary>
+    public IDocumentRegistry Registry => _registry;
+
+    /// <summary>The publication lifecycle the service runs.</summary>
+    public DocumentPublicationService Publication => _publication;
+
     /// <summary>
-    /// Seed the registry with the chunk ids already in the store for a document, so the
-    /// first re-ingest knows which ids to diff against. Use it at startup when the index
-    /// was built before this service was in the loop, or when the registry is not
-    /// durable. The seeded entries carry no content hash, so the next re-ingest reports
-    /// every surviving id in <see cref="ReingestOutcome.ChangedTextChunkIds"/>.
+    /// Seed the registry with the chunk ids already in the store for a document of the default
+    /// tenant, so the first re-ingest knows which rows to delete. Use it at startup when the
+    /// index was built before this service was in the loop, or when the registry is not
+    /// durable. The ids are recorded as a published revision of <em>unstamped</em> rows with no
+    /// content hash, so the next re-ingest deletes them and reports every surviving id in
+    /// <see cref="ReingestOutcome.ChangedTextChunkIds"/>.
     /// </summary>
     public async Task RegisterExistingAsync(
         string documentId, IEnumerable<string> chunkIds, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(documentId);
         ArgumentNullException.ThrowIfNull(chunkIds);
-        IndexedChunkEntry[] entries = [.. chunkIds.Distinct(StringComparer.Ordinal).Select(id => new IndexedChunkEntry(id, null))];
+        string[] ids = [.. chunkIds.Distinct(StringComparer.Ordinal)];
+        var key = _publication.KeyOf(_options.DefaultTenantId, documentId);
 
-        using (await _locks.AcquireAsync(documentId, cancellationToken).ConfigureAwait(false))
+        using (await _locks.AcquireAsync(LockKey(key), cancellationToken).ConfigureAwait(false))
         {
-            await _registry.SetAsync(documentId, entries, cancellationToken).ConfigureAwait(false);
+            var record = await _registry.GetAsync(key, cancellationToken).ConfigureAwait(false);
+            var parser = new ParserIdentity("registered-existing", "1.0.0");
+            var sha = ContentHash.Sha256Hex(string.Join('\n', ids));
+            var revision = new DocumentRevision(
+                key.TenantId, documentId, (record?.LastSourceSequence ?? 0) + 1,
+                RevisionFingerprint.VersionOf(sha, parser, key.TenantId, null, string.Empty),
+                sha, $"registered:{documentId}", parser, null, string.Empty, _time.GetUtcNow());
+            var entry = new RevisionEntry(
+                revision,
+                PublicationState.Prepared,
+                [.. ids.Select(id => new ChunkManifestEntry(id, StorageKey.Unstamped(id), UnknownHash, new EvidenceLocator(0, 0)))],
+                _time.GetUtcNow());
+
+            var prepared = Require(await _registry.RecordPreparedAsync(key, entry, record?.Revision ?? 0, cancellationToken).ConfigureAwait(false));
+            var validated = Require(await _registry.SetStateAsync(key, revision.Version, PublicationState.Validated, prepared.Revision, null, cancellationToken).ConfigureAwait(false));
+            Require(await _registry.PublishAsync(key, revision.Version, validated.Revision, cancellationToken).ConfigureAwait(false));
         }
+
+        static RegistryWriteResult Require(RegistryWriteResult result) =>
+            result.Succeeded ? result : throw new InvalidOperationException($"Seeding the registry was refused: {result.Conflict}.");
     }
 
     /// <inheritdoc />
     public Task ReingestAsync(string documentId, CancellationToken cancellationToken = default) =>
         ReingestDocumentAsync(documentId, cancellationToken);
 
+    /// <inheritdoc />
+    public async Task<bool> ReingestAsync(DocumentChanged change, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await ReingestDocumentAsync(change, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (StaleRevisionException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
-    /// Re-ingest <paramref name="documentId"/> (see the class remarks for the order and
-    /// failure behavior) and report what changed.
+    /// Re-ingest <paramref name="documentId"/> in the default tenant with the next local
+    /// sequence (the registry's last sequence plus one), and report what changed.
     /// </summary>
     /// <exception cref="InvalidOperationException">
-    /// The re-chunk returned duplicate ids or chunks of another document, or the embedder
-    /// returned a different chunk set than it was given. Raised before anything is written.
+    /// The re-chunk returned duplicate ids or chunks of another document (raised before anything
+    /// is written), the embedder returned a different chunk set, or validation rejected the revision.
     /// </exception>
     public async Task<ReingestOutcome> ReingestDocumentAsync(
         string documentId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(documentId);
-
-        using (await _locks.AcquireAsync(documentId, cancellationToken).ConfigureAwait(false))
+        var key = _publication.KeyOf(_options.DefaultTenantId, documentId);
+        using (await _locks.AcquireAsync(LockKey(key), cancellationToken).ConfigureAwait(false))
         {
-            // 1. Re-chunk the current document. Boundaries can shift, so the new set may
-            //    have a different count than what is in the index today.
-            var newChunks = await _rechunk(documentId, cancellationToken).ConfigureAwait(false);
-            ValidateChunks(documentId, newChunks);
-
-            // 2. Embed the whole new version before writing anything. One batched call;
-            //    a failure or cancellation here leaves the previous version untouched.
-            var embedded = await EmbedAllAsync(newChunks, cancellationToken).ConfigureAwait(false);
-
-            var prior = await _registry.GetAsync(documentId, cancellationToken).ConfigureAwait(false);
-            var priorById = prior
-                .GroupBy(e => e.ChunkId, StringComparer.Ordinal)
-                .ToDictionary(g => g.Key, g => g.First().ContentSha256, StringComparer.Ordinal);
-            var next = newChunks.Select(c => new IndexedChunkEntry(c.ChunkId, ChunkContentHash.Compute(c.Text))).ToArray();
-            var keep = next.Select(e => e.ChunkId).ToHashSet(StringComparer.Ordinal);
-            var leftovers = priorById.Keys.Where(id => !keep.Contains(id)).Order(StringComparer.Ordinal).ToArray();
-            var changedText = next
-                .Where(e => priorById.TryGetValue(e.ChunkId, out var oldHash)
-                            && !string.Equals(oldHash, e.ContentSha256, StringComparison.Ordinal))
-                .Select(e => e.ChunkId)
-                .ToArray();
-
-            if (embedded.Count > 0)
-            {
-                // 3. Record intent first: a superset of every id that may be in the store
-                //    once the upsert starts. If anything after this point fails, the next
-                //    run still knows every id to diff against, so no id becomes an
-                //    untracked orphan. Ids being overwritten get a null hash ("unknown")
-                //    because the store may hold either version until the upsert lands.
-                var pending = next
-                    .Select(e => priorById.ContainsKey(e.ChunkId) ? e with { ContentSha256 = null } : e)
-                    .Concat(leftovers.Select(id => new IndexedChunkEntry(id, priorById[id])))
-                    .ToArray();
-                await _registry.SetAsync(documentId, pending, cancellationToken).ConfigureAwait(false);
-
-                // 4. Publish the new version.
-                await _store.UpsertAsync(embedded, cancellationToken).ConfigureAwait(false);
-            }
-
-            // 5. Remove only what the new version no longer produces. For a deleted
-            //    document (no new chunks) that is every previously indexed id.
-            if (leftovers.Length > 0)
-            {
-                await _store.DeleteAsync(leftovers, cancellationToken).ConfigureAwait(false);
-            }
-
-            // 6. The store now holds exactly the new set.
-            await _registry.SetAsync(documentId, next, cancellationToken).ConfigureAwait(false);
-
-            return new ReingestOutcome(
-                documentId,
-                [.. keep.Order(StringComparer.Ordinal)],
-                leftovers,
-                changedText,
-                PriorVersionKnown: prior.Count > 0);
+            var record = await _registry.GetAsync(key, cancellationToken).ConfigureAwait(false);
+            return await RunAsync(key, (record?.LastSourceSequence ?? 0) + 1, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// Re-ingest the document of <paramref name="change"/>: the tenant and the source sequence
+    /// come from the event.
+    /// </summary>
+    /// <exception cref="StaleRevisionException">The event's sequence is not above the registry's.</exception>
+    /// <exception cref="InvalidOperationException">As for <see cref="ReingestDocumentAsync(string, CancellationToken)"/>.</exception>
+    public async Task<ReingestOutcome> ReingestDocumentAsync(
+        DocumentChanged change, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        ArgumentException.ThrowIfNullOrWhiteSpace(change.DocumentId, nameof(change));
+        ArgumentException.ThrowIfNullOrWhiteSpace(change.TenantId, nameof(change));
+        var key = _publication.KeyOf(change.TenantId, change.DocumentId);
+        using (await _locks.AcquireAsync(LockKey(key), cancellationToken).ConfigureAwait(false))
+        {
+            return await RunAsync(key, change.Version, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<ReingestOutcome> RunAsync(DocumentKey key, long sequence, CancellationToken cancellationToken)
+    {
+        // 1. The cheap guard first: a stale or duplicate event re-chunks nothing. The
+        //    registry's compare-and-swap repeats the check atomically at record time.
+        var record = await _registry.GetAsync(key, cancellationToken).ConfigureAwait(false);
+        var pending = record is not null && HasPendingRevision(record, sequence);
+        if (record is not null && sequence <= record.LastSourceSequence && !pending)
+        {
+            throw new StaleRevisionException(key, sequence, record.LastSourceSequence);
+        }
+        var priorKnown = _registry.Durability == RegistryDurability.Durable || record is not null;
+        var prior = record?.Revisions.FirstOrDefault(r => r.State == PublicationState.Published);
+        var priorHashes = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var chunk in prior?.Chunks ?? [])
+        {
+            priorHashes.TryAdd(chunk.ChunkId, chunk.ContentSha256);
+        }
+
+        // 2. Re-chunk the current document. Boundaries can shift, so the new set may have a
+        //    different count than what is indexed today.
+        var chunks = await _rechunk(key.DocumentId, cancellationToken).ConfigureAwait(false);
+        ValidateChunks(key.DocumentId, chunks);
+
+        if (chunks.Count == 0)
+        {
+            // A delete: record the sequence, tombstone, collect every row.
+            if (!pending)
+            {
+                await _publication.AcknowledgeAsync(key, sequence, cancellationToken).ConfigureAwait(false);
+            }
+            var unpublished = await _publication.UnpublishAsync(key, cancellationToken).ConfigureAwait(false);
+            await _publication.CollectAsync(key, cancellationToken).ConfigureAwait(false);
+            return new ReingestOutcome(key.DocumentId, [], [.. priorHashes.Keys.Order(StringComparer.Ordinal)], [], priorKnown)
+            {
+                Unchanged = unpublished.Unchanged,
+            };
+        }
+
+        // 3. Prepare (stamp, embed in one batch, upsert beside the published rows), validate,
+        //    publish (one registry CAS), then delete the superseded rows.
+        var revision = RevisionOf(key, sequence, chunks);
+        var prepared = await _publication.PrepareAsync(revision, chunks, cancellationToken).ConfigureAwait(false);
+        string[] upserted = [.. chunks.Select(c => c.ChunkId).Order(StringComparer.Ordinal)];
+        if (prepared.IsNoOp)
+        {
+            return new ReingestOutcome(key.DocumentId, upserted, [], [], priorKnown)
+            {
+                Unchanged = true,
+                PublishedVersion = revision.Version,
+            };
+        }
+
+        var report = await _publication.ValidateAsync(prepared, cancellationToken).ConfigureAwait(false);
+        if (!report.IsValid)
+        {
+            await _publication.CollectAsync(key, cancellationToken).ConfigureAwait(false);
+            throw new InvalidOperationException(
+                $"Revision {revision.Version} of '{key.TenantId}/{key.DocumentId}' was rejected: {string.Join("; ", report.Problems)}");
+        }
+        var published = await _publication.PublishAsync(prepared, cancellationToken).ConfigureAwait(false);
+        await _publication.CollectAsync(key, cancellationToken).ConfigureAwait(false);
+
+        var keep = upserted.ToHashSet(StringComparer.Ordinal);
+        var changedText = chunks
+            .Where(c => priorHashes.TryGetValue(c.ChunkId, out var oldHash)
+                        && !string.Equals(oldHash, ContentHash.Sha256Hex(c.Text), StringComparison.Ordinal))
+            .Select(c => c.ChunkId)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        return new ReingestOutcome(
+            key.DocumentId,
+            upserted,
+            [.. priorHashes.Keys.Where(id => !keep.Contains(id)).Order(StringComparer.Ordinal)],
+            changedText,
+            priorKnown)
+        {
+            PublishedVersion = published.PublishedVersion,
+        };
+    }
+
+    /// <summary>A retry of an event whose revision was recorded but not yet published.</summary>
+    private static bool HasPendingRevision(DocumentRecord record, long sequence) =>
+        sequence == record.LastSourceSequence
+        && record.Revisions.Any(r => r.Revision.SourceSequence == sequence
+            && r.State is PublicationState.Prepared or PublicationState.Validated);
+
+    private DocumentRevision RevisionOf(DocumentKey key, long sequence, IReadOnlyList<DocumentChunk> chunks)
+    {
+        var first = chunks[0].Metadata;
+        if (chunks.Any(c => !string.Equals(c.Metadata.AccessGroup, first.AccessGroup, StringComparison.Ordinal)
+            || !string.Equals(c.Metadata.ConfidentialityLevel, first.ConfidentialityLevel, StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException(
+                $"Re-chunk of '{key.DocumentId}' returned chunks with different access groups or confidentiality levels.");
+        }
+
+        // The source bytes are not visible here, so the content hash covers what is indexed:
+        // every chunk id with the hash of its text, in order (a boundary shift is a new version).
+        var contentSha = ContentHash.Sha256Hex(string.Join('\n', chunks.Select(c => c.ChunkId + "\t" + ContentHash.Sha256Hex(c.Text))));
+        return new DocumentRevision(
+            key.TenantId,
+            key.DocumentId,
+            sequence,
+            RevisionFingerprint.VersionOf(contentSha, _options.Parser, key.TenantId, first.AccessGroup, first.ConfidentialityLevel),
+            contentSha,
+            $"rechunk:{key.DocumentId}",
+            _options.Parser,
+            first.AccessGroup,
+            first.ConfidentialityLevel,
+            _time.GetUtcNow());
+    }
+
+    private static string LockKey(DocumentKey key) => key.TenantId + "\u001f" + key.DocumentId;
 
     private static void ValidateChunks(string documentId, IReadOnlyList<DocumentChunk> chunks)
     {
@@ -235,32 +396,5 @@ public sealed class DocumentReingestService : IDocumentReingestService
                     $"Re-chunk of '{documentId}' returned the chunk id '{chunk.ChunkId}' more than once.");
             }
         }
-    }
-
-    private async Task<List<EmbeddedChunk>> EmbedAllAsync(
-        IReadOnlyList<DocumentChunk> chunks, CancellationToken cancellationToken)
-    {
-        var embedded = new List<EmbeddedChunk>(chunks.Count);
-        if (chunks.Count == 0)
-        {
-            return embedded;
-        }
-
-        await foreach (var item in _embedder.EmbedAsync(chunks.ToAsyncEnumerable(), cancellationToken)
-                           .WithCancellation(cancellationToken).ConfigureAwait(false))
-        {
-            embedded.Add(item);
-        }
-
-        // Never publish a partial version: the embedder must hand back exactly the
-        // chunks it was given.
-        var expected = chunks.Select(c => c.ChunkId).ToHashSet(StringComparer.Ordinal);
-        if (embedded.Count != chunks.Count || !embedded.All(e => expected.Contains(e.Chunk.ChunkId)))
-        {
-            throw new InvalidOperationException(
-                $"Embedder returned {embedded.Count} vectors for {chunks.Count} chunks of '{chunks[0].DocumentId}'.");
-        }
-
-        return embedded;
     }
 }

@@ -1,13 +1,16 @@
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
+using SmartDocs.Core.Registry;
 using SmartDocs.Ingestion.Events;
+using SmartDocs.Ingestion.Registry;
 using SmartDocs.Retrieval.VectorStores;
 
 namespace SmartDocs.UnitTests.Ingestion;
 
 /// <summary>
-/// Ch 22 re-ingest: prepare-then-publish ordering, batched embedding, leftover-only
-/// deletes and per-document serialization.
+/// Re-ingest over the publication lifecycle (Ch5, Ch22): prepare-then-publish ordering,
+/// batched embedding, superseded-only deletes, per-document serialization, and the registry
+/// as the record of what was indexed.
 /// </summary>
 public sealed class DocumentReingestServiceTests
 {
@@ -81,7 +84,7 @@ public sealed class DocumentReingestServiceTests
     }
 
     [Fact]
-    public async Task Only_leftover_ids_are_deleted_and_surviving_ids_are_never_removed()
+    public async Task Only_superseded_rows_are_deleted_and_the_new_rows_are_never_removed()
     {
         var inner = new InMemoryVectorStore();
         var store = new RecordingStore(inner);
@@ -89,14 +92,17 @@ public sealed class DocumentReingestServiceTests
         IReadOnlyList<DocumentChunk> source =
             [Chunk("doc-1", 0, "a"), Chunk("doc-1", 1, "b"), Chunk("doc-1", 2, "c")];
         var service = new DocumentReingestService((_, _) => Task.FromResult(source), embedder, store);
-        await service.ReingestAsync("doc-1");
+        var first = await service.ReingestDocumentAsync("doc-1");
         store.Calls.Clear();
 
         source = [Chunk("doc-1", 0, "a"), Chunk("doc-1", 1, "b2")];
-        await service.ReingestAsync("doc-1");
+        var second = await service.ReingestDocumentAsync("doc-1");
 
-        // Upsert first, then delete exactly the id the new version no longer produces.
-        Assert.Equal(["upsert:doc-1#0,doc-1#1", "delete:doc-1#2"], store.Calls);
+        // Upsert the new version beside the old one first, then delete exactly the old
+        // version's rows (by storage key); the outcome names the id the new version dropped.
+        Assert.Equal(["upsert:doc-1#0,doc-1#1", "delete:doc-1#0,doc-1#1,doc-1#2"], store.Calls);
+        Assert.All(store.DeletedKeys, k => Assert.Equal(first.PublishedVersion, k.Version));
+        Assert.Equal(["doc-1#2"], second.DeletedChunkIds);
         Assert.Equal(
             new Dictionary<string, string> { ["doc-1#0"] = "a", ["doc-1#1"] = "b2" },
             await RowsAsync(inner));
@@ -177,7 +183,7 @@ public sealed class DocumentReingestServiceTests
     [Fact]
     public async Task The_outcome_reports_surviving_ids_whose_text_changed()
     {
-        var registry = new InMemoryIndexedChunkRegistry();
+        var registry = new InMemoryDocumentRegistry();
         var store = new InMemoryVectorStore();
         IReadOnlyList<DocumentChunk> source = [Chunk("doc-1", 0, "a"), Chunk("doc-1", 1, "b"), Chunk("doc-1", 2, "c")];
         var service = new DocumentReingestService(
@@ -194,11 +200,74 @@ public sealed class DocumentReingestServiceTests
         Assert.Equal(["doc-1#2"], second.DeletedChunkIds);
         Assert.Equal(["doc-1#1"], second.ChangedTextChunkIds);
 
-        var manifest = await registry.GetAsync("doc-1");
+        // The registry manifest is the record of what is indexed: ids, storage keys, hashes.
+        var record = await registry.GetAsync(new DocumentKey("gen-0", "default", "doc-1"));
+        var published = Assert.Single(record!.Revisions, r => r.State == PublicationState.Published);
+        Assert.Equal(second.PublishedVersion, record.PublishedVersion);
         Assert.Equal(
-            [new IndexedChunkEntry("doc-1#0", ChunkContentHash.Compute("a")),
-             new IndexedChunkEntry("doc-1#1", ChunkContentHash.Compute("b2"))],
-            manifest);
+            [("doc-1#0", ContentHash.Sha256Hex("a")), ("doc-1#1", ContentHash.Sha256Hex("b2"))],
+            published.Chunks.Select(c => (c.ChunkId, c.ContentSha256)));
+        Assert.All(published.Chunks, c => Assert.Equal(new StorageKey("default", c.ChunkId, second.PublishedVersion), c.StorageKey));
+    }
+
+    [Fact]
+    public async Task A_durable_registry_knows_the_prior_version_after_a_restart_and_removes_the_orphans()
+    {
+        using var dir = new TempDirectory();
+        var store = new InMemoryVectorStore();
+        IReadOnlyList<DocumentChunk> source =
+            [Chunk("doc-1", 0, "a"), Chunk("doc-1", 1, "b"), Chunk("doc-1", 2, "c"), Chunk("doc-1", 3, "d")];
+        await using (var registry = await FileDocumentRegistry.OpenWriterAsync(dir.Path))
+        {
+            var service = new DocumentReingestService((_, _) => Task.FromResult(source), new ControllableEmbedder(), store, registry);
+            await service.ReingestAsync(new DocumentChanged("doc-1", "tenant-a", 10));
+        }
+
+        await using var reopened = await FileDocumentRegistry.OpenWriterAsync(dir.Path);
+        source = [Chunk("doc-1", 0, "a"), Chunk("doc-1", 1, "b")];
+        var restarted = new DocumentReingestService((_, _) => Task.FromResult(source), new ControllableEmbedder(), store, reopened);
+        var outcome = await restarted.ReingestDocumentAsync(new DocumentChanged("doc-1", "tenant-a", 11));
+
+        Assert.True(outcome.PriorVersionKnown);
+        Assert.Equal(["doc-1#2", "doc-1#3"], outcome.DeletedChunkIds);
+        var rows = await store.SearchAsync(new ReadOnlyMemory<float>([1f, 1f]), topK: 100);
+        Assert.Equal(["doc-1#0", "doc-1#1"], rows.Select(r => r.Chunk.ChunkId).Order());
+        Assert.All(rows, r => Assert.Equal("tenant-a", r.Chunk.Metadata.TenantId));
+    }
+
+    [Fact]
+    public async Task An_event_takes_its_tenant_and_sequence_from_the_event_and_a_stale_one_is_refused()
+    {
+        var registry = new InMemoryDocumentRegistry();
+        IReadOnlyList<DocumentChunk> source = [Chunk("doc-1", 0, "a")];
+        var service = new DocumentReingestService(
+            (_, _) => Task.FromResult(source), new ControllableEmbedder(), new InMemoryVectorStore(), registry,
+            new DocumentReingestOptions { IndexGeneration = "g-20261119-001" });
+
+        Assert.True(await service.ReingestAsync(new DocumentChanged("doc-1", "tenant-b", 7)));
+        Assert.False(await service.ReingestAsync(new DocumentChanged("doc-1", "tenant-b", 7)));
+        Assert.False(await service.ReingestAsync(new DocumentChanged("doc-1", "tenant-b", 6)));
+
+        var record = await registry.GetAsync(new DocumentKey("g-20261119-001", "tenant-b", "doc-1"));
+        Assert.Equal(7, record!.LastSourceSequence);
+        Assert.NotNull(record.PublishedVersion);
+    }
+
+    [Fact]
+    public async Task The_same_content_again_is_unchanged_and_writes_nothing()
+    {
+        var inner = new InMemoryVectorStore();
+        var store = new RecordingStore(inner);
+        IReadOnlyList<DocumentChunk> source = [Chunk("doc-1", 0, "a")];
+        var service = new DocumentReingestService((_, _) => Task.FromResult(source), new ControllableEmbedder(), store);
+        await service.ReingestAsync("doc-1");
+        store.Calls.Clear();
+
+        var outcome = await service.ReingestDocumentAsync("doc-1");
+
+        Assert.True(outcome.Unchanged);
+        Assert.Empty(store.Calls);
+        Assert.Empty(outcome.ChangedTextChunkIds);
     }
 
     [Fact]
@@ -323,12 +392,23 @@ public sealed class DocumentReingestServiceTests
             }
             return inner.DeleteAsync(chunkIds, cancellationToken);
         }
+
+        public Task DeleteByStorageKeyAsync(IEnumerable<StorageKey> keys, CancellationToken cancellationToken = default)
+        {
+            if (FailNextDelete)
+            {
+                FailNextDelete = false;
+                throw new HttpRequestException("vector store unavailable");
+            }
+            return inner.DeleteByStorageKeyAsync(keys, cancellationToken);
+        }
     }
 
     /// <summary>Store decorator that records the order of writes.</summary>
     internal sealed class RecordingStore(IVectorStore inner) : IVectorStore
     {
         public List<string> Calls { get; } = [];
+        public List<StorageKey> DeletedKeys { get; } = [];
         public Action? AfterUpsert { get; init; }
         public string CollectionName => inner.CollectionName;
 
@@ -360,6 +440,17 @@ public sealed class DocumentReingestServiceTests
                 Calls.Add("delete:" + string.Join(',', list.Order(StringComparer.Ordinal)));
             }
             return inner.DeleteAsync(list, cancellationToken);
+        }
+
+        public Task DeleteByStorageKeyAsync(IEnumerable<StorageKey> keys, CancellationToken cancellationToken = default)
+        {
+            var list = keys.ToList();
+            lock (Calls)
+            {
+                Calls.Add("delete:" + string.Join(',', list.Select(k => k.ChunkId).Order(StringComparer.Ordinal)));
+                DeletedKeys.AddRange(list);
+            }
+            return inner.DeleteByStorageKeyAsync(list, cancellationToken);
         }
     }
 }
