@@ -6,7 +6,9 @@ namespace RagInDotNet.Samples.Ch19_MultiAgentOrchestration;
 /// A deterministic ~150-chunk SmartDocs corpus spanning five silos. Each topic
 /// expands into several single-sentence chunks so the offline retriever has a
 /// realistic candidate pool to rank over — large enough to make the multi-agent
-/// graph do real work, small enough to stay instant and key-free.
+/// graph do real work, small enough to stay instant and key-free. Every chunk is
+/// stamped with its tenant: Contoso owns the five silos, and a second tenant,
+/// Fabrikam, owns one remote-work document in the same index.
 /// </summary>
 internal static class Corpus
 {
@@ -287,12 +289,42 @@ internal static class Corpus
             }),
         };
 
+        // A second tenant in the same index. Its remote-work policy answers the demo
+        // question differently, so a cross-tenant leak would be visible in the answer.
+        var fabrikamTopics = new (string Silo, string Dept, string Title, string[] Facts)[]
+        {
+            ("hr-policies", "HR", "Remote Work Policy", new[]
+            {
+                "Fabrikam staff may work from home five days per week without approval.",
+                "Fabrikam remote workers keep core hours of 9 AM to 2 PM local time.",
+                "Fabrikam pays a monthly internet allowance to every remote employee.",
+                "Fabrikam's remote-work policy is reviewed every January by People Operations.",
+            }),
+        };
+
         var chunks = new List<DocumentChunk>();
         var docCounter = 0;
+        foreach (var (tenant, prefix, set) in new[] { (Callers.Contoso, string.Empty, topics), (Callers.Fabrikam, "fabrikam-", fabrikamTopics) })
+        {
+            Add(chunks, tenant, prefix, set, ref docCounter);
+        }
+
+        return chunks;
+    }
+
+    private static void Add(
+        List<DocumentChunk> chunks,
+        string tenantId,
+        string idPrefix,
+        (string Silo, string Dept, string Title, string[] Facts)[] topics,
+        ref int docCounter)
+    {
         foreach (var (silo, dept, title, facts) in topics)
         {
             docCounter++;
-            var docId = $"{silo}-{docCounter:D2}";
+            var docId = $"{idPrefix}{silo}-{docCounter:D2}";
+            // Every row carries its owner: the authorized store pre-filters on it, and the
+            // guard denies a row with no TenantId (unknown ownership).
             var meta = new DocumentMetadata(
                 Id: docId,
                 Silo: silo,
@@ -303,7 +335,10 @@ internal static class Corpus
                 FiscalYear: 2026,
                 Author: "SmartDocs",
                 LastModified: new DateOnly(2026, 1, 1),
-                Title: title);
+                Title: title)
+            {
+                TenantId = tenantId,
+            };
 
             for (var i = 0; i < facts.Length; i++)
             {
@@ -318,7 +353,5 @@ internal static class Corpus
                     Metadata: meta));
             }
         }
-
-        return chunks;
     }
 }

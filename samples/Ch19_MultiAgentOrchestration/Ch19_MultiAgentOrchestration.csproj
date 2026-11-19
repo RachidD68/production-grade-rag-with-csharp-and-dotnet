@@ -14,6 +14,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\SmartDocs.Agents\SmartDocs.Agents.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Core\SmartDocs.Core.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Ingestion\SmartDocs.Ingestion.csproj" />
     <ProjectReference Include="..\..\src\SmartDocs.Retrieval\SmartDocs.Retrieval.csproj" />

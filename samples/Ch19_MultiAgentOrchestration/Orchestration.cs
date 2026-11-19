@@ -1,13 +1,17 @@
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Workflows;
 using Microsoft.Extensions.AI;
+using SmartDocs.Agents;
+using SmartDocs.Agents.Guardrails;
+using SmartDocs.Agents.Telemetry;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 
 namespace RagInDotNet.Samples.Ch19_MultiAgentOrchestration;
 
 /// <summary>
-/// Builds and runs the Chapter-19 multi-agent research graph with MAF Workflows
-/// 1.20.0: Researcher → Analyst → FactChecker → Writer, wired as a typed graph of
+/// Builds and runs the Chapter-19 multi-agent research graph with MAF Workflows:
+/// Researcher → Analyst → FactChecker → Writer, wired as a typed graph of
 /// agents-as-executors. The four agents reuse the same specialist instructions as
 /// <c>SmartDocs.Agents.MultiAgentWorkflow</c>; here the framework owns the topology
 /// (an explicit graph) rather than an LLM manager.
@@ -26,44 +30,81 @@ public static class Orchestration
     /// <summary>
     /// Creates the four specialist agents, reusing the specialist instructions from
     /// <c>SmartDocs.Agents.MultiAgentWorkflow</c>. Each agent's instructions begin
-    /// with a <c>ROLE:</c> marker so the offline stub chat client can route
-    /// deterministically (the Researcher step runs a real dense retrieval against the
-    /// corpus and emits <c>[Source N]</c> quotes).
+    /// with a <c>ROLE:</c> marker so the offline scripted chat client can route
+    /// deterministically.
     /// </summary>
-    public static IReadOnlyList<AIAgent> BuildAgents(IChatClient chat)
+    /// <remarks>
+    /// The researcher holds the <see cref="SmartDocsAgentTools.VectorSearch"/> tool over
+    /// <paramref name="retriever"/> and runs behind
+    /// <see cref="RetrievalToolGuardExtensions.UseRetrievalToolGuard"/>: a search runs only
+    /// under the caller's <see cref="RetrievalContext"/>, and each one is audited through
+    /// <paramref name="audit"/>. Every agent reports to OpenTelemetry under
+    /// <see cref="SmartDocsAgentTelemetry.SourceName"/>, without message content.
+    /// </remarks>
+    public static IReadOnlyList<AIAgent> BuildAgents(
+        IChatClient chat,
+        IRetriever retriever,
+        Func<AgentToolAuditRecord, CancellationToken, ValueTask>? audit = null)
     {
         ArgumentNullException.ThrowIfNull(chat);
+        ArgumentNullException.ThrowIfNull(retriever);
 
         var researcher = new ChatClientAgent(chat,
             name: "researcher",
             description: "Finds relevant source material.",
             instructions:
-                "ROLE:researcher You retrieve evidence from the SmartDocs knowledge base " +
-                "and output a bullet list of source quotes with [Source N] markers.");
+                "ROLE:researcher You retrieve evidence from the SmartDocs knowledge base with the " +
+                $"{SmartDocsAgentTools.VectorSearch} tool and output a bullet list of source quotes with [Source N] markers.",
+            tools: [VectorSearchTool(retriever)])
+            .AsBuilder()
+            .UseRetrievalToolGuard(audit)
+            .UseSmartDocsTelemetry()
+            .Build();
 
-        var analyst = new ChatClientAgent(chat,
+        var analyst = Traced(new ChatClientAgent(chat,
             name: "analyst",
             description: "Synthesizes findings into a draft answer.",
             instructions:
                 "ROLE:analyst Given the Researcher's quotes, write a draft answer with " +
-                "[Source N] inline citations.");
+                "[Source N] inline citations."));
 
-        var factChecker = new ChatClientAgent(chat,
+        var factChecker = Traced(new ChatClientAgent(chat,
             name: "fact-checker",
             description: "Validates each claim against the sources.",
             instructions:
                 "ROLE:fact-checker For each sentence in the draft, reply SUPPORTED, " +
-                "PARTIALLY_SUPPORTED, or NOT_SUPPORTED with a one-line justification.");
+                "PARTIALLY_SUPPORTED, or NOT_SUPPORTED with a one-line justification."));
 
-        var writer = new ChatClientAgent(chat,
+        var writer = Traced(new ChatClientAgent(chat,
             name: "writer",
             description: "Polishes the final answer.",
             instructions:
                 "ROLE:writer Polish the draft into a concise, well-formatted final answer. " +
-                "Preserve all [Source N] citations.");
+                "Preserve all [Source N] citations."));
 
         return [researcher, analyst, factChecker, writer];
     }
+
+    /// <summary>
+    /// The <see cref="SmartDocsAgentTools.VectorSearch"/> tool: it returns only
+    /// <c>[Source N] {text}</c> lines, so no tenant id or access group reaches the prompt.
+    /// It runs inside the guard's ambient scope, so the retriever's authorized store
+    /// reads the caller's context.
+    /// </summary>
+    public static AIFunction VectorSearchTool(IRetriever retriever)
+    {
+        ArgumentNullException.ThrowIfNull(retriever);
+        return AIFunctionFactory.Create(
+            async (string query, int topK) =>
+            {
+                var hits = await retriever.RetrieveAsync(query, Math.Clamp(topK, 1, 10)).ConfigureAwait(false);
+                return string.Join("\n", hits.Select((h, i) => $"[Source {i + 1}] {h.Chunk.Text}"));
+            },
+            name: SmartDocsAgentTools.VectorSearch,
+            description: "Dense vector search over the SmartDocs knowledge base.");
+    }
+
+    private static AIAgent Traced(AIAgent agent) => agent.AsBuilder().UseSmartDocsTelemetry().Build();
 
     /// <summary>
     /// Wires the four agents into a fixed Researcher → Analyst → FactChecker → Writer
@@ -94,19 +135,28 @@ public static class Orchestration
     }
 
     /// <summary>
-    /// Runs <paramref name="question"/> through the graph end-to-end, streaming the
-    /// per-agent step events (<c>researcher.searching</c>, <c>analyst.extracting</c>,
+    /// Runs <paramref name="question"/> through the graph end-to-end under
+    /// <paramref name="context"/>, streaming the per-agent step events
+    /// (<c>researcher.searching</c>, <c>analyst.extracting</c>,
     /// <c>fact-checker.verifying</c>, <c>writer.composing</c>) to
     /// <paramref name="onStep"/>. Returns the Writer's final answer.
     /// </summary>
+    /// <remarks>
+    /// The ambient scope is begun before the run starts, so it flows into every executor.
+    /// With a <see langword="null"/> context the researcher's search is refused by the
+    /// guard and the answer cites nothing (deny by default).
+    /// </remarks>
     public static async Task<string> RunAsync(
         Workflow workflow,
         string question,
+        RetrievalContext? context,
         Action<string, string>? onStep = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(workflow);
         ArgumentException.ThrowIfNullOrWhiteSpace(question);
+
+        using var scope = context is null ? null : AmbientRetrievalContextAccessor.Begin(context);
 
         var messages = new List<ChatMessage> { new(ChatRole.User, question) };
 
@@ -134,8 +184,10 @@ public static class Orchestration
             accumulated[executorId] = (accumulated.TryGetValue(executorId, out var prior) ? prior : string.Empty)
                 + (update.Update.Text ?? string.Empty);
 
+            // A step is reported with the agent's first text; the researcher's first
+            // update is its tool call, which carries none.
             var step = StepEventFor(executorId);
-            if (step is not null && emitted.Add(step))
+            if (step is not null && accumulated[executorId].Length > 0 && emitted.Add(step))
             {
                 onStep?.Invoke(step, accumulated[executorId]);
             }
