@@ -29,11 +29,10 @@ public static class CachingRegistration
     /// it is <see cref="BypassCacheScope"/>.
     /// </summary>
     /// <remarks>
-    /// Transitional, until the API begins a <see cref="RetrievalContext"/> per request
-    /// (wave 4): a host that registers no accessor but a scoped
-    /// <see cref="SecurityContext"/> keeps its former clearance / office / silo
-    /// partition. That partition has no tenant and no policy version; a host with
-    /// more than one tenant must register the accessor.
+    /// A <see cref="SecurityContext"/> alone never partitions a cache: it has no tenant and
+    /// no policy version, so two tenants with the same clearance would share entries. A
+    /// host begins a <see cref="RetrievalContext"/> per request instead (SmartDocs.Api does
+    /// it in <c>RetrievalScopeMiddleware</c>).
     /// </remarks>
     /// <param name="services">The DI service collection.</param>
     /// <returns>The same <paramref name="services"/> for chaining.</returns>
@@ -44,9 +43,7 @@ public static class CachingRegistration
         services.TryAddScoped<ICacheScope>(sp =>
             sp.GetService<IRetrievalContextAccessor>() is { } accessor
                 ? new RetrievalContextCacheScope(accessor)
-                : sp.GetService<SecurityContext>() is { } security
-                    ? new SecurityContextBridgeScope(security)
-                    : BypassCacheScope.Instance);
+                : BypassCacheScope.Instance);
         return services;
     }
 
@@ -146,23 +143,5 @@ public static class CachingRegistration
 
         services.Add(keyed);
         return key;
-    }
-
-    // The pre-RetrievalContext partition (clearance, office, silo), kept only for a host
-    // that has no IRetrievalContextAccessor yet. It has no Context, so with an
-    // IDisclosureGuard registered the caches bypass instead of serving unauthorized hits.
-    private sealed class SecurityContextBridgeScope(SecurityContext security) : ICacheScope
-    {
-        public string? PartitionKey { get; } = string.IsNullOrWhiteSpace(security.ClearanceLevel)
-            ? null
-            : CacheKeys.Digest(
-                "scope:security:v1",
-                security.ClearanceLevel,
-                string.IsNullOrWhiteSpace(security.Office) ? string.Empty : security.Office,
-                string.IsNullOrWhiteSpace(security.Silo) ? string.Empty : security.Silo);
-
-        public RetrievalContext? Context => null;
-
-        public bool Permits(Core.Documents.DocumentMetadata metadata) => security.ToFilter().Matches(metadata);
     }
 }

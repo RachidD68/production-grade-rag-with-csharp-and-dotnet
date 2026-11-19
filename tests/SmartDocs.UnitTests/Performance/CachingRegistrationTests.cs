@@ -54,8 +54,11 @@ public sealed class CachingRegistrationTests
     }
 
     [Fact]
-    public async Task Without_an_accessor_a_scoped_security_context_keeps_its_partition_until_the_api_moves_to_the_ambient_context()
+    public async Task A_scoped_security_context_alone_no_longer_partitions_the_cache()
     {
+        // The transitional SecurityContext partition (clearance, office, silo) had no tenant
+        // and no policy version. The API now begins a RetrievalContext per request, so a host
+        // with only a SecurityContext bypasses the cache instead of sharing it across tenants.
         var inner = new CountingRetriever();
         var services = new ServiceCollection();
         services.AddDistributedMemoryCache();
@@ -66,10 +69,10 @@ public sealed class CachingRegistrationTests
         await using var provider = services.BuildServiceProvider(validateScopes: true);
 
         await AskAsync(provider, new SecurityContext("Confidential"));
-        await AskAsync(provider, new SecurityContext("Confidential")); // same partition: hit
-        await AskAsync(provider, new SecurityContext("Internal"));     // other partition: miss
+        await AskAsync(provider, new SecurityContext("Confidential")); // no partition: bypass
+        await AskAsync(provider, new SecurityContext("Internal"));
 
-        Assert.Equal(2, inner.Calls);
+        Assert.Equal(3, inner.Calls);
     }
 
     [Fact]
