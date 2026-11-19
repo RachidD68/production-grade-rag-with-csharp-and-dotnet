@@ -24,6 +24,7 @@
     <Project Path="samples/Ch23_SecureAzureRag/Ch23_SecureAzureRag.csproj" />
     <Project Path="samples/Ch23_HumanInTheLoopApproval/Ch23_HumanInTheLoopApproval.csproj" />
     <Project Path="samples/Ch24_TrustByDesign/Ch24_TrustByDesign.csproj" />
+    <Project Path="samples/ContextualRetrievalDemo/ContextualRetrievalDemo.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/SmartDocs.Agents/SmartDocs.Agents.csproj" />
