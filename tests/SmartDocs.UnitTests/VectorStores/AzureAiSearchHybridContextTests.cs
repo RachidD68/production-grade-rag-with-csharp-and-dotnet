@@ -22,7 +22,7 @@ public sealed class AzureAiSearchHybridContextTests
         var service = new FakeSearchIndexClient();
         var retriever = new AzureAiSearchHybridRetriever(service, Alias, new FixedEmbeddings(),
             contextAccessor: new AmbientRetrievalContextAccessor());
-        var ctx = AuthorizationFixtures.Context(tenant: "tenant-a", groups: ["hr"], physicalIndex: "smartdocs--g-20261119-002");
+        var ctx = AuthorizationFixtures.Context(tenant: "tenant-a", groups: ["hr"], physicalIndex: "smartdocs-g-20261119-002");
 
         using (AmbientRetrievalContextAccessor.Begin(ctx))
         {
@@ -30,7 +30,7 @@ public sealed class AzureAiSearchHybridContextTests
         }
 
         Assert.False(service.SearchClients.ContainsKey(Alias));
-        var captured = Assert.Single(service.SearchClients["smartdocs--g-20261119-002"].Searches);
+        var captured = Assert.Single(service.SearchClients["smartdocs-g-20261119-002"].Searches);
         Assert.Equal("remote work", captured.SearchText);
         Assert.Equal(5, captured.Options.Size);
         Assert.Contains("tenant_id eq 'tenant-a'", captured.Options.Filter, StringComparison.Ordinal);

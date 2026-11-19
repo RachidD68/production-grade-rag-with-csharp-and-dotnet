@@ -47,12 +47,12 @@ public sealed class AzureAiSearchGenerationTests
     public async Task Read_maps_the_physical_index_back_to_the_generation_id_and_uses_the_etag_as_revision()
     {
         var service = new FakeSearchIndexClient();
-        var seeded = service.SeedAlias(Alias, "smartdocs--g-20261119-001");
+        var seeded = service.SeedAlias(Alias, "smartdocs-g-20261119-001");
         var pointer = new AzureSearchAliasGenerationPointer(service, Alias);
 
         var active = await pointer.ReadAsync();
 
-        Assert.Equal(new ActiveGeneration("g-20261119-001", "smartdocs--g-20261119-001", seeded.ETag!.Value.ToString()), active);
+        Assert.Equal(new ActiveGeneration("g-20261119-001", "smartdocs-g-20261119-001", seeded.ETag!.Value.ToString()), active);
     }
 
     [Fact]
@@ -65,28 +65,52 @@ public sealed class AzureAiSearchGenerationTests
 
         var active = await pointer.ReadAsync();
         Assert.Equal("g-20261119-001", active?.GenerationId);
-        Assert.Equal(["smartdocs--g-20261119-001"], service.Aliases[Alias].Indexes);
+        Assert.Equal(["smartdocs-g-20261119-001"], service.Aliases[Alias].Indexes);
     }
 
-    [Fact]
-    public void Registry_names_map_to_valid_service_index_names()
+    [Theory]
+    // Azure AI Search index names forbid consecutive dashes and consecutive
+    // underscores, so the registry's {alias}__{id} becomes {alias}-{id}.
+    [InlineData("smartdocs__g-20261119-001", "smartdocs-g-20261119-001")]
+    [InlineData("smartdocs-g-20261119-001", "smartdocs-g-20261119-001")]
+    [InlineData("smart_docs__g-20261119-001", "smart_docs-g-20261119-001")]
+    public void Registry_names_map_to_valid_service_index_names(string registryName, string serviceName)
     {
-        // Azure AI Search index and alias names allow lowercase letters, digits and
-        // dashes only, so the registry's {alias}__{id} becomes {alias}--{id}.
-        Assert.Equal("smartdocs--g-20261119-001", AzureSearchGenerationIndexProvisioner.ServiceIndexName("smartdocs__g-20261119-001"));
-        Assert.Equal("smartdocs--g-20261119-001", AzureSearchGenerationIndexProvisioner.ServiceIndexName("smartdocs--g-20261119-001"));
-        Assert.Throws<ArgumentException>(() => AzureSearchGenerationIndexProvisioner.ServiceIndexName("SmartDocs__G1"));
+        Assert.Equal(serviceName, AzureSearchGenerationIndexProvisioner.ServiceIndexName(registryName));
+        Assert.True(FakeSearchIndexClient.IsValidServiceName(serviceName));
+    }
+
+    [Theory]
+    [InlineData("SmartDocs__G1")]
+    [InlineData("smartdocs--g-1")]
+    [InlineData("smartdocs___g-1")]
+    [InlineData("smartdocs__-g-1")]
+    [InlineData("-smartdocs__g-1")]
+    [InlineData("smartdocs__g-1-")]
+    [InlineData("smart docs__g-1")]
+    public void Names_the_service_would_reject_are_refused(string registryName)
+    {
+        Assert.Throws<ArgumentException>(() => AzureSearchGenerationIndexProvisioner.ServiceIndexName(registryName));
+    }
+
+    [Theory]
+    [InlineData("smartdocs-g-20261119-001", "g-20261119-001")]
+    [InlineData("smartdocs__g-20261119-001", "g-20261119-001")]
+    [InlineData("legacy-index", "legacy-index")]
+    public void Generation_id_is_read_back_from_the_service_name(string physical, string id)
+    {
+        Assert.Equal(id, AzureSearchAliasGenerationPointer.GenerationIdOf(Alias, physical));
     }
 
     [Fact]
     public async Task An_unset_expectation_loses_when_the_alias_exists()
     {
         var service = new FakeSearchIndexClient();
-        service.SeedAlias(Alias, "smartdocs--g-20261119-001");
+        service.SeedAlias(Alias, "smartdocs-g-20261119-001");
         var pointer = new AzureSearchAliasGenerationPointer(service, Alias);
 
         Assert.False(await pointer.TryCompareAndSwapAsync(null, Generation("g-20261119-002")));
-        Assert.Equal(["smartdocs--g-20261119-001"], service.Aliases[Alias].Indexes);
+        Assert.Equal(["smartdocs-g-20261119-001"], service.Aliases[Alias].Indexes);
     }
 
     [Fact]
@@ -111,7 +135,7 @@ public sealed class AzureAiSearchGenerationTests
     {
         var service = new FakeSearchIndexClient();
         var pointer = new AzureSearchAliasGenerationPointer(service, Alias);
-        var stale = new ActiveGeneration("g-20261119-001", "smartdocs--g-20261119-001", "\"0x0001\"");
+        var stale = new ActiveGeneration("g-20261119-001", "smartdocs-g-20261119-001", "\"0x0001\"");
 
         Assert.False(await pointer.TryCompareAndSwapAsync(stale, Generation("g-20261119-002")));
         Assert.Empty(service.Aliases);
@@ -125,9 +149,9 @@ public sealed class AzureAiSearchGenerationTests
 
         var store = await provisioner.CreateAsync(Generation("g-20261119-002", distance: "dot", dimensions: 8));
 
-        Assert.Equal("smartdocs--g-20261119-002", store.CollectionName);
+        Assert.Equal("smartdocs-g-20261119-002", store.CollectionName);
         var index = Assert.Single(service.CreatedIndexes);
-        Assert.Equal("smartdocs--g-20261119-002", index.Name);
+        Assert.Equal("smartdocs-g-20261119-002", index.Name);
         Assert.Equal(8, Assert.Single(index.Fields, f => f.Name == "vector").VectorSearchDimensions);
         var hnsw = Assert.IsType<HnswAlgorithmConfiguration>(Assert.Single(index.VectorSearch.Algorithms));
         Assert.Equal(VectorSearchAlgorithmMetric.DotProduct, hnsw.Parameters.Metric);
@@ -141,7 +165,7 @@ public sealed class AzureAiSearchGenerationTests
 
         var store = provisioner.Open(Generation("g-20261119-001"));
 
-        Assert.Equal("smartdocs--g-20261119-001", store.CollectionName);
+        Assert.Equal("smartdocs-g-20261119-001", store.CollectionName);
         Assert.Empty(service.CreatedIndexes);
         Assert.Equal(0, service.AliasReads);
     }
@@ -157,7 +181,7 @@ public sealed class AzureAiSearchGenerationTests
         await provisioner.DropAsync(g);
         await provisioner.DropAsync(g);
 
-        Assert.Equal(["smartdocs--g-20261119-001"], service.DeletedIndexes);
+        Assert.Equal(["smartdocs-g-20261119-001"], service.DeletedIndexes);
     }
 
     [Theory]

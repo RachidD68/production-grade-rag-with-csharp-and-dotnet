@@ -14,11 +14,17 @@ namespace SmartDocs.Retrieval.Generations;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Azure AI Search index and alias names allow lowercase letters, digits and dashes
-/// only, so the registry's <see cref="IndexGeneration.PhysicalIndexName"/>
-/// <c>{alias}__{id}</c> is created as <c>{alias}--{id}</c> (<see cref="ServiceIndexName"/>).
-/// The alias pointer names that same index, so a request pinned through the pointer
-/// carries the service name in <c>RetrievalContext.PhysicalIndexName</c>.
+/// Azure AI Search index and alias names allow lowercase letters, digits, dashes
+/// and underscores, but no consecutive dashes and no consecutive underscores, so
+/// the registry's <see cref="IndexGeneration.PhysicalIndexName"/>
+/// <c>{alias}__{id}</c> cannot be created as is. It is created as
+/// <c>{alias}-{id}</c> (<see cref="ServiceIndexName"/>); generation ids are
+/// <c>g-yyyyMMdd-nnn</c>, so the result keeps single separators. The alias pointer
+/// names that same index, so a request pinned through the pointer carries the
+/// service name in <c>RetrievalContext.PhysicalIndexName</c> and in
+/// <see cref="ActiveGeneration.PhysicalIndexName"/>: compare generations across the
+/// pointer and the registry by <see cref="ActiveGeneration.GenerationId"/>, never by
+/// physical name.
 /// </para>
 /// <para>
 /// <see cref="Open"/> makes no service call and never creates anything: a reader
@@ -64,23 +70,48 @@ public sealed class AzureSearchGenerationIndexProvisioner : IGenerationIndexProv
     }
 
     /// <summary>
-    /// The Azure AI Search name of a physical index: <c>__</c> becomes <c>--</c>; a name
-    /// that is already a service name is returned unchanged.
+    /// The Azure AI Search name of a physical index: the registry separator
+    /// <c>__</c> becomes <c>-</c>; a name that is already a service name is returned
+    /// unchanged.
     /// </summary>
-    /// <exception cref="ArgumentException">The result is not a valid index name (lowercase letters, digits and dashes, starting and ending alphanumeric, at most 128 characters).</exception>
+    /// <exception cref="ArgumentException">
+    /// The result is not a valid index name: 2 to 128 characters, lowercase letters,
+    /// digits, dashes and underscores, starting and ending alphanumeric, and no two
+    /// separators in a row (the service forbids <c>--</c> and <c>__</c>; <c>-_</c> and
+    /// <c>_-</c> are refused too, so a mangled registry name never reaches the service).
+    /// </exception>
     public static string ServiceIndexName(string physicalIndexName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(physicalIndexName);
-        var name = physicalIndexName.Replace("__", "--", StringComparison.Ordinal);
-        var valid = name.Length <= 128
-            && IsLowerAlphanumeric(name[0])
-            && IsLowerAlphanumeric(name[^1])
-            && name.All(c => IsLowerAlphanumeric(c) || c == '-');
-        return valid
+        var name = physicalIndexName.Replace("__", "-", StringComparison.Ordinal);
+        return IsValidServiceName(name)
             ? name
             : throw new ArgumentException(
-                $"'{physicalIndexName}' does not map to a valid Azure AI Search index name (lowercase letters, digits and dashes).",
+                $"'{physicalIndexName}' does not map to a valid Azure AI Search index name "
+                + "(lowercase letters, digits, single dashes or underscores, alphanumeric at both ends).",
                 nameof(physicalIndexName));
+    }
+
+    private static bool IsValidServiceName(string name)
+    {
+        if (name.Length is < 2 or > 128 || !IsLowerAlphanumeric(name[0]) || !IsLowerAlphanumeric(name[^1]))
+        {
+            return false;
+        }
+        for (var i = 0; i < name.Length; i++)
+        {
+            var c = name[i];
+            if (IsLowerAlphanumeric(c))
+            {
+                continue;
+            }
+            // The last character is alphanumeric, so name[i + 1] exists here.
+            if (c is not ('-' or '_') || name[i + 1] is '-' or '_')
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static bool IsLowerAlphanumeric(char c) => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c);

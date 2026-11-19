@@ -7,7 +7,7 @@ namespace SmartDocs.Retrieval.Generations;
 
 /// <summary>
 /// The active-generation pointer as an Azure AI Search alias. The alias names the
-/// physical index of the published generation, <c>{alias}--{generationId}</c> (the
+/// physical index of the published generation, <c>{alias}-{generationId}</c> (the
 /// service form of the registry's <c>{alias}__{generationId}</c>, see
 /// <see cref="AzureSearchGenerationIndexProvisioner.ServiceIndexName"/>), and
 /// <see cref="ActiveGeneration.Revision"/> is the alias ETag.
@@ -22,12 +22,24 @@ namespace SmartDocs.Retrieval.Generations;
 /// <see langword="false"/> too.
 /// </para>
 /// <para>
-/// The SDK's conditional overload that takes a <see cref="MatchConditions"/> is not
-/// public, and <see cref="SearchAlias.ETag"/> can only be set by the service. The
+/// Azure.Search.Documents 12.0.0 lists a
+/// <c>CreateOrUpdateAliasAsync(string, SearchAlias, MatchConditions, CancellationToken)</c>
+/// overload in its XML docs, but it is not public: a call to it does not compile
+/// (CS1501, no overload takes 4 arguments). <see cref="SearchAlias.ETag"/> can only
+/// be set by the service. The
 /// swap therefore re-reads the alias, refuses at once if its ETag is not the
 /// expected one, and sends that same alias object back with
 /// <c>onlyIfUnchanged: true</c>: its ETag is the expected one, so the If-Match
 /// header is exactly the expected revision.
+/// </para>
+/// <para>
+/// <see cref="ActiveGeneration.PhysicalIndexName"/> from this pointer is the
+/// service name (<c>{alias}-{id}</c>), while the registry's
+/// <see cref="IndexGeneration.PhysicalIndexName"/> keeps the registry form
+/// (<c>{alias}__{id}</c>). Code that matches the pointer against the registry must
+/// compare <see cref="ActiveGeneration.GenerationId"/>, or map the registry name
+/// through <see cref="AzureSearchGenerationIndexProvisioner.ServiceIndexName"/>
+/// first; the two physical names are never equal.
 /// </para>
 /// <para>
 /// Readers resolve the alias once, at request start, and then query the physical
@@ -107,14 +119,14 @@ public sealed class AzureSearchAliasGenerationPointer : IActiveGenerationPointer
     }
 
     /// <summary>
-    /// The generation id of a physical index name: the part after <c>{alias}--</c>
-    /// (or <c>{alias}__</c>). An alias that points at an index outside that naming
+    /// The generation id of a physical index name: the part after <c>{alias}-</c>
+    /// (or the registry form <c>{alias}__</c>). An alias that points at an index outside that naming
     /// scheme (one made by hand before generations existed) reports the index name
     /// itself as the id.
     /// </summary>
     internal static string GenerationIdOf(string aliasName, string physicalIndexName)
     {
-        foreach (var separator in (ReadOnlySpan<string>)["--", "__"])
+        foreach (var separator in (ReadOnlySpan<string>)["__", "-"])
         {
             var prefix = aliasName + separator;
             if (physicalIndexName.StartsWith(prefix, StringComparison.Ordinal) && physicalIndexName.Length > prefix.Length)

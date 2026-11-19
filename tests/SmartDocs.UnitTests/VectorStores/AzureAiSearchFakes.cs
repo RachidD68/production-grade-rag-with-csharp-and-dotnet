@@ -38,6 +38,28 @@ internal sealed class FakeSearchIndexClient : SearchIndexClient
         return alias;
     }
 
+    /// <summary>
+    /// The service's naming rule for index and alias names (REST naming rules, Index
+    /// row): 2 to 128 characters, lowercase letters, digits, dashes and underscores,
+    /// starting and ending alphanumeric, no consecutive dashes or underscores. The fake
+    /// answers 400 to a name that breaks it, as the service does.
+    /// </summary>
+    public static bool IsValidServiceName(string name) =>
+        name.Length is >= 2 and <= 128
+        && (char.IsAsciiLetterLower(name[0]) || char.IsAsciiDigit(name[0]))
+        && (char.IsAsciiLetterLower(name[^1]) || char.IsAsciiDigit(name[^1]))
+        && name.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '-' or '_')
+        && !name.Contains("--", StringComparison.Ordinal)
+        && !name.Contains("__", StringComparison.Ordinal);
+
+    private static void RequireValidName(string name)
+    {
+        if (!IsValidServiceName(name))
+        {
+            throw new RequestFailedException(400, $"'{name}' is not a valid index or alias name.");
+        }
+    }
+
     public override Task<Response<SearchAlias>> GetAliasAsync(string aliasName, CancellationToken cancellationToken = default)
     {
         AliasReads++;
@@ -49,6 +71,11 @@ internal sealed class FakeSearchIndexClient : SearchIndexClient
     public override Task<Response<SearchAlias>> CreateAliasAsync(SearchAlias alias, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(alias);
+        RequireValidName(alias.Name);
+        foreach (var index in alias.Indexes)
+        {
+            RequireValidName(index);
+        }
         if (Aliases.ContainsKey(alias.Name))
         {
             throw new RequestFailedException(409, $"Alias '{alias.Name}' already exists.");
@@ -62,6 +89,11 @@ internal sealed class FakeSearchIndexClient : SearchIndexClient
         SearchAlias alias, bool onlyIfUnchanged = false, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(alias);
+        RequireValidName(alias.Name);
+        foreach (var index in alias.Indexes)
+        {
+            RequireValidName(index);
+        }
         if (onlyIfUnchanged && (!Aliases.TryGetValue(alias.Name, out var current) || current.ETag != alias.ETag))
         {
             throw new RequestFailedException(412, "The precondition given in one or more of the request headers evaluated to false.");
@@ -75,6 +107,7 @@ internal sealed class FakeSearchIndexClient : SearchIndexClient
         SearchIndex index, bool allowIndexDowntime = false, bool onlyIfUnchanged = false, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(index);
+        RequireValidName(index.Name);
         CreatedIndexes.Add(index);
         return Task.FromResult(Response.FromValue(index, new FakeResponse(201)));
     }

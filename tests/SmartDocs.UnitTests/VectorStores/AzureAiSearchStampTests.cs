@@ -32,7 +32,7 @@ public sealed class AzureAiSearchStampTests
     [Fact]
     public void BuildIndex_makes_tenant_and_access_group_filterable_but_not_the_generation()
     {
-        var index = AzureAiSearchVectorStore.BuildIndex("smartdocs--g-1", vectorSize: 3);
+        var index = AzureAiSearchVectorStore.BuildIndex("smartdocs-g-1", vectorSize: 3);
 
         Assert.True(Assert.Single(index.Fields, f => f.Name == "tenant_id").IsFilterable);
         Assert.True(Assert.Single(index.Fields, f => f.Name == "access_group").IsFilterable);
@@ -103,7 +103,7 @@ public sealed class AzureAiSearchStampTests
     public async Task DeleteByStorageKeyAsync_deletes_the_stamped_document_keys()
     {
         var service = new FakeSearchIndexClient();
-        var store = new AzureAiSearchVectorStore(service, "smartdocs--g-1", vectorSize: 3);
+        var store = new AzureAiSearchVectorStore(service, "smartdocs-g-1", vectorSize: 3);
         var a1 = new StorageKey("tenant-a", "doc-1#0", "sha-v1");
         var legacy = StorageKey.Unstamped("doc-2#0");
 
@@ -111,18 +111,18 @@ public sealed class AzureAiSearchStampTests
 
         Assert.Equal(
             [AzureAiSearchVectorStore.KeyOf(a1), AzureAiSearchVectorStore.EncodeKey("doc-2#0")],
-            service.SearchClients["smartdocs--g-1"].DeletedKeys);
+            service.SearchClients["smartdocs-g-1"].DeletedKeys);
     }
 
     [Fact]
     public async Task DeleteAsync_by_chunk_id_addresses_only_the_unstamped_key()
     {
         var service = new FakeSearchIndexClient();
-        var store = new AzureAiSearchVectorStore(service, "smartdocs--g-1", vectorSize: 3);
+        var store = new AzureAiSearchVectorStore(service, "smartdocs-g-1", vectorSize: 3);
 
         await store.DeleteAsync(["doc-1#0"]);
 
-        var key = Assert.Single(service.SearchClients["smartdocs--g-1"].DeletedKeys);
+        var key = Assert.Single(service.SearchClients["smartdocs-g-1"].DeletedKeys);
         Assert.Equal(AzureAiSearchVectorStore.EncodeKey("doc-1#0"), key);
         Assert.NotEqual(AzureAiSearchVectorStore.KeyOf(new StorageKey("tenant-a", "doc-1#0", "sha-v1")), key);
     }
@@ -131,7 +131,7 @@ public sealed class AzureAiSearchStampTests
     public async Task EnsureCollectionExistsAsync_on_an_alias_name_throws_and_creates_nothing()
     {
         var service = new FakeSearchIndexClient();
-        service.SeedAlias("smartdocs", "smartdocs--g-20261119-001");
+        service.SeedAlias("smartdocs", "smartdocs-g-20261119-001");
         var store = new AzureAiSearchVectorStore(service, "smartdocs", vectorSize: 3);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => store.EnsureCollectionExistsAsync());
@@ -144,10 +144,10 @@ public sealed class AzureAiSearchStampTests
     public async Task EnsureCollectionExistsAsync_on_a_physical_name_creates_the_index()
     {
         var service = new FakeSearchIndexClient();
-        var store = new AzureAiSearchVectorStore(service, "smartdocs--g-20261119-001", vectorSize: 3);
+        var store = new AzureAiSearchVectorStore(service, "smartdocs-g-20261119-001", vectorSize: 3);
 
         await store.EnsureCollectionExistsAsync();
 
-        Assert.Equal("smartdocs--g-20261119-001", Assert.Single(service.CreatedIndexes).Name);
+        Assert.Equal("smartdocs-g-20261119-001", Assert.Single(service.CreatedIndexes).Name);
     }
 }
