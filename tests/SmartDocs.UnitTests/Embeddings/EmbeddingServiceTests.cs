@@ -155,6 +155,122 @@ public sealed class EmbeddingServiceTests
         await Assert.ThrowsAnyAsync<ArgumentException>(() => svc.EmbedQueryAsync(query!));
     }
 
+    /// <summary>Counts provider calls and returns vector [i] for the i-th input it has ever seen.</summary>
+    private sealed class CountingGenerator : IEmbeddingGenerator<string, Embedding<float>>
+    {
+        private int _seen;
+
+        public List<int> BatchSizes { get; } = [];
+
+        public EmbeddingGeneratorMetadata Metadata { get; } = new("counting-stub");
+
+        public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(
+            IEnumerable<string> values, EmbeddingGenerationOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var list = values.Select(_ => new Embedding<float>(new float[] { _seen++ })).ToList();
+            BatchSizes.Add(list.Count);
+            return Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(list));
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null)
+            => serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
+
+        public void Dispose() { }
+    }
+
+    private static DocumentChunk[] Chunks(int count) =>
+        Enumerable.Range(0, count)
+            .Select(i => new DocumentChunk($"d#{i}", "d", i, $"text {i}", 0, 6, Meta()))
+            .ToArray();
+
+    [Fact]
+    public async Task Embed_stream_batches_provider_calls_with_the_default_batch_size_and_keeps_order()
+    {
+        var generator = new CountingGenerator();
+        var svc = new EmbeddingService(generator, "stub-model", 1, NullLogger<EmbeddingService>.Instance);
+        var chunks = Chunks(130);
+
+        var collected = new List<EmbeddedChunk>();
+        await foreach (var e in svc.EmbedAsync(ToAsync(chunks)))
+        {
+            collected.Add(e);
+        }
+
+        // 130 chunks at the default 64 per call: 64 + 64 + 2, not 130 round trips.
+        Assert.Equal(EmbeddingService.DefaultBatchSize, 64);
+        Assert.Equal([64, 64, 2], generator.BatchSizes);
+        Assert.Equal(chunks.Select(c => c.ChunkId), collected.Select(c => c.Chunk.ChunkId));
+        Assert.Equal(Enumerable.Range(0, 130).Select(i => (float)i), collected.Select(c => c.Vector.Span[0]));
+        Assert.All(collected, c => Assert.Equal("stub-model", c.EmbeddingModel));
+    }
+
+    [Fact]
+    public async Task Embed_stream_honors_a_configured_batch_size()
+    {
+        var generator = new CountingGenerator();
+        var svc = new EmbeddingService(
+            generator, "stub-model", 1, NullLogger<EmbeddingService>.Instance, batchSize: 4);
+
+        var count = 0;
+        await foreach (var _ in svc.EmbedAsync(ToAsync(Chunks(10))))
+        {
+            count++;
+        }
+
+        Assert.Equal(10, count);
+        Assert.Equal([4, 4, 2], generator.BatchSizes);
+    }
+
+    [Fact]
+    public async Task Embed_stream_applies_the_document_prefix_to_every_batched_chunk()
+    {
+        var stub = new RecordingStub();
+        var svc = new EmbeddingService(
+            stub, "stub-model", 3, NullLogger<EmbeddingService>.Instance, EmbeddingPrompt.Nomic, batchSize: 2);
+
+        await foreach (var _ in svc.EmbedAsync(ToAsync(Chunks(3))))
+        {
+        }
+
+        Assert.Equal(["search_document: text 0", "search_document: text 1", "search_document: text 2"], stub.Received);
+    }
+
+    [Fact]
+    public async Task Embed_stream_observes_cancellation()
+    {
+        var generator = new CountingGenerator();
+        var svc = new EmbeddingService(
+            generator, "stub-model", 1, NullLogger<EmbeddingService>.Instance, batchSize: 2);
+        using var cts = new CancellationTokenSource();
+
+        var collected = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            await foreach (var _ in svc.EmbedAsync(ToAsync(Chunks(10)), cts.Token))
+            {
+                if (++collected == 2)
+                {
+                    await cts.CancelAsync();
+                }
+            }
+        });
+
+        // The first batch was yielded; no further provider call ran after cancellation.
+        Assert.Equal(2, collected);
+        Assert.Equal([2], generator.BatchSizes);
+    }
+
+    [Fact]
+    public void Constructor_rejects_a_non_positive_batch_size()
+    {
+        var stub = new StubEmbeddingGenerator(_ => [1f]);
+        var log = NullLogger<EmbeddingService>.Instance;
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new EmbeddingService(stub, "m", 1, log, batchSize: 0));
+    }
+
     private static async IAsyncEnumerable<T> ToAsync<T>(IEnumerable<T> items)
     {
         foreach (var i in items) { await Task.Yield(); yield return i; }
