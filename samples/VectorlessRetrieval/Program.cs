@@ -29,7 +29,7 @@ using SmartDocs.Retrieval.Vectorless;
 using SmartDocs.Retrieval.VectorStores;
 using SmartDocs.Routing;
 
-Console.WriteLine("=== Ch16: Vectorless Retrieval — structural / vector / hybrid recall ===");
+Console.WriteLine("=== Vectorless Retrieval — structural / vector / hybrid recall ===");
 Console.WriteLine();
 
 const int K = 5;

@@ -38,7 +38,7 @@ const int Dimensions = 64;
 const int PairsPerDimension = 4;
 const int K = 1;
 
-Console.WriteLine("=== Ch22: Drift-Adapter Migration — held-out experiment (offline) ===");
+Console.WriteLine("=== Drift-Adapter Migration — held-out experiment (offline) ===");
 Console.WriteLine();
 
 // --- Index corpus: 8 short SmartDocs snippets, each its own "document". ---------

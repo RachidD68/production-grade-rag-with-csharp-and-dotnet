@@ -55,7 +55,7 @@ using SmartDocs.Security.Abstractions;
 using SmartDocs.Security.Authorization;
 using SmartDocs.Security.Retrieval;
 
-Console.WriteLine("=== Ch24: Trust by Design ===");
+Console.WriteLine("=== Trust by Design ===");
 Console.WriteLine();
 
 const string Tenant = "contoso";

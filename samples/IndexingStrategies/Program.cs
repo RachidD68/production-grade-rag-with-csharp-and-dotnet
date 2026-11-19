@@ -36,7 +36,7 @@ using SmartDocs.Evaluation;
 using SmartDocs.Ingestion.Indexing;
 using SmartDocs.Retrieval.VectorStores;
 
-Console.WriteLine("=== Ch07: Indexing Strategies — recall@k comparison ===");
+Console.WriteLine("=== Indexing Strategies — recall@k comparison ===");
 Console.WriteLine();
 
 var chunks = Corpus.BuildChunks();

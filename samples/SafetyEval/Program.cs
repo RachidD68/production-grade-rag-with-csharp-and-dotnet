@@ -27,7 +27,7 @@ using Microsoft.Extensions.AI.Evaluation;
 using Microsoft.Extensions.AI.Evaluation.Safety;
 using RagInDotNet.Samples.SafetyEval;
 
-Console.WriteLine("=== Ch20: Evaluating for safety (offline canary + guarded Foundry evaluators) ===");
+Console.WriteLine("=== Evaluating for safety (offline canary + guarded Foundry evaluators) ===");
 Console.WriteLine();
 
 // ── Part 1: indirect-prompt-injection robustness canary (offline). ───────────

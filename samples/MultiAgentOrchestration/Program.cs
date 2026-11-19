@@ -29,7 +29,7 @@ using SmartDocs.Agents.Guardrails;
 using SmartDocs.Agents.Telemetry;
 using SmartDocs.Agents.Workflows;
 
-Console.WriteLine("=== Ch19: Multi-agent orchestration — Researcher → Analyst → FactChecker → Writer ===");
+Console.WriteLine("=== Multi-agent orchestration — Researcher → Analyst → FactChecker → Writer ===");
 Console.WriteLine();
 
 // --- Telemetry: listen to the SmartDocs agents' activity source. ---------------

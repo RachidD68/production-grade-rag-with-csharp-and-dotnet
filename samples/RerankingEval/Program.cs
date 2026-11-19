@@ -31,7 +31,7 @@ using SmartDocs.Reranking;
 using SmartDocs.Retrieval;
 using SmartDocs.Retrieval.VectorStores;
 
-Console.WriteLine("=== Ch09: Reranking — baseline / llm / cohere over recall@5, nDCG@5, MRR ===");
+Console.WriteLine("=== Reranking — baseline / llm / cohere over recall@5, nDCG@5, MRR ===");
 Console.WriteLine();
 
 var chunks = Corpus.BuildChunks();

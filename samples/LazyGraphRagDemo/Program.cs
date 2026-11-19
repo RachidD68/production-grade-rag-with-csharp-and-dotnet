@@ -27,7 +27,7 @@ using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Retrieval.Graph;
 
-Console.WriteLine("=== Ch17: GraphRAG, eager and lazy, over one graph ===");
+Console.WriteLine("=== GraphRAG, eager and lazy, over one graph ===");
 Console.WriteLine();
 
 // --- The LLM (stubbed, deterministic, call-counting). ---

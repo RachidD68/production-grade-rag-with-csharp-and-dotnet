@@ -30,7 +30,7 @@ using SmartDocs.Ingestion.Embeddings;
 using SmartDocs.Retrieval;
 using SmartDocs.Retrieval.VectorStores;
 
-Console.WriteLine("=== Ch08: The Retriever — dense / sparse / hybrid recall@10 ===");
+Console.WriteLine("=== The Retriever — dense / sparse / hybrid recall@10 ===");
 Console.WriteLine();
 
 var chunks = Corpus.BuildChunks();

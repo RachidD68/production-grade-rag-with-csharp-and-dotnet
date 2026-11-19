@@ -85,7 +85,7 @@ var nonEmpty = EvalChecks.NonEmpty();
 var evaluator = new LocalEvaluator(expectedSubstring, nonEmpty);
 var results = await evaluator.EvaluateAsync(items, evalName: "Ch20 Ground-Truth Eval");
 
-Console.WriteLine("=== Ch20: Ground-truth eval via MAF LocalEvaluator (offline) ===");
+Console.WriteLine("=== Ground-truth eval via MAF LocalEvaluator (offline) ===");
 Console.WriteLine();
 Console.WriteLine(
     $"LocalEvaluator: {results.Passed}/{results.Total} item-checks passed " +

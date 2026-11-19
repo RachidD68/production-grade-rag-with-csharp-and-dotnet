@@ -26,7 +26,7 @@ using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 using SmartDocs.Retrieval.VectorStores;
 
-Console.WriteLine("=== Ch06: Vector DB Comparison ===");
+Console.WriteLine("=== Vector DB Comparison ===");
 
 var corpus = Corpus.Build();
 var goldQueries = Corpus.BuildGoldQueries(corpus);

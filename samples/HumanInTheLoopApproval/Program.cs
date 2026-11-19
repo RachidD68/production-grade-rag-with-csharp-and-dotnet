@@ -34,7 +34,7 @@ var failures = new List<string>();
 var editor = DocOps.OptionsFor("alice", DocOps.EditorsGroup);
 var reader = DocOps.OptionsFor("bob", "readers");
 
-Console.WriteLine("=== Ch23: Human-in-the-loop tool approval (ToolApprovalAgent + ToolPermissionPolicy, offline) ===");
+Console.WriteLine("=== Human-in-the-loop tool approval (ToolApprovalAgent + ToolPermissionPolicy, offline) ===");
 Console.WriteLine();
 
 // 1. A read-only tool runs straight through.

@@ -37,7 +37,7 @@ using RagInDotNet.Samples.MeaiEvaluation;
 
 var cases = HrEvalSet.Build();
 
-Console.WriteLine("=== Ch20: Microsoft.Extensions.AI.Evaluation over the SmartDocs HR set (offline) ===");
+Console.WriteLine("=== Microsoft.Extensions.AI.Evaluation over the SmartDocs HR set (offline) ===");
 Console.WriteLine($"Cases: {cases.Count}");
 Console.WriteLine();
 
