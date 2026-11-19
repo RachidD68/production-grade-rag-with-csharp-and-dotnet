@@ -4,7 +4,6 @@ using SmartDocs.Core.Documents;
 using SmartDocs.Mcp;
 using SmartDocs.Reranking;
 using SmartDocs.Retrieval.VectorStores;
-using SmartDocs.Routing.Filtering;
 
 namespace SmartDocs.UnitTests.Mcp;
 

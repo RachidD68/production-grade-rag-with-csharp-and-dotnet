@@ -4,7 +4,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Authorization;
 using SmartDocs.Generation;
-using SmartDocs.Routing.Filtering;
 
 namespace SmartDocs.Performance.Caching;
 

@@ -4,7 +4,6 @@ using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Filtering;
 using SmartDocs.Generation.Citations;
-using SmartDocs.Routing.Filtering;
 
 namespace SmartDocs.Api.Composition;
 

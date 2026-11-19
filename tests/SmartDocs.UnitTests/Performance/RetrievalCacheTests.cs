@@ -6,7 +6,6 @@ using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Performance;
 using SmartDocs.Performance.Caching;
-using SmartDocs.Routing.Filtering;
 
 namespace SmartDocs.UnitTests.Performance;
 

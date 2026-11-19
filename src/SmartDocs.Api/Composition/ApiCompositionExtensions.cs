@@ -13,7 +13,6 @@ using SmartDocs.Performance.Cost;
 using SmartDocs.Reranking;
 using SmartDocs.Reranking.DependencyInjection;
 using SmartDocs.Retrieval;
-using SmartDocs.Routing.Filtering;
 
 namespace SmartDocs.Api.Composition;
 

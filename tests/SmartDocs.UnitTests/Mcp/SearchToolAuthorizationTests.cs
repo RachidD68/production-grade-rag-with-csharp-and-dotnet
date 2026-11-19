@@ -9,7 +9,6 @@ using SmartDocs.Reranking;
 using SmartDocs.Reranking.DependencyInjection;
 using SmartDocs.Retrieval;
 using SmartDocs.Retrieval.VectorStores;
-using SmartDocs.Routing.Filtering;
 
 namespace SmartDocs.UnitTests.Mcp;
 
