@@ -1,5 +1,6 @@
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
+using SmartDocs.Core.Registry;
 using SmartDocs.Ingestion.Publication;
 
 namespace SmartDocs.Operations;
@@ -146,6 +147,7 @@ public sealed class BackfillScheduler
     private readonly IEmbeddingService? _embedder;
     private readonly IVectorStore? _store;
     private readonly DocumentPublicationService? _target;
+    private readonly IDocumentRegistryReader? _registry;
     private readonly Func<int, TimeSpan> _backoff;
 
     /// <summary>
@@ -175,11 +177,17 @@ public sealed class BackfillScheduler
     /// through the document lifecycle (prepare, validate, publish).
     /// </summary>
     /// <param name="target">The publication service of the generation being built.</param>
+    /// <param name="registry">
+    /// The document registry of <paramref name="target"/>. When given, a document whose
+    /// version is already published in the generation is counted unchanged without a
+    /// prepare, so re-running the same build is a no-op instead of a stale refusal.
+    /// </param>
     /// <param name="backoff">Optional retry/backoff hook; see the other constructor.</param>
-    public BackfillScheduler(DocumentPublicationService target, Func<int, TimeSpan>? backoff = null)
+    public BackfillScheduler(DocumentPublicationService target, IDocumentRegistryReader? registry = null, Func<int, TimeSpan>? backoff = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         _target = target;
+        _registry = registry;
         _backoff = backoff ?? DefaultBackoff;
     }
 
@@ -289,6 +297,17 @@ public sealed class BackfillScheduler
         Tally tally,
         CancellationToken cancellationToken)
     {
+        if (_registry is not null)
+        {
+            var key = target.KeyOf(document.Revision.TenantId, document.Revision.DocumentId);
+            var record = await _registry.GetAsync(key, cancellationToken).ConfigureAwait(false);
+            if (record is { Tombstoned: false } && string.Equals(record.PublishedVersion, document.Revision.Version, StringComparison.Ordinal))
+            {
+                tally.Unchanged++;
+                return null;
+            }
+        }
+
         PreparedDocument prepared;
         try
         {
