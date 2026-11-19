@@ -68,17 +68,20 @@ public sealed class JsonlJournal<TOp> : IDisposable
     private const int MaxReadAttempts = 8;
 
     private readonly FileStream _stream;
+    private readonly Stream _writer;
     private readonly JsonTypeInfo<JournalLine<TOp>> _lineType;
     private readonly Lock _lock = new();
     private long _lastSeq;
     private int _linesSinceCompact;
     private bool _disposed;
+    private bool _faulted;
 
-    private JsonlJournal(string journalPath, string snapshotPath, FileStream stream, JsonTypeInfo<JournalLine<TOp>> lineType, long lastSeq, int lines)
+    private JsonlJournal(string journalPath, string snapshotPath, FileStream stream, Stream writer, JsonTypeInfo<JournalLine<TOp>> lineType, long lastSeq, int lines)
     {
         JournalPath = journalPath;
         SnapshotPath = snapshotPath;
         _stream = stream;
+        _writer = writer;
         _lineType = lineType;
         _lastSeq = lastSeq;
         _linesSinceCompact = lines;
@@ -124,6 +127,10 @@ public sealed class JsonlJournal<TOp> : IDisposable
     /// <param name="lineType">Source-generated metadata for a journal line.</param>
     /// <param name="snapshotType">Source-generated metadata for the snapshot.</param>
     /// <param name="logger">Receives the torn-line warning.</param>
+    /// <param name="writeThrough">
+    /// Test seam: wraps the journal file for appends and truncation (a stream that fails
+    /// part-way through a write). <see langword="null"/> writes the file directly.
+    /// </param>
     /// <returns>
     /// The open journal, and the state to rebuild: <see cref="JournalDelta{TState, TOp}.Snapshot"/>
     /// (<see langword="null"/> when there is none) then <see cref="JournalDelta{TState, TOp}.Ops"/>,
@@ -135,7 +142,8 @@ public sealed class JsonlJournal<TOp> : IDisposable
         string snapshotPath,
         JsonTypeInfo<JournalLine<TOp>> lineType,
         JsonTypeInfo<JournalSnapshot<TState>> snapshotType,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        Func<FileStream, Stream>? writeThrough = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(journalPath);
         ArgumentException.ThrowIfNullOrEmpty(snapshotPath);
@@ -173,7 +181,7 @@ public sealed class JsonlJournal<TOp> : IDisposable
                 lastSeq = line.Seq;
             }
             stream.Seek(0, SeekOrigin.End);
-            var journal = new JsonlJournal<TOp>(journalPath, snapshotPath, stream, lineType, lastSeq, lines.Count);
+            var journal = new JsonlJournal<TOp>(journalPath, snapshotPath, stream, writeThrough?.Invoke(stream) ?? stream, lineType, lastSeq, lines.Count);
             return (journal, new JournalDelta<TState, TOp>(snapshot, replay, lastSeq));
         }
         catch
@@ -186,19 +194,40 @@ public sealed class JsonlJournal<TOp> : IDisposable
     /// <summary>
     /// Append <paramref name="op"/> as the next sequence and flush it to disk.
     /// </summary>
+    /// <remarks>
+    /// A write that fails part-way is truncated back to the length before the append, so a
+    /// partial line never stays in the middle of the journal (the next open would reject it
+    /// as corruption and the registry could not be opened). If that truncation fails too,
+    /// the writer is faulted: every later append throws, and reopening the journal drops
+    /// the torn final line.
+    /// </remarks>
     /// <returns>The sequence assigned to the operation.</returns>
+    /// <exception cref="IOException">The append failed (nothing was recorded), or the writer is faulted.</exception>
     public long Append(TOp op)
     {
         lock (_lock)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_faulted)
+            {
+                throw new IOException($"The journal writer of '{JournalPath}' is faulted after a failed append; reopen the journal to recover.");
+            }
             var seq = _lastSeq + 1;
             var json = JsonSerializer.SerializeToUtf8Bytes(new JournalLine<TOp>(seq, op), _lineType);
             var buffer = new byte[json.Length + 1];
             json.CopyTo(buffer, 0);
             buffer[^1] = (byte)'\n';
-            _stream.Write(buffer);
-            _stream.Flush(flushToDisk: true);
+            var lengthBefore = _stream.Length;
+            try
+            {
+                _writer.Write(buffer);
+                FlushToDisk();
+            }
+            catch (IOException)
+            {
+                TruncateOrFault(lengthBefore);
+                throw;
+            }
             _lastSeq = seq;
             _linesSinceCompact++;
             return seq;
@@ -302,6 +331,32 @@ public sealed class JsonlJournal<TOp> : IDisposable
             }
             _disposed = true;
             _stream.Dispose();
+        }
+    }
+
+    private void TruncateOrFault(long length)
+    {
+        try
+        {
+            _writer.SetLength(length);
+            _writer.Seek(0, SeekOrigin.End);
+            FlushToDisk();
+        }
+        catch (IOException)
+        {
+            _faulted = true;
+        }
+    }
+
+    private void FlushToDisk()
+    {
+        if (ReferenceEquals(_writer, _stream))
+        {
+            _stream.Flush(flushToDisk: true);
+        }
+        else
+        {
+            _writer.Flush();
         }
     }
 
