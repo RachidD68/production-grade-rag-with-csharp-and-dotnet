@@ -203,11 +203,56 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
         }
 
         var ctx = _contextAccessor.Current ?? throw new RetrievalContextRequiredException(DisclosureBoundary.VectorSearch);
+        return BuildStatement(_options, ctx);
+    }
+
+    /// <summary>
+    /// The statement a request pinned to <paramref name="ctx"/> executes: the table
+    /// named by <see cref="RetrievalContext.PhysicalIndexName"/>, with
+    /// <c>ctx.ToFilter()</c> compiled once per column qualifier and ANDed into the
+    /// dense leg, the sparse leg and the outer select. The legs and the outer select
+    /// share the same <c>@fN</c> placeholders, so one parameter list binds all three.
+    /// Extracted so the executed statement is assertable without a live database.
+    /// </summary>
+    /// <remarks>
+    /// With <see cref="PostgresHybridOptions.RowKeyColumn"/> left at its default (the
+    /// chunk id), the outer filter keeps tenants apart, but a table that holds several
+    /// versions of one chunk id in the same tenant joins each fused row back to every
+    /// version, and the result repeats that chunk. Such a table must name its unique
+    /// row-key column (<c>StorageKey.ToPointKey()</c>) in <see cref="PostgresHybridOptions.RowKeyColumn"/>.
+    /// </remarks>
+    /// <exception cref="NotSupportedException">The context filter uses a node the SQL compiler does not cover: the query is refused, never widened.</exception>
+    internal static (string Sql, IReadOnlyList<KeyValuePair<string, object>> Parameters) BuildStatement(
+        PostgresHybridOptions options,
+        RetrievalContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(ctx);
         var filter = ctx.ToFilter();
         // Throws NotSupportedException rather than dropping a clause: fail closed.
-        var legs = PostgresFilterCompiler.Compile(filter, _options);
-        var outer = PostgresFilterCompiler.Compile(filter, _options, qualifier: "t");
-        return (BuildHybridSql(_options, ctx.PhysicalIndexName, legs.Sql, outer.Sql), legs.Parameters);
+        var legs = PostgresFilterCompiler.Compile(filter, options);
+        var outer = PostgresFilterCompiler.Compile(filter, options, qualifier: "t");
+        // Both compilations walk the same expression, so they number the same
+        // placeholders with the same values; a mismatch would bind the outer select
+        // to the wrong values, so it is refused.
+        if (!legs.Parameters.SequenceEqual(outer.Parameters, ParameterComparer.Instance))
+        {
+            throw new InvalidOperationException("The leg and outer filters bind different parameters; the query is refused.");
+        }
+        return (BuildHybridSql(options, ctx.PhysicalIndexName, legs.Sql, outer.Sql), legs.Parameters);
+    }
+
+    private sealed class ParameterComparer : IEqualityComparer<KeyValuePair<string, object>>
+    {
+        public static readonly ParameterComparer Instance = new();
+
+        public bool Equals(KeyValuePair<string, object> x, KeyValuePair<string, object> y) =>
+            string.Equals(x.Key, y.Key, StringComparison.Ordinal)
+            && (Equals(x.Value, y.Value)
+                || (x.Value is IEnumerable xs && y.Value is IEnumerable ys && x.Value is not string
+                    && xs.Cast<object?>().SequenceEqual(ys.Cast<object?>())));
+
+        public int GetHashCode(KeyValuePair<string, object> obj) => StringComparer.Ordinal.GetHashCode(obj.Key);
     }
 
     /// <summary>

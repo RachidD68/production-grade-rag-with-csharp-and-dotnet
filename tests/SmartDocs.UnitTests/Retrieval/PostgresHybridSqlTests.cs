@@ -135,6 +135,44 @@ public sealed class PostgresHybridSqlTests
     }
 
     [Fact]
+    public void BuildStatement_reads_the_pinned_table_and_binds_one_filter_shared_by_the_legs_and_the_outer_select()
+    {
+        var ctx = SmartDocs.UnitTests.Contracts.AuthorizationFixtures.Context(
+            tenant: "tenant-a", clearance: "Internal", groups: ["hr"], physicalIndex: "smartdocs__g-20261119-002");
+
+        var (sql, parameters) = PostgresHybridRetriever.BuildStatement(new PostgresHybridOptions(), ctx);
+
+        // The table executed is the generation the request is pinned to, never the configured default.
+        Assert.Equal(3, CountOf(sql, "\"smartdocs__g-20261119-002\""));
+        Assert.DoesNotContain("\"chunks\"", sql, StringComparison.Ordinal);
+
+        // The compiled context filter appears three times: dense leg, sparse leg, outer select.
+        var placeholders = System.Text.RegularExpressions.Regex.Matches(sql, "@f[0-9]+")
+            .Select(m => m.Value[1..]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        Assert.NotEmpty(placeholders);
+        Assert.Equal(placeholders, parameters.Select(p => p.Key).Order(StringComparer.Ordinal).ToArray());
+        foreach (var name in placeholders)
+        {
+            Assert.Equal(3, CountOf(sql, "@" + name + ")") + CountOf(sql, "@" + name + " ") + CountOf(sql, "@" + name + ","));
+        }
+        Assert.Equal(3, CountOf(sql, "\"tenant_id\" = @"));
+        Assert.Contains("t.\"tenant_id\" = @", sql, StringComparison.Ordinal);
+        Assert.Contains(parameters, p => p.Value is "tenant-a");
+    }
+
+    [Fact]
+    public void BuildStatement_of_two_contexts_binds_each_tenant_without_sharing_values()
+    {
+        var a = PostgresHybridRetriever.BuildStatement(new PostgresHybridOptions(), SmartDocs.UnitTests.Contracts.AuthorizationFixtures.Context(tenant: "tenant-a"));
+        var b = PostgresHybridRetriever.BuildStatement(new PostgresHybridOptions(), SmartDocs.UnitTests.Contracts.AuthorizationFixtures.Context(tenant: "tenant-b"));
+
+        Assert.Equal(a.Sql, b.Sql);
+        Assert.Contains(a.Parameters, p => p.Value is "tenant-a");
+        Assert.DoesNotContain(a.Parameters, p => p.Value is "tenant-b");
+        Assert.Contains(b.Parameters, p => p.Value is "tenant-b");
+    }
+
+    [Fact]
     public async Task With_an_accessor_but_no_context_the_retriever_refuses_before_querying()
     {
         await using var dataSource = Npgsql.NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Timeout=1");
