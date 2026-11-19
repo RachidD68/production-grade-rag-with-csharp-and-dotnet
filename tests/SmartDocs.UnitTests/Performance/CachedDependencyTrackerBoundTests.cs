@@ -1,3 +1,4 @@
+using SmartDocs.Core.Documents;
 using SmartDocs.Performance;
 
 namespace SmartDocs.UnitTests.Performance;
@@ -59,4 +60,30 @@ public sealed class CachedDependencyTrackerBoundTests
         Assert.Empty(tracker.DrainKeysForChunks(["doc-2#0"]));
         Assert.Empty(tracker.ChunksForDocument("doc-2"));
     }
+
+    [Fact]
+    public void Rows_are_tracked_by_storage_key_and_documents_by_tenant()
+    {
+        var tracker = new CachedDependencyTracker();
+        var a1 = Row("tenant-a", "sha-1");
+        var a2 = Row("tenant-a", "sha-2");
+        var b1 = Row("tenant-b", "sha-1");
+        tracker.RegisterEntry("old", [a1]);
+        tracker.RegisterEntry("new", [a2]);
+        tracker.RegisterEntry("other-tenant", [b1]);
+
+        Assert.Equal([a1.StorageKey, a2.StorageKey], tracker.StorageKeysForDocument("tenant-a", "doc-1").OrderBy(k => k.Version));
+        Assert.Equal([b1.StorageKey], tracker.StorageKeysForDocument("tenant-b", "doc-1"));
+        Assert.Equal(["old"], tracker.DrainKeysForStorageKeys([a1.StorageKey]));   // one version, one tenant
+        Assert.Equal(2, tracker.TrackedEntryCount);
+        Assert.Equal(["doc-1#0"], tracker.ChunksForDocument("doc-1"));
+    }
+
+    private static DocumentChunk Row(string tenant, string version) =>
+        new("doc-1#0", "doc-1", 0, "text", 0, 4,
+            new DocumentMetadata("doc-1", "x", "x", "x", "Internal", "Policy", 2026, "x", new DateOnly(2026, 1, 1), "x")
+            {
+                TenantId = tenant,
+                DocumentVersion = version,
+            });
 }

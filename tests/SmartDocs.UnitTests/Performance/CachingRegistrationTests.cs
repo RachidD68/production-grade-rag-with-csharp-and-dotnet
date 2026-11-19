@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
+using SmartDocs.Core.Registry;
 using SmartDocs.Generation;
 using SmartDocs.Performance;
 using SmartDocs.Performance.Caching;
@@ -123,6 +124,22 @@ public sealed class CachingRegistrationTests
         using var scope = provider.CreateScope();
 
         Assert.IsType<ResponseCache>(scope.ServiceProvider.GetRequiredService<IRagPipeline>());
+    }
+
+    [Fact]
+    public void The_caches_register_one_invalidator_as_a_publication_observer()
+    {
+        var services = new ServiceCollection();
+        services.AddDistributedMemoryCache();
+        services.AddSingleton<IRetriever>(new CountingRetriever());
+        services.AddSingleton<IRagPipeline, NullPipeline>();
+        services.AddRetrievalCache();
+        services.AddResponseCache(new ResponseCacheIdentity("prompt-v1", "m"));
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+
+        var observer = Assert.Single(provider.GetServices<IPublicationObserver>());
+
+        Assert.Same(provider.GetRequiredService<CacheInvalidator>(), observer);
     }
 
     [Fact]

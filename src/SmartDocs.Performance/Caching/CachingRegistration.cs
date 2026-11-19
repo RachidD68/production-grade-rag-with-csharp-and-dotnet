@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Authorization;
+using SmartDocs.Core.Registry;
 using SmartDocs.Generation;
 
 namespace SmartDocs.Performance.Caching;
@@ -52,7 +53,8 @@ public static class CachingRegistration
     /// <summary>
     /// Decorate the last registered <see cref="IRetriever"/> with a scoped
     /// <see cref="RetrievalCache"/>. The inner registration keeps its own lifetime. A
-    /// registered <see cref="IDisclosureGuard"/> reauthorizes every hit.
+    /// registered <see cref="IDisclosureGuard"/> reauthorizes every hit, and a singleton
+    /// <see cref="CacheInvalidator"/> is registered as an <see cref="IPublicationObserver"/>.
     /// </summary>
     /// <param name="services">The DI service collection.</param>
     /// <param name="ttl">Entry time-to-live; <see langword="null"/> uses the cache's default.</param>
@@ -62,6 +64,7 @@ public static class CachingRegistration
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddSmartDocsCacheScope();
+        AddPublicationInvalidation(services);
         var innerKey = Decorate<IRetriever>(services, nameof(AddRetrievalCache));
         services.AddScoped<IRetriever>(sp => new RetrievalCache(
             sp.GetRequiredKeyedService<IRetriever>(innerKey),
@@ -76,7 +79,8 @@ public static class CachingRegistration
     /// <summary>
     /// Decorate the last registered <see cref="IRagPipeline"/> with a scoped
     /// <see cref="ResponseCache"/>. The inner registration keeps its own lifetime. A
-    /// registered <see cref="IDisclosureGuard"/> reauthorizes every hit.
+    /// registered <see cref="IDisclosureGuard"/> reauthorizes every hit, and a singleton
+    /// <see cref="CacheInvalidator"/> is registered as an <see cref="IPublicationObserver"/>.
     /// </summary>
     /// <param name="services">The DI service collection.</param>
     /// <param name="identity">The prompt template and model the cached answers depend on.</param>
@@ -91,6 +95,7 @@ public static class CachingRegistration
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(identity);
         services.AddSmartDocsCacheScope();
+        AddPublicationInvalidation(services);
         var innerKey = Decorate<IRagPipeline>(services, nameof(AddResponseCache));
         services.AddScoped<IRagPipeline>(sp => new ResponseCache(
             sp.GetRequiredKeyedService<IRagPipeline>(innerKey),
@@ -101,6 +106,18 @@ public static class CachingRegistration
             sp.GetRequiredService<CachedDependencyTracker>(),
             sp.GetService<IDisclosureGuard>()));
         return services;
+    }
+
+    // One CacheInvalidator over the shared tracker, also registered as an
+    // IPublicationObserver so a DocumentPublicationService composed from the same
+    // container evicts the cached entries that cited a republished document.
+    private static void AddPublicationInvalidation(IServiceCollection services)
+    {
+        services.TryAddSingleton(sp => new CacheInvalidator(
+            sp.GetRequiredService<IDistributedCache>(),
+            sp.GetRequiredService<CachedDependencyTracker>()));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPublicationObserver, CacheInvalidator>(
+            sp => sp.GetRequiredService<CacheInvalidator>()));
     }
 
     // Move the last TService registration under a private service key, keeping its

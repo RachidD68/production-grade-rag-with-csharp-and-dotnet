@@ -62,10 +62,10 @@ public sealed class RetrievalCache : IRetriever
     /// <param name="scope">The current caller's access partition. A scope without a partition bypasses the cache.</param>
     /// <param name="ttl">Time-to-live for cached entries. Defaults to 5 minutes.</param>
     /// <param name="dependencies">
-    /// Optional reverse-dependency index (Ch 24). When supplied, each stored result
-    /// list registers the chunk ids it returned, so a later
-    /// <see cref="CacheInvalidator.InvalidateForDocumentAsync"/> can evict it when a
-    /// source document changes. An entry the (full) index refuses is not stored.
+    /// Optional reverse-dependency index (Ch 24). When supplied, each stored result list
+    /// registers the storage keys of the rows it returned, so a later publication
+    /// (<see cref="CacheInvalidator.OnPublishedAsync"/>) can evict it. An entry the
+    /// (full) index refuses is not stored.
     /// </param>
     /// <param name="guard">
     /// Optional disclosure guard. When supplied, every hit is reauthorized at the
@@ -142,7 +142,7 @@ public sealed class RetrievalCache : IRetriever
         // the entry through the dependency tracker (Ch 24). If the tracker is full, do
         // not store an entry nothing could invalidate.
         if (_dependencies is not null
-            && !_dependencies.RegisterEntry(key, fresh.Select(r => r.Chunk.ChunkId), Ttl))
+            && !_dependencies.RegisterEntry(key, fresh.Select(r => r.Chunk), Ttl))
         {
             return fresh;
         }
