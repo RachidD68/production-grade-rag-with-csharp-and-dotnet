@@ -1,0 +1,152 @@
+using SmartDocs.Core.Generations;
+using SmartDocs.Ingestion.Generations;
+using SmartDocs.Ingestion.Chunking;
+using SmartDocs.Operations;
+using SmartDocs.Operations.Generations;
+using SmartDocs.UnitTests.Generations;
+
+namespace SmartDocs.UnitTests.Operations;
+
+/// <summary>
+/// <c>tools/SmartDocs.Reindex</c> is a thin command line over <see cref="ReindexCommands"/>;
+/// the parsing, the printed lines and the exit codes live in <see cref="ReindexCli"/>.
+/// </summary>
+public sealed class ReindexCliTests
+{
+    private static async Task<(int Exit, string Out, string Err)> RunAsync(ReindexHarness harness, params string[] args)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var exit = await ReindexCli.RunAsync(args, harness.Commands, output, error,
+            source => source == "corpus" ? ReindexFixtures.Source(ReindexFixtures.Corpus) : ReindexFixtures.Source(ReindexFixtures.Corpus[..1]));
+        return (exit, output.ToString().ReplaceLineEndings("\n"), error.ToString().ReplaceLineEndings("\n"));
+    }
+
+    private static async Task<string> DiscoverAsync(ReindexHarness harness)
+    {
+        var (exit, output, _) = await RunAsync(harness, "discover", "--model", "bag-of-words-256", "--dimensions", "256", "--reason", "first build");
+        Assert.Equal(0, exit);
+        return output.Split(' ')[1];
+    }
+
+    [Fact]
+    public async Task The_whole_runbook_runs_through_the_command_line()
+    {
+        var harness = new ReindexHarness();
+
+        var id = await DiscoverAsync(harness);
+        var build = await RunAsync(harness, "build", id, "--source", "corpus");
+        var validate = await RunAsync(harness, "validate", id);
+        var publish = await RunAsync(harness, "publish", id);
+        var status = await RunAsync(harness, "status");
+
+        Assert.Equal("g-20261119-001", id);
+        Assert.Equal((0, $"built {id} into docs__{id}: 4 published, 0 unchanged, 0 rejected, 0 stale, 0 skipped (4 documents)\n"), (build.Exit, build.Out));
+        Assert.Equal((0, $"validated {id}: Ready (docs=4 chunks=4)\n"), (validate.Exit, validate.Out));
+        Assert.Equal(0, publish.Exit);
+        Assert.Equal($"published {id}: pointer -> docs__{id} (published; erasures re-applied: 0 document(s); after erasure: 4 document(s), 4 chunk(s))\n", publish.Out);
+        Assert.StartsWith($"active: {id} -> docs__{id} (pointer revision 1)\n* {id}  Published", status.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Discover_builds_the_spec_from_its_options()
+    {
+        var harness = new ReindexHarness();
+
+        var (exit, output, _) = await RunAsync(harness, "discover", "--model", "bag-of-words-256", "--dimensions", "256",
+            "--distance", "dot", "--chunker", "recursive-400", "--parser", "markdown-frontmatter/2.0.0", "--format", "qdrant/hnsw-m16-ef128/v1", "--reason", "smaller chunks");
+
+        Assert.Equal(0, exit);
+        Assert.Equal("discovered g-20261119-001 (docs__g-20261119-001) bag-of-words-256/256 dot, chunker recursive-400\n", output);
+        var spec = (await harness.Generations.GetAsync("g-20261119-001"))!.Spec;
+        Assert.Equal("qdrant/hnsw-m16-ef128/v1", spec.IndexFormatVersion);
+        Assert.Equal("smaller chunks", spec.Reason);
+        Assert.Equal(new SmartDocs.Core.Documents.ParserIdentity("markdown-frontmatter", "2.0.0"), Assert.Single(spec.Parsers));
+    }
+
+    [Fact]
+    public async Task A_failed_validation_exits_1_and_prints_each_problem()
+    {
+        var harness = new ReindexHarness(options: new GenerationLifecycleOptions { MinChunkCount = 2 });
+        var id = await DiscoverAsync(harness);
+        await RunAsync(harness, "build", id, "--source", "one-document");
+
+        var (exit, output, _) = await RunAsync(harness, "validate", id);
+
+        Assert.Equal(1, exit);
+        Assert.Equal($"validated {id}: Failed (docs=1 chunks=1)\n  ! chunk count 1 is below the minimum 2\n", output);
+    }
+
+    [Fact]
+    public async Task A_refused_command_exits_1_with_the_reason_on_stderr()
+    {
+        var harness = new ReindexHarness();
+        var id = await DiscoverAsync(harness);
+
+        var (exit, output, error) = await RunAsync(harness, "publish", id);
+
+        Assert.Equal(1, exit);
+        Assert.Empty(output);
+        Assert.Equal($"error: Generation '{id}' cannot move from Discovered to Published.\n", error);
+    }
+
+    [Theory]
+    [InlineData()]
+    [InlineData("frobnicate")]
+    [InlineData("build")]
+    [InlineData("build", "g-1")]
+    [InlineData("discover", "--model", "m")]
+    [InlineData("discover", "--model", "m", "--dimensions", "many")]
+    public async Task A_usage_error_exits_2_and_prints_the_usage(params string[] args)
+    {
+        var harness = new ReindexHarness();
+
+        var (exit, _, error) = await RunAsync(harness, args);
+
+        Assert.Equal(2, exit);
+        Assert.Contains("usage: smartdocs-reindex", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Rollback_retire_and_collect_print_one_line_each()
+    {
+        var harness = new ReindexHarness(options: new GenerationLifecycleOptions { RetentionPeriod = TimeSpan.Zero });
+        var g1 = await harness.PublishedAsync();
+        var g2 = await harness.PublishedAsync();
+        var g3 = await harness.Commands.DiscoverAsync(ReindexFixtures.Spec);
+        await harness.Commands.BuildAsync(g3.Id, ReindexFixtures.Source(ReindexFixtures.Corpus));
+        await harness.Commands.ValidateAsync(g3.Id);
+
+        var rollback = await RunAsync(harness, "rollback");
+        var retire = await RunAsync(harness, "retire", g3.Id);
+        var collect = await RunAsync(harness, "collect", g2.Id);
+
+        Assert.Equal((0, $"rolled back to {g1.Id}: pointer -> docs__{g1.Id}\n"), (rollback.Exit, rollback.Out));
+        Assert.Equal((0, $"retired {g3.Id}\n"), (retire.Exit, retire.Out));
+        Assert.Equal((0, $"collected {g2.Id}: index docs__{g2.Id} dropped\n"), (collect.Exit, collect.Out));
+    }
+
+    [Fact]
+    public async Task The_directory_source_reads_each_text_file_as_one_revised_document()
+    {
+        using var dir = new TempFolder();
+        await File.WriteAllTextAsync(dir.File("vacation.md"), "Employees accrue twenty paid vacation days per fiscal year.");
+        await File.WriteAllTextAsync(dir.File("remote.txt"), "Remote work is allowed up to three days per week.");
+        await File.WriteAllTextAsync(dir.File("ignored.json"), "{}");
+        var parser = new SmartDocs.Core.Documents.ParserIdentity("plain-text", "1.0");
+
+        List<BackfillDocument> documents = [];
+        await foreach (var document in ReindexSources.FromDirectory(dir.Path, "tenant-a", new RecursiveCharacterChunker(), parser))
+        {
+            documents.Add(document);
+        }
+
+        Assert.Equal(["remote", "vacation"], documents.Select(d => d.Revision.DocumentId));
+        var remote = documents[0];
+        Assert.Equal("tenant-a", remote.Revision.TenantId);
+        Assert.Equal(parser, remote.Revision.Parser);
+        Assert.Equal(File.GetLastWriteTimeUtc(dir.File("remote.txt")).Ticks, remote.Revision.SourceSequence);
+        Assert.StartsWith("sha-", remote.Revision.Version, StringComparison.Ordinal);
+        Assert.Equal("remote#0", Assert.Single(remote.Chunks).ChunkId);
+    }
+}
