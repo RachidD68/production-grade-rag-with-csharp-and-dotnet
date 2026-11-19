@@ -84,3 +84,7 @@ infra/data/
 
 # Concatenated source dumps generated for review tooling (regenerate as needed)
 *_Code.txt
+
+# Local tooling: agent worktrees and per-machine launch profiles
+.claude/
+**/Properties/launchSettings.json
