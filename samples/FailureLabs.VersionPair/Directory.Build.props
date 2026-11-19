@@ -16,4 +16,14 @@
     <BaseOutputPath>$(MSBuildThisFileDirectory)bin\$(LabVariant)\</BaseOutputPath>
   </PropertyGroup>
 
+  <!--
+    The Broken set pins an old Microsoft.Extensions.AI.OpenAI on purpose. A future
+    vulnerability advisory on that release would raise NU1901-NU1904 at restore,
+    and warnings-as-errors would then fail the build (exit 1) before the lab can
+    show its TypeLoadException (exit 3). The audit warnings are silenced here only.
+  -->
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);NU1901;NU1902;NU1903;NU1904</NoWarn>
+  </PropertyGroup>
+
 </Project>
