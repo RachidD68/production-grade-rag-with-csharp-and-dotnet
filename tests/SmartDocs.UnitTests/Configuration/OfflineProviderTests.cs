@@ -19,12 +19,15 @@ public sealed class OfflineProviderTests
         return new ServiceCollection().AddSmartDocsCore(configuration).BuildServiceProvider();
     }
 
+    private const string Prompt = "[Source 1] Parental leave is sixteen weeks.\n\nQuestion: How long is parental leave?";
+
     [Fact]
-    public void Offline_provider_maps_to_the_core_offline_clients()
+    public async Task Offline_provider_maps_to_the_core_offline_clients()
     {
         using var sp = Build(new() { ["SmartDocs:Llm:Provider"] = "Offline" });
 
-        Assert.IsType<OfflineExtractiveChatClient>(sp.GetRequiredService<IChatClient>());
+        var answer = await sp.GetRequiredService<IChatClient>().GetResponseAsync(Prompt);
+        Assert.Equal(OfflineExtractiveChatClient.Answer(Prompt), answer.Text);
         Assert.IsType<HashingEmbeddingGenerator>(sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
     }
 
@@ -47,6 +50,22 @@ public sealed class OfflineProviderTests
     {
         using var sp = Build(new() { ["SmartDocs:Llm:Provider"] = "offline" });
 
-        Assert.IsType<OfflineExtractiveChatClient>(sp.GetRequiredService<IChatClient>());
+        Assert.IsType<HashingEmbeddingGenerator>(sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
+    }
+
+    [Fact]
+    public async Task Offline_provider_streams_the_same_answer_it_returns()
+    {
+        // The SSE endpoint streams; the offline client answers in one piece, so the
+        // provider replays that answer as stream updates.
+        using var sp = Build(new() { ["SmartDocs:Llm:Provider"] = "Offline" });
+        var chat = sp.GetRequiredService<IChatClient>();
+        const string prompt = "[Source 1] Parental leave is sixteen weeks.\n\nQuestion: How long is parental leave?";
+
+        var whole = await chat.GetResponseAsync(prompt);
+        var streamed = await chat.GetStreamingResponseAsync(prompt).ToChatResponseAsync();
+
+        Assert.Equal(whole.Text, streamed.Text);
+        Assert.Contains("[Source 1]", streamed.Text, StringComparison.Ordinal);
     }
 }

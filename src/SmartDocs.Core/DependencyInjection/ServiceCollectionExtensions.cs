@@ -83,7 +83,7 @@ public static class ServiceCollectionExtensions
                 .GetChatClient(options.ChatModel)
                 .AsIChatClient(),
 
-            LlmProvider.Offline => new OfflineExtractiveChatClient(),
+            LlmProvider.Offline => new OfflineChatClient(),
 
             _ => throw new InvalidOperationException($"Unsupported provider: {options.Provider}"),
         };
