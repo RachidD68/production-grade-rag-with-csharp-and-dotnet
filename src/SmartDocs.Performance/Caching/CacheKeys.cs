@@ -1,6 +1,4 @@
-using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
+using SmartDocs.Core.Hashing;
 
 namespace SmartDocs.Performance.Caching;
 
@@ -18,16 +16,8 @@ internal static class CacheKeys
     /// Lower-case hex SHA-256 of the length-prefixed concatenation of
     /// <paramref name="parts"/>. Length prefixes make the encoding injective, so no
     /// choice of field values (e.g. one containing a delimiter) can make two
-    /// different tuples produce the same digest input.
+    /// different tuples produce the same digest input. Delegates to
+    /// <see cref="KeyDigest.Of"/>, the digest the whole stack shares.
     /// </summary>
-    public static string Digest(params string[] parts)
-    {
-        var builder = new StringBuilder();
-        foreach (var part in parts)
-        {
-            builder.Append(part.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(part).Append('|');
-        }
-
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString())));
-    }
+    public static string Digest(params string[] parts) => KeyDigest.Of(parts);
 }

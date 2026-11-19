@@ -2,6 +2,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Ingestion.Embeddings;
 using SmartDocs.Retrieval.VectorStores;
 using SmartDocs.Routing.DependencyInjection;

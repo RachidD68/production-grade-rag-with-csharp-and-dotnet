@@ -1,4 +1,5 @@
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Filtering;
 

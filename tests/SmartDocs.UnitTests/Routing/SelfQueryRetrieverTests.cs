@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Ingestion.Embeddings;
 using SmartDocs.Retrieval.VectorStores;

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Configuration;
 using SmartDocs.Core.Tokens;
 using SmartDocs.Generation;

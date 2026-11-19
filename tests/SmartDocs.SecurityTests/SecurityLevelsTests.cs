@@ -1,4 +1,4 @@
-using SmartDocs.Security;
+using SmartDocs.Core.Authorization;
 
 namespace SmartDocs.SecurityTests;
 

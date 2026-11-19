@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Filtering;
 using SmartDocs.Generation.Citations;

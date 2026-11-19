@@ -1,4 +1,4 @@
-namespace SmartDocs.Security;
+namespace SmartDocs.Core.Authorization;
 
 /// <summary>
 /// Sensitivity ladder for documents and user clearances, ascending. A user may

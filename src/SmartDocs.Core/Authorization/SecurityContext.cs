@@ -1,6 +1,6 @@
 using SmartDocs.Core.Filtering;
 
-namespace SmartDocs.Routing.Filtering;
+namespace SmartDocs.Core.Authorization;
 
 /// <summary>
 /// The caller's authorization scope, derived from the authenticated principal —
@@ -18,8 +18,11 @@ namespace SmartDocs.Routing.Filtering;
 /// <param name="Silo">When set, restricts results to this silo.</param>
 public sealed record SecurityContext(string ClearanceLevel, string? Office = null, string? Silo = null)
 {
-    /// <summary>Confidentiality levels in ascending order of sensitivity.</summary>
-    private static readonly string[] Levels = ["Public", "Internal", "Restricted", "Confidential"];
+    /// <summary>
+    /// Confidentiality levels in ascending order of sensitivity, taken from
+    /// <see cref="SecurityLevel"/> so the filter and the enum share one ladder.
+    /// </summary>
+    private static readonly string[] Levels = Enum.GetNames<SecurityLevel>();
 
     /// <summary>
     /// Builds the always-on security filter: a confidentiality ceiling ANDed

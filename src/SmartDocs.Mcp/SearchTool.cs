@@ -16,7 +16,7 @@ namespace SmartDocs.Mcp;
 /// <para>
 /// <strong>Authorize before any outbound hop.</strong> The caller scope is a
 /// <em>clearance / office / silo</em> scope (Chapter 11's
-/// <see cref="Routing.Filtering.SecurityContext"/>), derived from the
+/// <see cref="Core.Authorization.SecurityContext"/>), derived from the
 /// authenticated principal and never from the query. It is not tenant
 /// isolation: <see cref="DocumentMetadata"/> carries no tenant identity. Both
 /// tools push that scope into the store as a true pre-filter

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Configuration;
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Filtering;

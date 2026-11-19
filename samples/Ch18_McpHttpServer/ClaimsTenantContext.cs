@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Mcp;
 using SmartDocs.Routing.Filtering;
 

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Retrieval.Graph;
 using SmartDocs.Routing.Filtering;

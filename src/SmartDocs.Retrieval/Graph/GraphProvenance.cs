@@ -77,7 +77,7 @@ public static class GraphProvenance
     /// <summary>The level assumed when a source carries no recognized classification.</summary>
     public const string MostRestrictiveLevel = "Confidential";
 
-    // Same ordering as SecurityContext (Routing): Public < Internal < Restricted < Confidential.
+    // Same ordering as SecurityContext (Core.Authorization): Public < Internal < Restricted < Confidential.
     private static readonly string[] Levels = ["Public", "Internal", "Restricted", MostRestrictiveLevel];
 
     private const char ListSeparator = '|';

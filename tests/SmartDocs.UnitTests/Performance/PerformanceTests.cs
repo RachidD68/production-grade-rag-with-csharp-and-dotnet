@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Caching.Memory;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Performance;
 using SmartDocs.Performance.Caching;
 using SmartDocs.Routing.Filtering;

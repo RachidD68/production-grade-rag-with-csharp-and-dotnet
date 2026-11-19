@@ -1,3 +1,4 @@
+using SmartDocs.Core.Authorization;
 using SmartDocs.Routing.Filtering;
 
 namespace SmartDocs.Mcp;
