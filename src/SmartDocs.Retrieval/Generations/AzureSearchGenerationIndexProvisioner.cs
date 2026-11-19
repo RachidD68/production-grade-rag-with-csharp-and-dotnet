@@ -8,16 +8,24 @@ using SmartDocs.Retrieval.VectorStores;
 namespace SmartDocs.Retrieval.Generations;
 
 /// <summary>
-/// Creates, opens and drops the Azure AI Search index of a generation. The index is
-/// named <see cref="IndexGeneration.PhysicalIndexName"/> (<c>{alias}__{id}</c>) and
-/// built from the generation's <see cref="EmbeddingProfile"/>: its dimensions and
-/// its distance (<c>cosine</c>, <c>dot</c> or <c>euclid</c>).
+/// Creates, opens and drops the Azure AI Search index of a generation, built from
+/// the generation's <see cref="EmbeddingProfile"/>: its dimensions and its distance
+/// (<c>cosine</c>, <c>dot</c> or <c>euclid</c>).
 /// </summary>
 /// <remarks>
+/// <para>
+/// Azure AI Search index and alias names allow lowercase letters, digits and dashes
+/// only, so the registry's <see cref="IndexGeneration.PhysicalIndexName"/>
+/// <c>{alias}__{id}</c> is created as <c>{alias}--{id}</c> (<see cref="ServiceIndexName"/>).
+/// The alias pointer names that same index, so a request pinned through the pointer
+/// carries the service name in <c>RetrievalContext.PhysicalIndexName</c>.
+/// </para>
+/// <para>
 /// <see cref="Open"/> makes no service call and never creates anything: a reader
 /// pinned to a generation queries its existing index. Only <see cref="CreateAsync"/>
 /// calls <see cref="AzureAiSearchVectorStore.EnsureCollectionExistsAsync"/>, which
 /// also refuses a name that is an alias.
+/// </para>
 /// </remarks>
 public sealed class AzureSearchGenerationIndexProvisioner : IGenerationIndexProvisioner
 {
@@ -47,13 +55,35 @@ public sealed class AzureSearchGenerationIndexProvisioner : IGenerationIndexProv
         ArgumentNullException.ThrowIfNull(generation);
         try
         {
-            await _indexClient.DeleteIndexAsync(generation.PhysicalIndexName, cancellationToken).ConfigureAwait(false);
+            await _indexClient.DeleteIndexAsync(ServiceIndexName(generation.PhysicalIndexName), cancellationToken).ConfigureAwait(false);
         }
         catch (RequestFailedException ex) when (ex.Status == 404)
         {
             // Already gone: collect is idempotent.
         }
     }
+
+    /// <summary>
+    /// The Azure AI Search name of a physical index: <c>__</c> becomes <c>--</c>; a name
+    /// that is already a service name is returned unchanged.
+    /// </summary>
+    /// <exception cref="ArgumentException">The result is not a valid index name (lowercase letters, digits and dashes, starting and ending alphanumeric, at most 128 characters).</exception>
+    public static string ServiceIndexName(string physicalIndexName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(physicalIndexName);
+        var name = physicalIndexName.Replace("__", "--", StringComparison.Ordinal);
+        var valid = name.Length <= 128
+            && IsLowerAlphanumeric(name[0])
+            && IsLowerAlphanumeric(name[^1])
+            && name.All(c => IsLowerAlphanumeric(c) || c == '-');
+        return valid
+            ? name
+            : throw new ArgumentException(
+                $"'{physicalIndexName}' does not map to a valid Azure AI Search index name (lowercase letters, digits and dashes).",
+                nameof(physicalIndexName));
+    }
+
+    private static bool IsLowerAlphanumeric(char c) => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c);
 
     /// <summary>Maps an <see cref="EmbeddingProfile.Distance"/> to the HNSW metric.</summary>
     /// <exception cref="NotSupportedException">The distance is not <c>cosine</c>, <c>dot</c> or <c>euclid</c>.</exception>
@@ -70,6 +100,6 @@ public sealed class AzureSearchGenerationIndexProvisioner : IGenerationIndexProv
         ArgumentNullException.ThrowIfNull(generation);
         var embedding = generation.Spec.Embedding;
         return new AzureAiSearchVectorStore(
-            _indexClient, generation.PhysicalIndexName, embedding.Dimensions, MetricOf(embedding.Distance));
+            _indexClient, ServiceIndexName(generation.PhysicalIndexName), embedding.Dimensions, MetricOf(embedding.Distance));
     }
 }

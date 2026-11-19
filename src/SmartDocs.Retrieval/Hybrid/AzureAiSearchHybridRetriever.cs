@@ -8,6 +8,7 @@ using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Retrieval.Filtering;
+using SmartDocs.Retrieval.Generations;
 using SmartDocs.Retrieval.VectorStores;
 
 namespace SmartDocs.Retrieval.Hybrid;
@@ -215,7 +216,9 @@ public sealed class AzureAiSearchHybridRetriever : IRetriever
         // a null here is a programming error. Never drop the base filter: fail closed.
         var filter = AzureSearchFilterCompiler.TryCompile(ctx.ToFilter())
             ?? throw new InvalidOperationException("The RetrievalContext filter did not compile to OData; the query is refused.");
-        return (ctx.PhysicalIndexName, filter);
+        // The pointer already hands out the service name; a registry-form name
+        // ({alias}__{id}) is mapped the same way the provisioner created it.
+        return (AzureSearchGenerationIndexProvisioner.ServiceIndexName(ctx.PhysicalIndexName), filter);
     }
 
     /// <summary>The search request of one hybrid query. Extracted so it is assertable without a live service.</summary>

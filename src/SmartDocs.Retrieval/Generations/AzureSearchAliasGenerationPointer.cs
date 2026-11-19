@@ -7,7 +7,9 @@ namespace SmartDocs.Retrieval.Generations;
 
 /// <summary>
 /// The active-generation pointer as an Azure AI Search alias. The alias names the
-/// physical index <c>{alias}__{generationId}</c> of the published generation, and
+/// physical index of the published generation, <c>{alias}--{generationId}</c> (the
+/// service form of the registry's <c>{alias}__{generationId}</c>, see
+/// <see cref="AzureSearchGenerationIndexProvisioner.ServiceIndexName"/>), and
 /// <see cref="ActiveGeneration.Revision"/> is the alias ETag.
 /// </summary>
 /// <remarks>
@@ -66,13 +68,14 @@ public sealed class AzureSearchAliasGenerationPointer : IActiveGenerationPointer
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(next);
+        var physical = AzureSearchGenerationIndexProvisioner.ServiceIndexName(next.PhysicalIndexName);
 
         if (expected is null)
         {
             try
             {
                 await _indexClient
-                    .CreateAliasAsync(new SearchAlias(AliasName, next.PhysicalIndexName), cancellationToken)
+                    .CreateAliasAsync(new SearchAlias(AliasName, physical), cancellationToken)
                     .ConfigureAwait(false);
                 return true;
             }
@@ -89,7 +92,7 @@ public sealed class AzureSearchAliasGenerationPointer : IActiveGenerationPointer
         }
 
         current.Indexes.Clear();
-        current.Indexes.Add(next.PhysicalIndexName);
+        current.Indexes.Add(physical);
         try
         {
             await _indexClient
@@ -104,16 +107,22 @@ public sealed class AzureSearchAliasGenerationPointer : IActiveGenerationPointer
     }
 
     /// <summary>
-    /// The generation id of a physical index name: the part after <c>{alias}__</c>.
-    /// An alias that points at an index outside that naming scheme (one made by hand
-    /// before generations existed) reports the index name itself as the id.
+    /// The generation id of a physical index name: the part after <c>{alias}--</c>
+    /// (or <c>{alias}__</c>). An alias that points at an index outside that naming
+    /// scheme (one made by hand before generations existed) reports the index name
+    /// itself as the id.
     /// </summary>
     internal static string GenerationIdOf(string aliasName, string physicalIndexName)
     {
-        var prefix = aliasName + "__";
-        return physicalIndexName.StartsWith(prefix, StringComparison.Ordinal) && physicalIndexName.Length > prefix.Length
-            ? physicalIndexName[prefix.Length..]
-            : physicalIndexName;
+        foreach (var separator in (ReadOnlySpan<string>)["--", "__"])
+        {
+            var prefix = aliasName + separator;
+            if (physicalIndexName.StartsWith(prefix, StringComparison.Ordinal) && physicalIndexName.Length > prefix.Length)
+            {
+                return physicalIndexName[prefix.Length..];
+            }
+        }
+        return physicalIndexName;
     }
 
     private ActiveGeneration ToActive(SearchAlias alias)
