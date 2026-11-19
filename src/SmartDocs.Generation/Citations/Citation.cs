@@ -31,6 +31,14 @@ public enum CitationStatus
     /// the answer was produced (its text hash differs, or the chunk is gone).
     /// </summary>
     ChangedSinceAnswer = 4,
+
+    /// <summary>
+    /// On a replayed answer (explanation panel, audit replay, conversation history),
+    /// the caller may no longer see the cited row: another tenant's row, a revoked
+    /// grant, a clearance change or an unpublished version. The claim text and title
+    /// are blanked; the evidence pin is kept. Set only by <see cref="CitationReauthorizer"/>.
+    /// </summary>
+    Withheld = 5,
 }
 
 /// <summary>Wire labels for <see cref="CitationStatus"/> (the legacy <c>Confidence</c> string).</summary>
@@ -43,6 +51,7 @@ public static class CitationStatusLabels
         CitationStatus.Unsupported => "UNSUPPORTED",
         CitationStatus.InvalidMarker => "INVALID_MARKER",
         CitationStatus.ChangedSinceAnswer => "CHANGED_SINCE_ANSWER",
+        CitationStatus.Withheld => "WITHHELD",
         _ => "UNVERIFIED",
     };
 
@@ -57,6 +66,7 @@ public static class CitationStatusLabels
         "UNSUPPORTED" => CitationStatus.Unsupported,
         "INVALID_MARKER" => CitationStatus.InvalidMarker,
         "CHANGED_SINCE_ANSWER" => CitationStatus.ChangedSinceAnswer,
+        "WITHHELD" => CitationStatus.Withheld,
         _ => CitationStatus.Unverified,
     };
 }
