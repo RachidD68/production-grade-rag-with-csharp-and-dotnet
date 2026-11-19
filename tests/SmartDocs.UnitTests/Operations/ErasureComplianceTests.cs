@@ -1,5 +1,12 @@
+using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
+using SmartDocs.Core.Documents;
+using SmartDocs.Generation.Citations;
+using SmartDocs.Mcp;
 using SmartDocs.Operations;
 using SmartDocs.Operations.Compliance;
+using SmartDocs.UnitTests.Authorization;
+using static SmartDocs.UnitTests.Authorization.AuthorizationWorld;
 
 namespace SmartDocs.UnitTests.Operations;
 
@@ -135,4 +142,148 @@ public sealed class ErasureComplianceTests
     [InlineData("   ")]
     public void Extension_requires_a_recorded_reason(string reason) =>
         Assert.ThrowsAny<ArgumentException>(() => new ErasureExtension(DateTimeOffset.UtcNow, reason));
+
+    // --- Replay after an erasure or a revocation (explanation panel, compliance dashboard) ---
+
+    private const string Budget = "The 2026 budget is frozen.";
+    private const string Leave = "Employees get 25 days.";
+
+    private static async Task<(AuthorizationWorld World, RetrievalContext Alice, DocumentChunk Budget, DocumentChunk Leave, ExplanationContext Answer)> AnsweredAsync()
+    {
+        var world = new AuthorizationWorld(TimeSpan.Zero);
+        var alice = world.Grant("tenant-a", "alice", "Internal", "finance");
+        var budget = await world.PublishAsync("tenant-a", "doc-fin", Budget, Axis(0), group: "finance");
+        var leave = await world.PublishAsync("tenant-a", "doc-hr", Leave, Axis(1));
+        IReadOnlyList<RetrievalResult> sources = [Hit(budget), Hit(leave)];
+        const string text = "The budget is frozen [Source 1]. Leave is 25 days [Source 2].";
+        var answer = new ExplanationContext(text, 0.9, CitationPipeline.ExtractCitations(text, sources), ["retrieved 2 sources"], "chat-model", "2026-01-01");
+        return (world, alice, budget, leave, answer);
+    }
+
+    private static ExplanationPanel HighRiskPanel(AuthorizationWorld world) =>
+        new(new FixedRiskClassifier(RiskClassification.High), new CitationReauthorizer(world.Guard));
+
+    [Fact]
+    public async Task A_fresh_panel_shows_each_citations_evidence_pin()
+    {
+        var (_, _, budget, leave, answer) = await AnsweredAsync();
+
+        var view = new ExplanationPanel(new FixedRiskClassifier(RiskClassification.High)).Render(answer);
+
+        Assert.False(view.AnswerWithheld);
+        Assert.Equal(answer.Answer, view.Answer);
+        Assert.Equal([budget.StorageKey, leave.StorageKey], view.Evidence.Select(e => e.StorageKey));
+        Assert.Equal(ContentHash.Sha256Hex(Budget), view.Evidence[0].ContentSha256);
+    }
+
+    [Fact]
+    public async Task A_replayed_panel_after_revocation_withholds_the_answer_and_the_revoked_citation()
+    {
+        var (world, alice, budget, leave, answer) = await AnsweredAsync();
+        world.Entitlements.Revoke("tenant-a", "alice", "finance");
+
+        var view = await HighRiskPanel(world).RenderReplayAsync(alice, answer, [Hit(budget), Hit(leave)]);
+
+        Assert.True(view.AnswerWithheld);
+        Assert.Equal(CitationReauthorizer.WithheldAnswer, view.Answer);
+        Assert.Equal(1, view.WithheldCount);
+        Assert.Equal(CitationStatus.Withheld, view.CitedChunks[0].Status);
+        Assert.Equal(string.Empty, view.CitedChunks[0].Title);
+        Assert.All(view.CitedChunks, c => Assert.DoesNotContain("budget", c.ClaimText, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(budget.StorageKey, view.Evidence[0].StorageKey);   // the pin is identity, not content
+        Assert.Contains(view.Chips, c => c.Label == "Withheld" && c.Value == "1");
+    }
+
+    [Fact]
+    public async Task A_replayed_panel_after_the_subjects_erasure_withholds_the_citation_whose_row_is_gone()
+    {
+        var (world, alice, _, leave, answer) = await AnsweredAsync();
+
+        // The erased row is no longer in the store: only the leave row can be supplied.
+        var view = await HighRiskPanel(world).RenderReplayAsync(alice, answer, [Hit(leave)]);
+
+        Assert.True(view.AnswerWithheld);
+        Assert.Equal(CitationStatus.Withheld, view.CitedChunks[0].Status);
+        Assert.NotEqual(CitationStatus.Withheld, view.CitedChunks[1].Status);
+    }
+
+    [Fact]
+    public async Task A_replayed_panel_marks_a_citation_whose_row_text_changed_under_the_same_key()
+    {
+        var (world, alice, budget, leave, answer) = await AnsweredAsync();
+        var tampered = budget with { Text = "The 2026 budget is unlimited." };
+
+        var view = await HighRiskPanel(world).RenderReplayAsync(alice, answer, [Hit(tampered), Hit(leave)]);
+
+        Assert.Equal(CitationStatus.ChangedSinceAnswer, view.CitedChunks[0].Status);
+        Assert.Equal(1, view.ChangedCount);
+        Assert.Contains(view.Chips, c => c.Label == "Changed since answer" && c.Value == "1");
+    }
+
+    [Fact]
+    public async Task A_limited_risk_replay_shows_chips_only_but_still_withholds_the_answer()
+    {
+        var (world, alice, budget, leave, answer) = await AnsweredAsync();
+        world.Entitlements.Revoke("tenant-a", "alice", "finance");
+        var panel = new ExplanationPanel(new FixedRiskClassifier(RiskClassification.Limited), new CitationReauthorizer(world.Guard));
+
+        var view = await panel.RenderReplayAsync(alice, answer, [Hit(budget), Hit(leave)]);
+
+        Assert.False(view.ShowFullPanel);
+        Assert.Empty(view.CitedChunks);
+        Assert.True(view.AnswerWithheld);
+        Assert.Equal(CitationReauthorizer.WithheldAnswer, view.Answer);
+    }
+
+    [Fact]
+    public async Task A_replay_without_a_reauthorizer_is_refused()
+    {
+        var (_, alice, budget, leave, answer) = await AnsweredAsync();
+        var panel = new ExplanationPanel(new FixedRiskClassifier(RiskClassification.High));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await panel.RenderReplayAsync(alice, answer, [Hit(budget), Hit(leave)]));
+    }
+
+    private static AuditEntry AuditRow(RetrievalContext context, ExplanationContext answer, params DocumentChunk[] sources) =>
+        new(DateTimeOffset.UnixEpoch, "Is the budget frozen?", [.. sources.Select(s => s.ChunkId)], answer.Answer, answer.Citations, 0.9, context.SubjectId,
+            QueryId: "q-1", TenantId: context.TenantId, RequestId: context.RequestId, AclPolicyVersion: context.AclPolicyVersion,
+            IndexGeneration: context.IndexGeneration, RetrievedEvidence: [.. sources.Select(s => s.ToEvidence())]);
+
+    [Fact]
+    public async Task The_dashboard_replays_an_audit_row_through_the_reauthorizer_and_reads_its_evidence()
+    {
+        var (world, alice, budget, leave, answer) = await AnsweredAsync();
+        var row = AuditRow(alice, answer, budget, leave);
+        var dashboard = new ComplianceDashboard(reauthorizer: new CitationReauthorizer(world.Guard));
+
+        var before = await dashboard.ReplayAsync(alice, row, new InMemoryChunkLookup([budget, leave]));
+        world.Entitlements.Revoke("tenant-a", "alice", "finance");
+        var reviewer = world.Grant("tenant-a", "alice", "Internal");
+        var after = await dashboard.ReplayAsync(reviewer, row, new InMemoryChunkLookup([budget, leave]));
+
+        Assert.False(before.AnswerWithheld);
+        Assert.Equal(row.Response, before.Response);
+        Assert.False(before.AclChangedSinceAnswer);
+        Assert.Equal(AuthorizationWorld.Generation, before.IndexGeneration);
+        Assert.Equal(row.RetrievedEvidence, before.AnsweredFrom);
+        Assert.True(after.AnswerWithheld);
+        Assert.Equal(CitationReauthorizer.WithheldAnswer, after.Response);
+        Assert.True(after.AclChangedSinceAnswer);
+        Assert.Equal(1, after.WithheldCount);
+    }
+
+    [Fact]
+    public async Task The_dashboard_never_supplies_another_tenants_row_found_under_the_cited_chunk_id()
+    {
+        var (world, alice, budget, leave, answer) = await AnsweredAsync();
+        var row = AuditRow(alice, answer, budget, leave);
+        var foreign = budget with { Metadata = budget.Metadata with { TenantId = "tenant-b" } };
+
+        var replay = await new ComplianceDashboard(reauthorizer: new CitationReauthorizer(world.Guard))
+            .ReplayAsync(alice, row, new InMemoryChunkLookup([foreign, leave]));
+
+        Assert.True(replay.AnswerWithheld);
+        Assert.Equal(CitationStatus.Withheld, replay.Citations[0].Status);
+        Assert.Empty(world.Alerts.Incidents);
+    }
 }
