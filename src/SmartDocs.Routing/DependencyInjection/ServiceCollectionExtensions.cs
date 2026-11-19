@@ -21,17 +21,16 @@ public static class ServiceCollectionExtensions
     /// <see cref="QueryConstructor"/> (needs a registered <see cref="Microsoft.Extensions.AI.IChatClient"/>)
     /// and <see cref="SelfQueryRetriever"/> as an additional
     /// <see cref="IRetriever"/>. The self-query retriever also needs an
-    /// <see cref="IEmbeddingService"/>, an <see cref="IVectorStore"/> (register a
-    /// store via the <c>AddSmartDocs*VectorStore</c> extensions), and a
-    /// <see cref="SecurityContext"/>.
+    /// <see cref="IEmbeddingService"/> and an <see cref="IVectorStore"/> (in a
+    /// multi-tenant host, the authorized reader store from
+    /// <c>AddSmartDocsAuthorizedRetrieval</c>).
     /// </summary>
     /// <remarks>
-    /// The <see cref="SecurityContext"/> is intentionally <em>not</em> registered
-    /// with a default here: it is auth-derived and must be supplied by the host
-    /// (e.g. as a scoped service built from the authenticated principal). Call
-    /// <see cref="AddSmartDocsRouting(IServiceCollection, SecurityContext)"/> to
-    /// register a fixed context, or register your own <see cref="SecurityContext"/>
-    /// before resolving <see cref="SelfQueryRetriever"/>.
+    /// The never-relaxed base scope is the request's <see cref="RetrievalContext"/>,
+    /// read through <see cref="IRetrievalContextAccessor"/>. When the host has not
+    /// registered an accessor, the ambient <see cref="AmbientRetrievalContextAccessor"/>
+    /// is added; a host scope factory (<see cref="IRetrievalScopeFactory"/>) begins the
+    /// context per request. A call outside a request scope is refused.
     /// </remarks>
     /// <param name="services">The DI container being built.</param>
     /// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
@@ -39,20 +38,18 @@ public static class ServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        services.TryAddSingleton<IRetrievalContextAccessor, AmbientRetrievalContextAccessor>();
         services.TryAddSingleton<QueryConstructor>();
         // Additive registration: composes with any other IRetriever already
         // registered (dense, hybrid, ...). Resolve SelfQueryRetriever directly,
         // or enumerate IRetriever to pick by Strategy == "self-query".
         //
-        // SCOPED, not singleton: this retriever takes a SecurityContext, which
-        // the remarks above tell multi-tenant hosts to register per request. A
-        // singleton would capture the FIRST request's clearance and then serve
-        // every later user under it -- a cross-tenant authorization leak. Scoped
-        // keeps the retriever's lifetime no longer than the context it holds.
-        // (Both registrations must be scoped: a singleton IRetriever wrapping a
-        // scoped retriever re-introduces the same capture one level up.)
-        services.AddScoped<SelfQueryRetriever>();
-        services.AddScoped<IRetriever>(sp => sp.GetRequiredService<SelfQueryRetriever>());
+        // SINGLETON is safe: the retriever holds no per-request state. It reads the
+        // ambient RetrievalContext on every call, so each request is filtered under
+        // its own tenant and entitlements (the first edition's captured
+        // SecurityContext, which forced a scoped lifetime, is gone).
+        services.TryAddSingleton<SelfQueryRetriever>();
+        services.AddSingleton<IRetriever>(sp => sp.GetRequiredService<SelfQueryRetriever>());
 
         // Query routing (Ch 12). The concrete routers are registered so a host can
         // resolve a specific strategy, and a MultiSourceRouter (rule-first, with an
@@ -69,23 +66,5 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<LlmClassifierRouter>()));
 
         return services;
-    }
-
-    /// <summary>
-    /// Registers the routing services together with a fixed, host-supplied
-    /// <see cref="SecurityContext"/>. Use this when the clearance scope is known
-    /// at composition time (samples, single-tenant hosts); multi-tenant hosts
-    /// should instead register a scoped <see cref="SecurityContext"/> per request
-    /// and call <see cref="AddSmartDocsRouting(IServiceCollection)"/>.
-    /// </summary>
-    public static IServiceCollection AddSmartDocsRouting(
-        this IServiceCollection services,
-        SecurityContext securityContext)
-    {
-        ArgumentNullException.ThrowIfNull(services);
-        ArgumentNullException.ThrowIfNull(securityContext);
-
-        services.TryAddSingleton(securityContext);
-        return services.AddSmartDocsRouting();
     }
 }

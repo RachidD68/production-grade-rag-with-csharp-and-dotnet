@@ -32,11 +32,22 @@ namespace SmartDocs.Routing.Filtering;
 /// </list>
 /// </para>
 /// <para>
-/// <b>Security is never relaxed.</b> The <see cref="SecurityContext"/> filter is
-/// ANDed into every pass and is never a candidate for dropping, so relaxation can
-/// only widen the <em>optional</em> scope, never the caller's authorization
-/// ceiling. If even the security-only scope is empty, the retriever honestly
-/// returns no results.
+/// <b>Security is never relaxed.</b> The base filter is
+/// <see cref="RetrievalContext.ToFilter"/> of the ambient request context (tenant,
+/// clearance ceiling, office, silo and access groups), read through
+/// <see cref="IRetrievalContextAccessor"/> on every call. It is ANDed into every
+/// pass and is never a candidate for dropping, so relaxation can only widen the
+/// <em>optional</em> scope, never the caller's authorization. If even the
+/// security-only scope is empty, the retriever honestly returns no results. With no
+/// ambient context the retriever throws <see cref="RetrievalContextRequiredException"/>
+/// and never searches: access is denied by default.
+/// </para>
+/// <para>
+/// The accessor makes the retriever singleton-safe: one instance serves every
+/// request under that request's own context. Compose it over the authorized reader
+/// store (<c>AddSmartDocsAuthorizedRetrieval</c>), so its hits also cross the
+/// store-exit check; the base filter here keeps the relaxation loop honest about
+/// what "in scope" means.
 /// </para>
 /// </remarks>
 public sealed class SelfQueryRetriever : IRetriever
@@ -44,26 +55,26 @@ public sealed class SelfQueryRetriever : IRetriever
     private readonly IEmbeddingService _embeddings;
     private readonly IVectorStore _store;
     private readonly QueryConstructor _constructor;
-    private readonly SecurityContext _security;
+    private readonly IRetrievalContextAccessor _context;
 
     /// <param name="embeddings">Embeds the (filter-stripped) free-text query.</param>
     /// <param name="store">The pre-filter-aware vector store.</param>
     /// <param name="constructor">Extracts the structured filter from the query via the LLM.</param>
-    /// <param name="security">The auth-derived, never-relaxed security scope.</param>
+    /// <param name="context">Reads the request's <see cref="RetrievalContext"/>, the never-relaxed base scope.</param>
     public SelfQueryRetriever(
         IEmbeddingService embeddings,
         IVectorStore store,
         QueryConstructor constructor,
-        SecurityContext security)
+        IRetrievalContextAccessor context)
     {
         ArgumentNullException.ThrowIfNull(embeddings);
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(constructor);
-        ArgumentNullException.ThrowIfNull(security);
+        ArgumentNullException.ThrowIfNull(context);
         _embeddings = embeddings;
         _store = store;
         _constructor = constructor;
-        _security = security;
+        _context = context;
     }
 
     /// <inheritdoc/>
@@ -78,6 +89,9 @@ public sealed class SelfQueryRetriever : IRetriever
         ArgumentException.ThrowIfNullOrWhiteSpace(query);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(topK);
 
+        // Read the context first: no context, no LLM call and no search.
+        var context = _context.Current ?? throw new RetrievalContextRequiredException(DisclosureBoundary.VectorSearch);
+
         var extracted = FilterVocabulary.Clean(
             await _constructor.ExtractAsync(query, cancellationToken).ConfigureAwait(false));
 
@@ -85,8 +99,8 @@ public sealed class SelfQueryRetriever : IRetriever
         // tail to drop the least-important first.
         var constraints = BuildOrderedConstraints(extracted);
 
-        // Always-on security scope — never dropped.
-        var security = _security.ToFilter();
+        // Always-on security scope (tenant, clearance, office, silo, groups) — never dropped.
+        var security = context.ToFilter();
 
         var embedText = string.IsNullOrWhiteSpace(extracted.FreeTextQuery) ? query : extracted.FreeTextQuery;
         var queryVec = await _embeddings.EmbedQueryAsync(embedText, cancellationToken).ConfigureAwait(false);

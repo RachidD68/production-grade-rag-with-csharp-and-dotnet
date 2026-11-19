@@ -1,8 +1,10 @@
+using System.Collections.Immutable;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Authorization;
+using SmartDocs.Core.Documents;
 using SmartDocs.Ingestion.Embeddings;
 using SmartDocs.Retrieval.VectorStores;
 using SmartDocs.Routing.DependencyInjection;
@@ -14,20 +16,20 @@ namespace SmartDocs.UnitTests.Routing;
 /// Lifetime guarantees for <c>AddSmartDocsRouting</c>.
 /// </summary>
 /// <remarks>
-/// <see cref="SelfQueryRetriever"/> takes a <see cref="SecurityContext"/>, which the
-/// extension's own remarks tell multi-tenant hosts to register per request. It was
-/// registered as a singleton, so under a scoped context it either failed scope
-/// validation or -- worse, with validation off -- captured the FIRST request's
-/// clearance and served every later caller under it. These tests pin the retriever
-/// to a scoped lifetime so that cannot regress.
+/// The first edition gave <see cref="SelfQueryRetriever"/> a <see cref="SecurityContext"/>,
+/// so the retriever had to be scoped: a singleton captured the FIRST request's clearance
+/// and served every later caller under it. It now reads the ambient
+/// <see cref="RetrievalContext"/> through the singleton-safe
+/// <see cref="IRetrievalContextAccessor"/>, so one shared instance serves every request
+/// under that request's own context. These tests pin both halves of that claim.
 /// </remarks>
 public sealed class RoutingRegistrationTests
 {
-    private static ServiceCollection BaseServices()
+    private static ServiceCollection BaseServices(InMemoryVectorStore? store = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton<IChatClient>(new StubChatClient(_ => "{}"));
-        services.AddSingleton<IVectorStore>(new InMemoryVectorStore("test"));
+        services.AddSingleton<IVectorStore>(store ?? new InMemoryVectorStore("test"));
         services.AddSingleton<IEmbeddingService>(new EmbeddingService(
             new StubEmbeddingGenerator(_ => [1f, 0f]),
             "stub-model",
@@ -37,62 +39,79 @@ public sealed class RoutingRegistrationTests
     }
 
     [Fact]
-    public void Container_validates_with_a_scoped_SecurityContext()
+    public void Container_validates_and_registers_the_ambient_accessor()
     {
         var services = BaseServices();
-        // The multi-tenant shape the extension's remarks recommend.
-        services.AddScoped(_ => new SecurityContext("Internal"));
         services.AddSmartDocsRouting();
 
         // ValidateOnBuild + ValidateScopes is what catches a captive dependency.
-        // With a singleton retriever over a scoped context this throws.
         var provider = services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
 
-        using var scope = provider.CreateScope();
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<SelfQueryRetriever>());
+        Assert.NotNull(provider.GetRequiredService<SelfQueryRetriever>());
+        Assert.IsType<AmbientRetrievalContextAccessor>(provider.GetRequiredService<IRetrievalContextAccessor>());
+        Assert.Contains(provider.GetServices<IRetriever>(), r => r.Strategy == "self-query");
     }
 
     [Fact]
-    public void Each_scope_gets_its_own_retriever_and_clearance()
+    public void A_host_supplied_accessor_is_kept()
     {
         var services = BaseServices();
-        var clearances = new Queue<string>(["Public", "Confidential"]);
-        services.AddScoped(_ => new SecurityContext(clearances.Dequeue()));
+        var accessor = new AmbientRetrievalContextAccessor();
+        services.AddSingleton<IRetrievalContextAccessor>(accessor);
         services.AddSmartDocsRouting();
 
-        var provider = services.BuildServiceProvider(
-            new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+        var provider = services.BuildServiceProvider();
 
-        using var first = provider.CreateScope();
-        using var second = provider.CreateScope();
-
-        var a = first.ServiceProvider.GetRequiredService<SelfQueryRetriever>();
-        var b = second.ServiceProvider.GetRequiredService<SelfQueryRetriever>();
-
-        // Distinct instances: the second caller is not served the first
-        // caller's captured clearance.
-        Assert.NotSame(a, b);
-        Assert.NotSame(
-            first.ServiceProvider.GetRequiredService<SecurityContext>(),
-            second.ServiceProvider.GetRequiredService<SecurityContext>());
-        Assert.Equal("Public", first.ServiceProvider.GetRequiredService<SecurityContext>().ClearanceLevel);
-        Assert.Equal("Confidential", second.ServiceProvider.GetRequiredService<SecurityContext>().ClearanceLevel);
+        Assert.Same(accessor, provider.GetRequiredService<IRetrievalContextAccessor>());
     }
 
     [Fact]
-    public void Fixed_context_overload_still_works_for_single_tenant_hosts()
+    public async Task One_shared_retriever_serves_each_request_under_its_own_context()
     {
-        var services = BaseServices();
-        services.AddSmartDocsRouting(new SecurityContext("Internal", Office: "Paris"));
-
+        var store = new InMemoryVectorStore("test");
+        await store.UpsertAsync([Row("a-doc", "tenant-a"), Row("b-doc", "tenant-b")]);
+        var services = BaseServices(store);
+        services.AddSmartDocsRouting();
         var provider = services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
 
-        using var scope = provider.CreateScope();
-        var retriever = scope.ServiceProvider.GetRequiredService<SelfQueryRetriever>();
+        var first = provider.GetRequiredService<SelfQueryRetriever>();
+        var second = provider.GetRequiredService<SelfQueryRetriever>();
+        Assert.Same(first, second);
 
-        Assert.NotNull(retriever);
-        Assert.Equal("Paris", scope.ServiceProvider.GetRequiredService<SecurityContext>().Office);
+        async Task<string> ForTenant(string tenant)
+        {
+            using var scope = AmbientRetrievalContextAccessor.Begin(Context(tenant));
+            return Assert.Single(await first.RetrieveAsync("policy", 5)).Chunk.DocumentId;
+        }
+
+        Assert.Equal("a-doc", await ForTenant("tenant-a"));
+        Assert.Equal("b-doc", await ForTenant("tenant-b"));
+    }
+
+    private static readonly float[] Unit = [1f, 0f];
+
+    private static EmbeddedChunk Row(string documentId, string tenant)
+    {
+        var meta = new DocumentMetadata(documentId, "hr-policies", "HR", "Paris", "Internal", "Policy", 2026, "a",
+            new DateOnly(2026, 1, 1), "t")
+        { TenantId = tenant };
+        return new EmbeddedChunk(new DocumentChunk(documentId + "#0", documentId, 0, "text", 0, 4, meta), Unit, "stub");
+    }
+
+    private static RetrievalContext Context(string tenant)
+    {
+        var e = new Entitlements(new SecurityContext("Internal"), ImmutableHashSet<string>.Empty);
+        return new RetrievalContext
+        {
+            TenantId = tenant,
+            SubjectId = "user-" + tenant,
+            Security = e.Security,
+            AclPolicyVersion = e.PolicyVersion,
+            IndexGeneration = "g-1",
+            PhysicalIndexName = "smartdocs__g-1",
+            RequestId = "req-" + tenant,
+        };
     }
 }
