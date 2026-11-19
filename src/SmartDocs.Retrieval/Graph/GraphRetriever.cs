@@ -1,4 +1,5 @@
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 
 namespace SmartDocs.Retrieval.Graph;
@@ -10,14 +11,18 @@ namespace SmartDocs.Retrieval.Graph;
 /// graph store traverses up to <see cref="MaxHops"/> from each match.
 /// Each node's metadata is derived from its <see cref="GraphProvenance"/>, so
 /// downstream security filters see the classification of its source chunks.
+/// When constructed with an <see cref="IRetrievalContextAccessor"/>, only nodes
+/// owned by the current context's tenant alone are returned, and a call without a
+/// context is denied, as in <see cref="LazyGraphRagRetriever"/>.
 /// </summary>
 public sealed class GraphRetriever : IRetriever
 {
     private readonly EntityExtractor _extractor;
     private readonly IGraphStore _graph;
+    private readonly IRetrievalContextAccessor? _contextAccessor;
     public int MaxHops { get; }
 
-    public GraphRetriever(EntityExtractor extractor, IGraphStore graph, int maxHops = 2)
+    public GraphRetriever(EntityExtractor extractor, IGraphStore graph, int maxHops = 2, IRetrievalContextAccessor? contextAccessor = null)
     {
         ArgumentNullException.ThrowIfNull(extractor);
         ArgumentNullException.ThrowIfNull(graph);
@@ -25,6 +30,7 @@ public sealed class GraphRetriever : IRetriever
         _extractor = extractor;
         _graph = graph;
         MaxHops = maxHops;
+        _contextAccessor = contextAccessor;
     }
 
     public string Strategy => "graph";
@@ -36,6 +42,7 @@ public sealed class GraphRetriever : IRetriever
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(query);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(topK);
+        var tenantId = GraphTenancy.RequiredTenant(_contextAccessor);
 
         var extraction = await _extractor.ExtractAsync(query, cancellationToken).ConfigureAwait(false);
         var names = extraction.Entities.Select(e => e.Name).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -47,6 +54,7 @@ public sealed class GraphRetriever : IRetriever
         var entities = await _graph.TraverseAsync(names, MaxHops, cancellationToken).ConfigureAwait(false);
 
         return [.. entities
+            .Where(e => GraphTenancy.Belongs(e, tenantId))
             .Take(topK)
             .Select((e, i) =>
             {

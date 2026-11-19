@@ -5,25 +5,37 @@ using SmartDocs.Core.Documents;
 namespace SmartDocs.Retrieval.Graph;
 
 /// <summary>
-/// Microsoft GraphRAG 1.0-style indexer (the eager variant), in compact form.
-/// At index time:
-///   1. extract entities + relations per chunk (<see cref="EntityExtractor"/>,
-///      one LLM call per chunk);
-///   2. detect communities — connected components over the extracted edges,
-///      a stand-in for Leiden, computed in memory (nothing is written to an
-///      <see cref="IGraphStore"/>);
-///   3. summarize each community via <see cref="IChatClient"/> from its
-///      members, the relations between them and excerpts of the source chunks,
-///      within a fixed prompt budget.
+/// Microsoft GraphRAG 1.0-style community summaries (the eager variant), in
+/// compact form, over the ONE graph that <see cref="DocumentToGraphPipeline"/>
+/// writes. At index time:
+///   1. <see cref="DocumentToGraphPipeline"/> extracts entities and relations per
+///      chunk (one LLM call per chunk) and writes them to the
+///      <see cref="IGraphStore"/>, stamped with <see cref="GraphProvenance"/>;
+///   2. the graph is read back through <see cref="IGraphReader"/>, and
+///      communities are detected — connected components over the stored edges, a
+///      stand-in for Leiden;
+///   3. each community is summarized via <see cref="IChatClient"/> from its
+///      members, the relations between them and (when the chunks are in hand)
+///      excerpts of the source chunks, within a fixed prompt budget.
 /// </summary>
 /// <remarks>
 /// <para>
+/// One extraction feeds both modes. <see cref="LazyGraphRagRetriever"/> traverses
+/// the same store, so a graph built for lazy GraphRAG can be summarized eagerly
+/// with <see cref="SummarizeCommunitiesAsync"/>, with no second extraction. Pass
+/// the same store as the ingest pipeline's <see cref="IGraphStore"/> and as the
+/// <see cref="IGraphReader"/>.
+/// </para>
+/// <para>
 /// At query time the consumer searches over the community summaries — see
-/// <see cref="CommunitySummaryIndexer"/>, which upserts them into a vector
-/// store. Members carry <see cref="GraphProvenance"/> from their source chunks
-/// (a chunk that yields a relation counts as a source of both endpoints), so a
-/// persisted summary inherits the most restrictive classification of every
-/// chunk whose entities, relations or excerpts reached its prompt.
+/// <see cref="CommunitySummaryIndexer"/>, which upserts them into a vector store.
+/// Members carry the <see cref="GraphProvenance"/> of their source chunks, plus
+/// that of every relation of the community that touches them (the edge is a fact
+/// shown in the prompt), so a persisted summary inherits the most restrictive
+/// classification of every chunk whose entities or relations reached its prompt,
+/// and a tenant only when every one of those chunks belongs to it. A community
+/// that mixes tenants is denied under every <c>RetrievalContext</c>; read one
+/// tenant's communities with <c>SummarizeCommunitiesAsync(tenantId)</c>.
 /// </para>
 /// <para>
 /// Connected components on a real corpus often produce one giant component.
@@ -44,22 +56,26 @@ public sealed class GraphRagPipeline
         "Summarize this community of related entities in two or three sentences. " +
         "Use only the facts below.\n\n";
 
-    private readonly EntityExtractor _extractor;
+    private readonly DocumentToGraphPipeline _ingest;
+    private readonly IGraphReader _graph;
     private readonly IChatClient _chat;
 
     /// <summary>Create the pipeline.</summary>
-    /// <param name="extractor">Per-chunk entity / relation extractor.</param>
+    /// <param name="ingest">The one extraction: writes entities and relations to the graph store.</param>
+    /// <param name="graph">Reads the same graph back (normally the store <paramref name="ingest"/> writes).</param>
     /// <param name="chat">The chat client that writes the community summaries.</param>
     /// <param name="maxPromptChars">
     /// Upper bound on the length of each community-summary prompt
     /// (default <see cref="DefaultMaxPromptChars"/>; minimum 1,000).
     /// </param>
-    public GraphRagPipeline(EntityExtractor extractor, IChatClient chat, int maxPromptChars = DefaultMaxPromptChars)
+    public GraphRagPipeline(DocumentToGraphPipeline ingest, IGraphReader graph, IChatClient chat, int maxPromptChars = DefaultMaxPromptChars)
     {
-        ArgumentNullException.ThrowIfNull(extractor);
+        ArgumentNullException.ThrowIfNull(ingest);
+        ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(chat);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxPromptChars, 1_000);
-        _extractor = extractor;
+        _ingest = ingest;
+        _graph = graph;
         _chat = chat;
         MaxPromptChars = maxPromptChars;
     }
@@ -70,8 +86,9 @@ public sealed class GraphRagPipeline
     /// <summary>One community summary keyed by an arbitrary community id.</summary>
     /// <param name="CommunityId">Ordinal id, <c>community-{n}</c>.</param>
     /// <param name="Members">
-    /// Every member entity (not only those that fit in the prompt), with
-    /// <see cref="GraphProvenance"/> properties from its source chunks.
+    /// Every member entity (not only those that fit in the prompt), with the
+    /// <see cref="GraphProvenance"/> of its source chunks and of the community
+    /// relations that touch it.
     /// </param>
     /// <param name="Summary">The model's summary.</param>
     public sealed record CommunitySummary(string CommunityId, IReadOnlyList<GraphEntity> Members, string Summary)
@@ -80,61 +97,77 @@ public sealed class GraphRagPipeline
         public IReadOnlyList<GraphRelation> Relations { get; init; } = [];
     }
 
-    /// <summary>Extract, cluster and summarize <paramref name="chunks"/>.</summary>
+    /// <summary>
+    /// Eager mode: ingest <paramref name="chunks"/> (one extraction, written to the
+    /// <see cref="IGraphStore"/>), then summarize the communities of the whole graph
+    /// read back through <see cref="IGraphReader"/>. The prompts include excerpts of
+    /// these chunks; sources from earlier runs appear as members and relations only.
+    /// </summary>
     public async Task<IReadOnlyList<CommunitySummary>> IndexAsync(
         IEnumerable<DocumentChunk> chunks,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(chunks);
+        var list = chunks.ToList();
+        await _ingest.IngestAsync(list, cancellationToken).ConfigureAwait(false);
 
-        // 1. Extract.
-        var entitiesById = new Dictionary<string, GraphEntity>(StringComparer.OrdinalIgnoreCase);
-        var sourcesById = new Dictionary<string, List<DocumentChunk>>(StringComparer.OrdinalIgnoreCase);
-        var adjacency = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        var relations = new List<GraphRelation>();
-        var seenRelations = new HashSet<(string, string, string)>();
-        foreach (var chunk in chunks)
+        var excerpts = new Dictionary<string, DocumentChunk>(StringComparer.Ordinal);
+        foreach (var chunk in list)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var ext = await _extractor.ExtractAsync(chunk.Text, cancellationToken).ConfigureAwait(false);
-            foreach (var e in ext.Entities)
+            excerpts.TryAdd(chunk.ChunkId, chunk);
+        }
+        return await SummarizeAsync(null, excerpts, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Summarize the communities of whatever is already in the graph, with no
+    /// extraction: eager summaries on top of a graph built for lazy GraphRAG. The
+    /// graph keeps source chunk ids, not source text, so these prompts carry members
+    /// and relations but no excerpts.
+    /// </summary>
+    /// <param name="tenantId">
+    /// Summarize only this tenant's entities and relations; <see langword="null"/>
+    /// summarizes the whole graph (a community that mixes tenants is then labelled
+    /// with no tenant, and denied under every <c>RetrievalContext</c>).
+    /// </param>
+    /// <param name="cancellationToken">Cancels the read and the summary calls.</param>
+    public Task<IReadOnlyList<CommunitySummary>> SummarizeCommunitiesAsync(
+        string? tenantId = null,
+        CancellationToken cancellationToken = default) =>
+        SummarizeAsync(tenantId, excerpts: null, cancellationToken);
+
+    private async Task<IReadOnlyList<CommunitySummary>> SummarizeAsync(
+        string? tenantId,
+        Dictionary<string, DocumentChunk>? excerpts,
+        CancellationToken cancellationToken)
+    {
+        // 1. Read the graph back.
+        var entitiesById = new Dictionary<string, GraphEntity>(StringComparer.Ordinal);
+        await foreach (var e in _graph.ReadEntitiesAsync(tenantId, cancellationToken).ConfigureAwait(false))
+        {
+            if (!string.IsNullOrEmpty(e.Id))
             {
-                if (string.IsNullOrEmpty(e.Id))
-                {
-                    continue;
-                }
                 entitiesById[e.Id] = e;
-                AddSource(sourcesById, e.Id, chunk);
-                if (!adjacency.ContainsKey(e.Id))
-                {
-                    adjacency[e.Id] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                }
             }
-            foreach (var r in ext.Relations)
+        }
+        var relations = new List<GraphRelation>();
+        var adjacency = entitiesById.Keys.ToDictionary(
+            id => id, _ => new HashSet<string>(StringComparer.Ordinal), StringComparer.Ordinal);
+        await foreach (var r in _graph.ReadRelationsAsync(tenantId, cancellationToken).ConfigureAwait(false))
+        {
+            // An edge to an entity outside the read (another tenant) is not part of it.
+            if (adjacency.TryGetValue(r.FromId, out var fromSet) && adjacency.TryGetValue(r.ToId, out var toSet))
             {
-                if (string.IsNullOrEmpty(r.FromId) || string.IsNullOrEmpty(r.ToId))
-                {
-                    continue;
-                }
-                if (seenRelations.Add((r.FromId.ToUpperInvariant(), r.ToId.ToUpperInvariant(), r.Type ?? string.Empty)))
-                {
-                    relations.Add(r);
-                }
-                AddEdge(adjacency, r.FromId, r.ToId);
-                AddEdge(adjacency, r.ToId, r.FromId);
-                // The edge is a fact read from this chunk and is shown in the
-                // community prompt, so both endpoints count it as a source: the
-                // community label then covers it even when the chunk names no
-                // entity of its own (fail-closed).
-                AddSource(sourcesById, r.FromId, chunk);
-                AddSource(sourcesById, r.ToId, chunk);
+                relations.Add(r);
+                fromSet.Add(r.ToId);
+                toSet.Add(r.FromId);
             }
         }
 
-        // 2. Communities = connected components (stand-in for Leiden).
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // 2. Communities = connected components (stand-in for Leiden), in id order.
+        var visited = new HashSet<string>(StringComparer.Ordinal);
         var communities = new List<List<string>>();
-        foreach (var node in adjacency.Keys)
+        foreach (var node in adjacency.Keys.Order(StringComparer.Ordinal))
         {
             if (visited.Contains(node))
             {
@@ -151,14 +184,12 @@ public sealed class GraphRagPipeline
                     continue;
                 }
                 component.Add(cur);
-                if (adjacency.TryGetValue(cur, out var nbrs))
+                foreach (var n in adjacency[cur])
                 {
-                    foreach (var n in nbrs)
-                    {
-                        stack.Push(n);
-                    }
+                    stack.Push(n);
                 }
             }
+            component.Sort(StringComparer.Ordinal);
             communities.Add(component);
         }
 
@@ -167,24 +198,20 @@ public sealed class GraphRagPipeline
         for (int i = 0; i < communities.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var memberIds = new HashSet<string>(communities[i].Where(entitiesById.ContainsKey), StringComparer.OrdinalIgnoreCase);
-            if (memberIds.Count == 0)
-            {
-                continue;
-            }
-            var members = communities[i].Where(memberIds.Contains)
-                .Select(id => entitiesById[id] with
-                {
-                    Properties = GraphProvenance.Stamp(entitiesById[id].Properties, sourcesById[id]),
-                })
-                .ToList();
+            var memberIds = new HashSet<string>(communities[i], StringComparer.Ordinal);
             var internalRelations = relations
                 .Where(r => memberIds.Contains(r.FromId) && memberIds.Contains(r.ToId))
                 .ToList();
-            var sources = memberIds.SelectMany(id => sourcesById[id])
-                .DistinctBy(c => c.ChunkId, StringComparer.Ordinal)
-                .OrderBy(c => c.ChunkId, StringComparer.Ordinal)
+            var members = communities[i]
+                .Select(id => WithRelationProvenance(entitiesById[id], internalRelations))
                 .ToList();
+            List<DocumentChunk> sources = excerpts is null
+                ? []
+                : [.. members.SelectMany(GraphProvenance.SourceChunkIds)
+                    .Distinct(StringComparer.Ordinal)
+                    .Order(StringComparer.Ordinal)
+                    .Select(id => excerpts.GetValueOrDefault(id))
+                    .OfType<DocumentChunk>()];
 
             var prompt = BuildPrompt(members, internalRelations, sources, entitiesById);
             var response = await _chat.GetResponseAsync(prompt, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -197,6 +224,33 @@ public sealed class GraphRagPipeline
             });
         }
         return summaries;
+    }
+
+    // The edge is a fact read from its source chunks and shown in the community
+    // prompt, so both endpoints count those chunks as sources: the community label
+    // then covers them even when such a chunk names no entity of its own
+    // (fail-closed). Only the per-source keys are copied; the entity's own
+    // aggregate keys stay as stored.
+    private static GraphEntity WithRelationProvenance(GraphEntity entity, List<GraphRelation> relations)
+    {
+        Dictionary<string, string>? merged = null;
+        foreach (var r in relations)
+        {
+            if (!string.Equals(r.FromId, entity.Id, StringComparison.Ordinal) &&
+                !string.Equals(r.ToId, entity.Id, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            foreach (var (key, value) in GraphProvenance.OrEmpty(r.Properties))
+            {
+                if (key.StartsWith(GraphProvenance.SourceKeyPrefix, StringComparison.Ordinal))
+                {
+                    merged ??= new Dictionary<string, string>(GraphProvenance.OrEmpty(entity.Properties), StringComparer.Ordinal);
+                    merged.TryAdd(key, value);
+                }
+            }
+        }
+        return merged is null ? entity : entity with { Properties = merged };
     }
 
     // Budget: members 40 %, relations 25 %, excerpts the rest. Each section stops
@@ -260,28 +314,5 @@ public sealed class GraphRagPipeline
             sb.Append("- (").Append(lines.Count - written).Append(" more ").Append(noun).Append(" not shown)\n");
         }
         sb.Append('\n');
-    }
-
-    private static void AddSource(Dictionary<string, List<DocumentChunk>> sourcesById, string id, DocumentChunk chunk)
-    {
-        if (!sourcesById.TryGetValue(id, out var list))
-        {
-            list = [];
-            sourcesById[id] = list;
-        }
-        if (!list.Exists(c => string.Equals(c.ChunkId, chunk.ChunkId, StringComparison.Ordinal)))
-        {
-            list.Add(chunk);
-        }
-    }
-
-    private static void AddEdge(Dictionary<string, HashSet<string>> adjacency, string from, string to)
-    {
-        if (!adjacency.TryGetValue(from, out var set))
-        {
-            set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            adjacency[from] = set;
-        }
-        set.Add(to);
     }
 }

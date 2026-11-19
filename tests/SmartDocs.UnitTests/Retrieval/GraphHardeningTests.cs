@@ -274,7 +274,8 @@ public sealed class GraphHardeningTests
             "{\"entities\":[{\"id\":\"acme\",\"type\":\"Client\",\"name\":\"Acme\"},{\"id\":\"msa\",\"type\":\"Contract\",\"name\":\"MSA\"}]," +
             "\"relations\":[{\"from\":\"acme\",\"to\":\"msa\",\"type\":\"SIGNED_BY\"}]}");
         var summarizer = new RecordingChatClient("m", marker: "Members:");
-        var pipeline = new GraphRagPipeline(new EntityExtractor(extractorChat), summarizer);
+        var store = new InMemoryGraphStore();
+        var pipeline = new GraphRagPipeline(new DocumentToGraphPipeline(new EntityExtractor(extractorChat), store), store, summarizer);
 
         _ = await pipeline.IndexAsync([Chunk("c1", "Acme signed the MSA on 3 March for 1.2M.")]);
 
@@ -294,7 +295,8 @@ public sealed class GraphHardeningTests
                 ? "{\"entities\":[],\"relations\":[{\"from\":\"acme\",\"to\":\"globex\",\"type\":\"ACQUIRING\"}]}"
                 : "{\"entities\":[{\"id\":\"acme\",\"type\":\"Client\",\"name\":\"Acme\"},{\"id\":\"globex\",\"type\":\"Client\",\"name\":\"Globex\"}]}");
         var summarizer = new RecordingChatClient("m", marker: "Members:");
-        var pipeline = new GraphRagPipeline(new EntityExtractor(extractorChat), summarizer);
+        var store = new InMemoryGraphStore();
+        var pipeline = new GraphRagPipeline(new DocumentToGraphPipeline(new EntityExtractor(extractorChat), store), store, summarizer);
 
         var summaries = await pipeline.IndexAsync(
         [
@@ -318,7 +320,8 @@ public sealed class GraphHardeningTests
             $"{{\"from\":\"e{i - 1}\",\"to\":\"e{i}\",\"type\":\"REPORTS_TO\"}}"));
         var extractorChat = new StubChatClient(_ => $"{{\"entities\":[{entities}],\"relations\":[{relations}]}}");
         var summarizer = new RecordingChatClient("m", marker: "Members:");
-        var pipeline = new GraphRagPipeline(new EntityExtractor(extractorChat), summarizer);
+        var store = new InMemoryGraphStore();
+        var pipeline = new GraphRagPipeline(new DocumentToGraphPipeline(new EntityExtractor(extractorChat), store), store, summarizer);
 
         var summaries = await pipeline.IndexAsync([Chunk("c1", "The giant department org chart.")]);
 

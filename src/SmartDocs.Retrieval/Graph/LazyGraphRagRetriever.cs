@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 
 namespace SmartDocs.Retrieval.Graph;
@@ -39,6 +40,16 @@ namespace SmartDocs.Retrieval.Graph;
 /// any one entity receives no summary at all.
 /// </para>
 /// <para>
+/// Tenancy: when constructed with an <see cref="IRetrievalContextAccessor"/>, every
+/// traversal keeps only the entities whose <see cref="GraphProvenance.TenantKey"/>
+/// provenance belongs to the current context's tenant alone, so a summary never
+/// crosses tenants (an entity two tenants wrote facts about is dropped for both).
+/// A call with no current context is denied
+/// (<see cref="RetrievalContextRequiredException"/>). Without an accessor the
+/// retriever does not filter by tenant; the result's metadata still carries the
+/// derived tenant for the store-exit check.
+/// </para>
+/// <para>
 /// At most ONE result is returned per query, whatever <c>topK</c> is.
 /// </para>
 /// </remarks>
@@ -57,6 +68,7 @@ public sealed class LazyGraphRagRetriever : IRetriever
     private readonly IGraphStore _graph;
     private readonly IChatClient _chat;
     private readonly ISummaryCache? _cache;
+    private readonly IRetrievalContextAccessor? _contextAccessor;
 
     /// <summary>Traversal radius from the seed entities.</summary>
     public int MaxHops { get; }
@@ -75,12 +87,18 @@ public sealed class LazyGraphRagRetriever : IRetriever
     /// reaches an identical subgraph reuses the cached summary and skips the LLM
     /// call; when <see langword="null"/>, every query is summarized afresh.
     /// </param>
+    /// <param name="contextAccessor">
+    /// Optional source of the current <see cref="RetrievalContext"/>. When supplied,
+    /// the traversal is restricted to the context's tenant and a call without a
+    /// context is denied.
+    /// </param>
     public LazyGraphRagRetriever(
         EntityExtractor extractor,
         IGraphStore graph,
         IChatClient chat,
         int maxHops = 2,
-        ISummaryCache? cache = null)
+        ISummaryCache? cache = null,
+        IRetrievalContextAccessor? contextAccessor = null)
     {
         ArgumentNullException.ThrowIfNull(extractor);
         ArgumentNullException.ThrowIfNull(graph);
@@ -91,6 +109,7 @@ public sealed class LazyGraphRagRetriever : IRetriever
         _chat = chat;
         MaxHops = maxHops;
         _cache = cache;
+        _contextAccessor = contextAccessor;
     }
 
     /// <inheritdoc />
@@ -122,6 +141,7 @@ public sealed class LazyGraphRagRetriever : IRetriever
     public async Task<SubgraphSummary?> SummarizeAsync(string query, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(query);
+        var tenantId = GraphTenancy.RequiredTenant(_contextAccessor);
 
         var extraction = await _extractor.ExtractAsync(query, cancellationToken).ConfigureAwait(false);
         var names = extraction.Entities.Select(e => e.Name)
@@ -136,6 +156,7 @@ public sealed class LazyGraphRagRetriever : IRetriever
         var traversed = await _graph.TraverseAsync(names, MaxHops, cancellationToken).ConfigureAwait(false);
         var subgraph = traversed
             .Where(e => !string.IsNullOrWhiteSpace(e.Id))
+            .Where(e => GraphTenancy.Belongs(e, tenantId))
             .DistinctBy(e => e.Id, StringComparer.Ordinal)
             .OrderBy(e => e.Id, StringComparer.Ordinal)
             .ToList();

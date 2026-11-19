@@ -34,7 +34,8 @@ public sealed class GraphRagTests
         var extractor = new EntityExtractor(extractorChat);
 
         var summarizerChat = new StubChatClient(_ => "Summary of community");
-        var pipeline = new GraphRagPipeline(extractor, summarizerChat);
+        var store = new InMemoryGraphStore();
+        var pipeline = new GraphRagPipeline(new DocumentToGraphPipeline(extractor, store), store, summarizerChat);
 
         var summaries = await pipeline.IndexAsync(new[]
         {
