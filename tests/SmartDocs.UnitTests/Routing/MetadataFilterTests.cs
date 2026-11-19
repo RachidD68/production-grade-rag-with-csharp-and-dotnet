@@ -1,6 +1,7 @@
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Filtering;
 using SmartDocs.Retrieval.Filtering;
+using SmartDocs.UnitTests.Contracts;
 
 namespace SmartDocs.UnitTests.Routing;
 
@@ -233,5 +234,101 @@ public sealed class MetadataFilterTests
 
         // One must-condition is the nested AND sub-filter (HR + range).
         Assert.NotEmpty(grpc.Must);
+    }
+
+    // ----- Second edition: Azure AI Search OData compiler -----------------
+    // RetrievalContext.ToFilter() composes with MetadataFilter.And, so its tree is
+    // made of Invoke nodes and a constant-array Contains. The Azure compiler must
+    // translate the whole of it server-side: a null (post-filter fallback) here would
+    // mean the tenant top-k is drawn from every tenant's rows.
+
+    [Fact]
+    public void Azure_compiler_handles_And_composed_filters()
+    {
+        var combined = MetadataFilter
+            .Where(m => m.Office == "Paris")
+            .And(MetadataFilter.Where(m => m.ConfidentialityLevel == "Public"));
+
+        var odata = AzureSearchFilterCompiler.TryCompile(combined);
+
+        Assert.Equal("(office eq 'Paris' and confidentiality eq 'Public')", odata);
+    }
+
+    [Fact]
+    public void Azure_compiler_handles_Or_composed_filters()
+    {
+        var either = MetadataFilter
+            .Where(m => m.Office == "Paris")
+            .Or(MetadataFilter.Where(m => m.Office == "London"));
+
+        Assert.Equal("(office eq 'Paris' or office eq 'London')", AzureSearchFilterCompiler.TryCompile(either));
+    }
+
+    [Fact]
+    public void Azure_compiler_emits_search_in_for_constant_array_contains()
+    {
+        var levels = new[] { "Public", "Internal" };
+        var filter = MetadataFilter.Where(m => levels.Contains(m.ConfidentialityLevel));
+
+        Assert.Equal("search.in(confidentiality, 'Public|Internal', '|')", AzureSearchFilterCompiler.TryCompile(filter));
+    }
+
+    [Fact]
+    public void Azure_compiler_falls_back_to_an_or_chain_when_a_value_holds_the_delimiter()
+    {
+        var groups = new[] { "a|b", "c" };
+        var filter = MetadataFilter.Where(m => groups.Contains(m.AccessGroup));
+
+        Assert.Equal("(access_group eq 'a|b' or access_group eq 'c')", AzureSearchFilterCompiler.TryCompile(filter));
+    }
+
+    [Fact]
+    public void Azure_compiler_maps_the_tenant_and_access_group_stamps()
+    {
+        var filter = MetadataFilter.Where(m => m.TenantId == "tenant-a" && m.AccessGroup == null);
+
+        Assert.Equal("(tenant_id eq 'tenant-a' and access_group eq null)", AzureSearchFilterCompiler.TryCompile(filter));
+    }
+
+    [Fact]
+    public void Azure_compiler_compiles_the_whole_retrieval_context_filter_server_side()
+    {
+        var ctx = AuthorizationFixtures.Context(tenant: "tenant-a", clearance: "Internal", office: "Paris", groups: ["hr", "finance"]);
+
+        var odata = AzureSearchFilterCompiler.TryCompile(ctx.ToFilter());
+
+        Assert.NotNull(odata);
+        Assert.Contains("tenant_id eq 'tenant-a'", odata, StringComparison.Ordinal);
+        Assert.Contains("search.in(confidentiality, 'Public|Internal', '|')", odata, StringComparison.Ordinal);
+        Assert.Contains("office eq 'Paris'", odata, StringComparison.Ordinal);
+        Assert.Contains("(access_group eq null or search.in(access_group, 'finance|hr', '|'))", odata, StringComparison.Ordinal);
+        Assert.DoesNotContain("index_generation", odata, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Azure_compiler_compiles_an_empty_group_set_to_access_group_eq_null()
+    {
+        var ctx = AuthorizationFixtures.Context(tenant: "tenant-b");
+
+        var odata = AzureSearchFilterCompiler.TryCompile(ctx.ToFilter());
+
+        Assert.NotNull(odata);
+        Assert.EndsWith("and access_group eq null)", odata, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Azure_compiler_refuses_fields_the_index_does_not_make_filterable()
+    {
+        // title is a searchable, not a filterable, field; index_generation is a stamp
+        // that is never filtered on. Either one must fall back to the post-filter
+        // instead of sending a $filter the service rejects.
+        Assert.Null(AzureSearchFilterCompiler.TryCompile(MetadataFilter.Where(m => m.Title == "Vacation Policy")));
+        Assert.Null(AzureSearchFilterCompiler.TryCompile(MetadataFilter.Where(m => m.IndexGeneration == "g-1")));
+    }
+
+    [Fact]
+    public void Azure_compiler_escapes_single_quotes()
+    {
+        Assert.Equal("author eq 'O''Brien'", AzureSearchFilterCompiler.TryCompile(MetadataFilter.Where(m => m.Author == "O'Brien")));
     }
 }

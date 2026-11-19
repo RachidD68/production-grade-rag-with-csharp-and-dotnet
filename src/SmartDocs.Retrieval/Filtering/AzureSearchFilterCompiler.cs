@@ -1,35 +1,51 @@
+using System.Collections;
 using System.Globalization;
 using System.Linq.Expressions;
-using System.Text;
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Filtering;
 
 namespace SmartDocs.Retrieval.Filtering;
 
 /// <summary>
-/// Best-effort translator from a <see cref="MetadataFilter"/> to an Azure AI
-/// Search OData <c>$filter</c> string over the filterable fields declared in
+/// Translator from a <see cref="MetadataFilter"/> to an Azure AI Search OData
+/// <c>$filter</c> string over the filterable fields declared in
 /// <c>AzureAiSearchVectorStore.BuildIndex</c>. Returns <see langword="null"/>
-/// when the expression uses a node this translator does not cover, signaling
-/// the adapter to fall back to in-process post-filtering.
+/// when the expression uses a node or a field this translator does not cover,
+/// signaling the adapter to fall back to in-process post-filtering.
 /// </summary>
 /// <remarks>
-/// Covers the same operator family as the Qdrant compiler that is practical in
-/// OData: <c>eq</c>/<c>ne</c>, <c>and</c>/<c>or</c>, range comparisons
-/// (<c>lt</c>/<c>le</c>/<c>gt</c>/<c>ge</c>), and null checks (<c>eq null</c> /
-/// <c>ne null</c>). Set membership (<c>Contains</c>) is left to the post-filter
-/// fallback because it needs Azure's <c>search.in</c> collection semantics that
-/// the scalar fields here do not model cleanly.
+/// <para>
+/// Covers the operator family that is practical in OData: <c>eq</c>/<c>ne</c>,
+/// <c>and</c>/<c>or</c>, range comparisons (<c>lt</c>/<c>le</c>/<c>gt</c>/<c>ge</c>),
+/// null checks (<c>eq null</c> / <c>ne null</c>) and constant-collection
+/// <c>Contains</c>, which becomes <c>search.in(field, 'a|b', '|')</c> (or an
+/// <c>or</c> chain when a value holds the delimiter).
+/// </para>
+/// <para>
+/// <see cref="MetadataFilter.And"/> and <see cref="MetadataFilter.Or"/> compose by
+/// wrapping each side in an <c>Invoke</c> node; those are inlined first, so a
+/// composed filter (every <c>RetrievalContext.ToFilter()</c> is one) compiles to a
+/// true server-side pre-filter instead of falling back to the post-filter.
+/// </para>
+/// <para>
+/// Only fields the index marks filterable are mapped. <c>title</c> is searchable,
+/// not filterable, and <c>index_generation</c> is an audit stamp that is never
+/// filtered on (readers are pinned to a physical index), so a filter on either one
+/// returns <see langword="null"/> rather than a <c>$filter</c> the service rejects.
+/// </para>
 /// </remarks>
 internal static class AzureSearchFilterCompiler
 {
+    private const char SearchInDelimiter = '|';
+
     /// <summary>Compile to an OData filter string, or null when unsupported.</summary>
     public static string? TryCompile(MetadataFilter filter)
     {
         ArgumentNullException.ThrowIfNull(filter);
         try
         {
-            return Visit(filter.Predicate.Body, filter.Predicate.Parameters[0]);
+            var param = filter.Predicate.Parameters[0];
+            return Visit(InvocationInliner.Inline(filter.Predicate.Body), param);
         }
         catch (NotSupportedException)
         {
@@ -47,6 +63,7 @@ internal static class AzureSearchFilterCompiler
         ExpressionType.LessThanOrEqual => Comparison((BinaryExpression)node, "le", param),
         ExpressionType.GreaterThan => Comparison((BinaryExpression)node, "gt", param),
         ExpressionType.GreaterThanOrEqual => Comparison((BinaryExpression)node, "ge", param),
+        ExpressionType.Call => Contains((MethodCallExpression)node, param),
         ExpressionType.Constant when node is ConstantExpression { Value: bool b } => b ? "true" : "false",
         _ => throw new NotSupportedException($"Unsupported OData node {node.NodeType}."),
     };
@@ -57,16 +74,76 @@ internal static class AzureSearchFilterCompiler
     private static string Comparison(BinaryExpression bin, string op, ParameterExpression param)
     {
         // member <op> value
-        if (TryMember(bin.Left, param, out var field) && TryValue(bin.Right, out var value))
+        if (TryMember(bin.Left, param, out var field) && TryValue(bin.Right, param, out var value))
         {
             return $"{field} {op} {Literal(value)}";
         }
         // value <op> member -> flip the operator so the member stays on the left.
-        if (TryMember(bin.Right, param, out field) && TryValue(bin.Left, out value))
+        if (TryMember(bin.Right, param, out field) && TryValue(bin.Left, param, out value))
         {
             return $"{field} {FlipOp(op)} {Literal(value)}";
         }
         throw new NotSupportedException($"Unsupported OData comparison {bin}.");
+    }
+
+    /// <summary>
+    /// <c>collection.Contains(m.Field)</c> over a captured constant collection. The
+    /// shapes the C# compiler produces are an instance call (<c>List&lt;T&gt;</c>), a
+    /// static <c>Enumerable.Contains</c>, and <c>MemoryExtensions.Contains</c> over an
+    /// implicit span conversion of an array.
+    /// </summary>
+    private static string Contains(MethodCallExpression call, ParameterExpression param)
+    {
+        Expression? collection = null;
+        Expression? member = null;
+        if (call.Method.Name == "Contains")
+        {
+            if (call.Object is not null && call.Arguments.Count == 1)
+            {
+                collection = call.Object;
+                member = call.Arguments[0];
+            }
+            else if (call.Object is null && call.Arguments.Count == 2)
+            {
+                collection = call.Arguments[0];
+                member = call.Arguments[1];
+            }
+        }
+
+        if (collection is not null && member is not null
+            && TryMember(member, param, out var field)
+            && TryValue(UnwrapSpanConversion(collection), param, out var raw)
+            && raw is IEnumerable enumerable and not string)
+        {
+            var values = enumerable.Cast<object?>().ToList();
+            if (values.Count == 0)
+            {
+                return "false";
+            }
+            if (values.TrueForAll(v => v is string s && !s.Contains(SearchInDelimiter, StringComparison.Ordinal)))
+            {
+                var joined = string.Join(SearchInDelimiter, values.Cast<string>());
+                return $"search.in({field}, {Literal(joined)}, '{SearchInDelimiter}')";
+            }
+            return values.Count == 1
+                ? $"{field} eq {Literal(values[0])}"
+                : "(" + string.Join(" or ", values.Select(v => $"{field} eq {Literal(v)}")) + ")";
+        }
+
+        throw new NotSupportedException($"Unsupported OData method call {call.Method.Name}.");
+    }
+
+    private static Expression UnwrapSpanConversion(Expression expr)
+    {
+        if (expr is MethodCallExpression { Method.Name: "op_Implicit", Arguments.Count: 1 } conversion)
+        {
+            expr = conversion.Arguments[0];
+        }
+        if (expr is UnaryExpression { NodeType: ExpressionType.Convert } u)
+        {
+            expr = u.Operand;
+        }
+        return expr;
     }
 
     private static string FlipOp(string op) => op switch
@@ -101,7 +178,7 @@ internal static class AzureSearchFilterCompiler
         return false;
     }
 
-    private static bool TryValue(Expression expr, out object? value)
+    private static bool TryValue(Expression expr, ParameterExpression param, out object? value)
     {
         if (expr is UnaryExpression { NodeType: ExpressionType.Convert } u)
         {
@@ -122,36 +199,77 @@ internal static class AzureSearchFilterCompiler
             };
             return true;
         }
+        if (!ParameterFinder.References(expr, param))
+        {
+            // Any other closed-over subtree (a captured array's member, say).
+            value = Expression.Lambda(Expression.Convert(expr, typeof(object))).Compile().DynamicInvoke();
+            return true;
+        }
         value = null;
         return false;
     }
 
-    /// <summary>Map a CLR property name to the Azure index field name (see BuildIndex).</summary>
+    /// <summary>
+    /// Map a CLR property name to a FILTERABLE Azure index field (see BuildIndex).
+    /// Anything else throws, so the adapter post-filters instead of sending a
+    /// <c>$filter</c> over a field the service cannot filter.
+    /// </summary>
     private static string ToFieldName(string property) => property switch
     {
+        nameof(DocumentMetadata.Id) => "document_id",
+        nameof(DocumentMetadata.Silo) => "silo",
         nameof(DocumentMetadata.Department) => "department",
         nameof(DocumentMetadata.Office) => "office",
         nameof(DocumentMetadata.ConfidentialityLevel) => "confidentiality",
         nameof(DocumentMetadata.DocumentType) => "document_type",
         nameof(DocumentMetadata.FiscalYear) => "fiscal_year",
         nameof(DocumentMetadata.Author) => "author",
-        nameof(DocumentMetadata.Silo) => "silo",
-        nameof(DocumentMetadata.Title) => "title",
-        nameof(DocumentMetadata.Id) => "document_id",
-        _ => ToSnakeCase(property),
+        nameof(DocumentMetadata.TenantId) => "tenant_id",
+        nameof(DocumentMetadata.AccessGroup) => "access_group",
+        nameof(DocumentMetadata.DocumentVersion) => "document_version",
+        _ => throw new NotSupportedException($"'{property}' is not a filterable Azure AI Search field."),
     };
 
-    private static string ToSnakeCase(string name)
+    /// <summary>Rewrites <c>Invoke(lambda, p)</c> into the lambda body over the outer parameter.</summary>
+    private sealed class InvocationInliner : ExpressionVisitor
     {
-        var sb = new StringBuilder(name.Length + 4);
-        for (int i = 0; i < name.Length; i++)
+        private readonly Dictionary<ParameterExpression, Expression> _substitutions = [];
+
+        public static Expression Inline(Expression node)
+            => new InvocationInliner().Visit(node);
+
+        protected override Expression VisitInvocation(InvocationExpression node)
         {
-            if (i > 0 && char.IsUpper(name[i]))
+            if (node.Expression is not LambdaExpression lambda)
             {
-                sb.Append('_');
+                return base.VisitInvocation(node);
             }
-            sb.Append(char.ToLowerInvariant(name[i]));
+            for (var i = 0; i < lambda.Parameters.Count && i < node.Arguments.Count; i++)
+            {
+                _substitutions[lambda.Parameters[i]] = Visit(node.Arguments[i]);
+            }
+            return Visit(lambda.Body);
         }
-        return sb.ToString();
+
+        protected override Expression VisitParameter(ParameterExpression node)
+            => _substitutions.TryGetValue(node, out var replacement) ? replacement : node;
+    }
+
+    private sealed class ParameterFinder(ParameterExpression param) : ExpressionVisitor
+    {
+        private bool _found;
+
+        public static bool References(Expression expr, ParameterExpression param)
+        {
+            var finder = new ParameterFinder(param);
+            finder.Visit(expr);
+            return finder._found;
+        }
+
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            _found |= node == param;
+            return base.VisitParameter(node);
+        }
     }
 }
