@@ -1,11 +1,14 @@
 using Azure;
 using Azure.Core;
 using Microsoft.Extensions.AI;
+using Azure.Search.Documents.Indexes;
 using Microsoft.Extensions.DependencyInjection;
 using Qdrant.Client;
 using Qdrant.Client.Grpc;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Generations;
 using SmartDocs.Retrieval.Decorators;
+using SmartDocs.Retrieval.Generations;
 using SmartDocs.Retrieval.Hybrid;
 using SmartDocs.Retrieval.VectorStores;
 
@@ -116,6 +119,66 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<IVectorStore>(_ =>
             new AzureAiSearchVectorStore(endpoint, indexName, vectorSize, credential));
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the Azure AI Search side of index generations (Chapter 25): the
+    /// alias pointer (<see cref="AzureSearchAliasGenerationPointer"/>, a true
+    /// ETag compare-and-swap) as <see cref="IActiveGenerationPointer"/>, and the
+    /// per-generation index provisioner
+    /// (<see cref="AzureSearchGenerationIndexProvisioner"/>) as
+    /// <see cref="IGenerationIndexProvisioner"/>, over one shared
+    /// <see cref="SearchIndexClient"/> authenticated with an admin key.
+    /// </summary>
+    /// <param name="services">The DI container being built.</param>
+    /// <param name="endpoint">The Azure AI Search service endpoint.</param>
+    /// <param name="aliasName">The alias readers resolve at request start.</param>
+    /// <param name="credential">An admin <see cref="AzureKeyCredential"/>, from configuration.</param>
+    /// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
+    public static IServiceCollection AddSmartDocsAzureSearchGenerations(
+        this IServiceCollection services,
+        Uri endpoint,
+        string aliasName,
+        AzureKeyCredential credential)
+    {
+        ArgumentNullException.ThrowIfNull(credential);
+        ArgumentNullException.ThrowIfNull(endpoint);
+        return AddAzureSearchGenerations(services, aliasName, () => new SearchIndexClient(endpoint, credential));
+    }
+
+    /// <summary>
+    /// Registers the Azure AI Search alias pointer and index provisioner (see the
+    /// <see cref="AzureKeyCredential"/> overload) with an Entra ID
+    /// <see cref="TokenCredential"/> (e.g. managed identity).
+    /// </summary>
+    /// <param name="services">The DI container being built.</param>
+    /// <param name="endpoint">The Azure AI Search service endpoint.</param>
+    /// <param name="aliasName">The alias readers resolve at request start.</param>
+    /// <param name="credential">An Entra ID <see cref="TokenCredential"/>.</param>
+    /// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
+    public static IServiceCollection AddSmartDocsAzureSearchGenerations(
+        this IServiceCollection services,
+        Uri endpoint,
+        string aliasName,
+        TokenCredential credential)
+    {
+        ArgumentNullException.ThrowIfNull(credential);
+        ArgumentNullException.ThrowIfNull(endpoint);
+        return AddAzureSearchGenerations(services, aliasName, () => new SearchIndexClient(endpoint, credential));
+    }
+
+    private static IServiceCollection AddAzureSearchGenerations(
+        IServiceCollection services,
+        string aliasName,
+        Func<SearchIndexClient> client)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(aliasName);
+
+        var shared = new Lazy<SearchIndexClient>(client);
+        services.AddSingleton<IActiveGenerationPointer>(_ => new AzureSearchAliasGenerationPointer(shared.Value, aliasName));
+        services.AddSingleton<IGenerationIndexProvisioner>(_ => new AzureSearchGenerationIndexProvisioner(shared.Value));
         return services;
     }
 
