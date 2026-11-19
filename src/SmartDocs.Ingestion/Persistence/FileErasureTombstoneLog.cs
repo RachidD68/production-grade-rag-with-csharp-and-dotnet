@@ -26,7 +26,9 @@ internal sealed partial class TombstoneJsonContext : JsonSerializerContext;
 /// generation's erasure watermark stays meaningful across restarts and compactions.
 /// Appending is not idempotent (two appends are two erasures); replay applies each journal
 /// line exactly once, also after a crash between the snapshot rename and the journal
-/// truncate. One writer per directory, like <see cref="FileDocumentRegistry"/>.
+/// truncate. One writer per directory, like <see cref="FileDocumentRegistry"/>; the journal is
+/// compacted on open and every <see cref="CompactEvery"/> appends. Other processes read
+/// without the lock through <see cref="ReadFromDirectoryAsync"/>.
 /// </remarks>
 public sealed class FileErasureTombstoneLog : IErasureTombstoneLog, IAsyncDisposable
 {
@@ -38,6 +40,9 @@ public sealed class FileErasureTombstoneLog : IErasureTombstoneLog, IAsyncDispos
 
     /// <summary>The single-writer lock file name.</summary>
     public const string LockFileName = "tombstones.lock";
+
+    /// <summary>Appends between two compactions while the writer runs (it also compacts on open).</summary>
+    public const int CompactEvery = 1024;
 
     private readonly FileStream _lockFile;
     private readonly JsonlJournal<ErasureTombstone> _journal;
@@ -116,6 +121,10 @@ public sealed class FileErasureTombstoneLog : IErasureTombstoneLog, IAsyncDispos
                 throw new InvalidOperationException($"Tombstone journal assigned {written}, expected {sequence}.");
             }
             _tombstones.Add(stamped);
+            if (_journal.LinesSinceCompact >= CompactEvery)
+            {
+                _journal.Compact(new TombstoneSnapshotState([.. _tombstones]), TombstoneJsonContext.Default.JournalSnapshotTombstoneSnapshotState);
+            }
             return ValueTask.FromResult(sequence);
         }
     }
@@ -132,6 +141,55 @@ public sealed class FileErasureTombstoneLog : IErasureTombstoneLog, IAsyncDispos
             snapshot = [.. _tombstones.Where(t => t.Sequence > afterSequence)];
         }
         foreach (var tombstone in snapshot)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return tombstone;
+        }
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Lock-free read of the log in <paramref name="directory"/>, for another process (the
+    /// generation lifecycle, the erasure store in the API) while the writer holds
+    /// <see cref="LockFileName"/>: every tombstone with a sequence above
+    /// <paramref name="afterSequence"/>, in order, as of the moment of the call.
+    /// </summary>
+    /// <remarks>
+    /// Opens the snapshot and the journal with <see cref="FileShare.ReadWrite"/> |
+    /// <see cref="FileShare.Delete"/> (<see cref="JsonlJournal.ReadSince{TOp, TState}"/>), so a
+    /// compaction running at the same time is tolerated, and an incomplete last line (an append
+    /// in flight) is ignored. A missing directory or log reads as empty.
+    /// </remarks>
+    /// <param name="directory">The log directory.</param>
+    /// <param name="afterSequence">Only tombstones with a greater sequence are returned.</param>
+    /// <param name="cancellationToken">Cancels the enumeration.</param>
+    public static async IAsyncEnumerable<ErasureTombstone> ReadFromDirectoryAsync(
+        string directory,
+        long afterSequence,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        var full = Path.GetFullPath(directory);
+        ErasureTombstone[] found = [];
+        if (Directory.Exists(full))
+        {
+            var delta = JsonlJournal.ReadSince(
+                Path.Combine(full, JournalFileName),
+                Path.Combine(full, SnapshotFileName),
+                TombstoneJsonContext.Default.JournalLineErasureTombstone,
+                TombstoneJsonContext.Default.JournalSnapshotTombstoneSnapshotState,
+                () => new TombstoneSnapshotState([]),
+                afterSeq: 0,
+                fullReload: true);
+            found =
+            [
+                .. (delta.Snapshot?.State.Tombstones ?? [])
+                    .Concat(delta.Ops.Select(l => l.Op with { Sequence = l.Seq }))
+                    .Where(t => t.Sequence > afterSequence)
+                    .OrderBy(t => t.Sequence),
+            ];
+        }
+        foreach (var tombstone in found)
         {
             cancellationToken.ThrowIfCancellationRequested();
             yield return tombstone;

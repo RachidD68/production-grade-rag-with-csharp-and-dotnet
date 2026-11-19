@@ -20,6 +20,48 @@ public sealed class FileErasureTombstoneLogTests
     }
 
     [Fact]
+    public async Task Another_process_reads_the_tombstones_without_the_writer_lock_also_across_a_compaction()
+    {
+        using var dir = new TempDirectory();
+        await using (var first = await FileErasureTombstoneLog.OpenAsync(dir.Path))
+        {
+            await first.AppendAsync(Tombstone("doc-1"));
+            await first.AppendAsync(Tombstone("doc-2"));
+        }
+
+        // The reopened writer compacts on open and keeps tombstones.lock while it runs.
+        await using var writer = await FileErasureTombstoneLog.OpenAsync(dir.Path);
+        await writer.AppendAsync(Tombstone("doc-3"));
+
+        var all = new List<ErasureTombstone>();
+        await foreach (var t in FileErasureTombstoneLog.ReadFromDirectoryAsync(dir.Path, afterSequence: 0))
+        {
+            all.Add(t);
+        }
+        var since2 = new List<ErasureTombstone>();
+        await foreach (var t in FileErasureTombstoneLog.ReadFromDirectoryAsync(dir.Path, afterSequence: 2))
+        {
+            since2.Add(t);
+        }
+
+        Assert.Equal([1L, 2L, 3L], all.Select(t => t.Sequence));
+        Assert.Equal(["doc-1", "doc-2", "doc-3"], all.Select(t => t.DocumentId));
+        Assert.Equal("doc-3", Assert.Single(since2).DocumentId);
+    }
+
+    [Fact]
+    public async Task Reading_a_directory_with_no_log_yields_nothing()
+    {
+        using var dir = new TempDirectory();
+        var any = false;
+        await foreach (var _ in FileErasureTombstoneLog.ReadFromDirectoryAsync(dir.Path, afterSequence: 0))
+        {
+            any = true;
+        }
+        Assert.False(any);
+    }
+
+    [Fact]
     public async Task Tombstones_and_their_sequences_survive_a_restart()
     {
         using var dir = new TempDirectory();
