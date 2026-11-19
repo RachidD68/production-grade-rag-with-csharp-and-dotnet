@@ -1,5 +1,6 @@
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using SmartDocs.Agents.Guardrails;
 using SmartDocs.Agents.Memory;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
@@ -36,6 +37,14 @@ namespace SmartDocs.Agents;
 /// <see cref="MessageInjectingChatClient"/>, whose semantics are mid-loop:
 /// it injects messages into the agent's function-calling loop while it runs,
 /// not as a pre-turn preamble.
+/// </para>
+/// <para>
+/// <b>Tools return strings built only from <c>[Source N] {text}</c></b>: no tenant id,
+/// access group or offsets reach the prompt. A retrieval tool runs under the ambient
+/// <c>RetrievalContext</c>, or begins one from the context carried on the run's options
+/// (<see cref="RetrievalContextRunOptions"/>), so its retriever reads through the authorized
+/// store. Add <see cref="RetrievalToolGuardExtensions.UseRetrievalToolGuard"/> to refuse and
+/// audit calls that have no context. The tool names are in <see cref="SmartDocsAgentTools"/>.
 /// </para>
 /// </summary>
 public static class SmartDocsAgent
@@ -235,22 +244,24 @@ public static class SmartDocsAgent
         AIFunctionFactory.Create(
             async (string query, int topK) =>
             {
+                using var scope = AgentRetrievalContext.BeginCurrent();
                 var hits = await retriever.RetrieveAsync(query, Math.Clamp(topK, 1, 10)).ConfigureAwait(false);
                 return string.Join("\n",
                     hits.Select((h, i) => $"[Source {i + 1}] {h.Chunk.Text}"));
             },
-            name: "vector_search",
+            name: SmartDocsAgentTools.VectorSearch,
             description: "Dense vector search over the SmartDocs knowledge base. Use for general 'what is / how does' questions.");
 
     private static AIFunction BuildGraphSearchTool(IRetriever retriever) =>
         AIFunctionFactory.Create(
             async (string query, int topK) =>
             {
+                using var scope = AgentRetrievalContext.BeginCurrent();
                 var hits = await retriever.RetrieveAsync(query, Math.Clamp(topK, 1, 10)).ConfigureAwait(false);
                 return string.Join("\n",
                     hits.Select((h, i) => $"[Graph {i + 1}] {h.Chunk.Text}"));
             },
-            name: "graph_search",
+            name: SmartDocsAgentTools.GraphSearch,
             description: "Knowledge-graph traversal. Use for relationship questions: 'who reports to X', 'which contracts reference Y'.");
 
     private static AIFunction BuildWebSearchTool(IRetriever retriever) =>
@@ -261,7 +272,7 @@ public static class SmartDocsAgent
                 return string.Join("\n",
                     hits.Select((h, i) => $"[Web {i + 1}] {h.Chunk.Text}"));
             },
-            name: "web_search",
+            name: SmartDocsAgentTools.WebSearch,
             description: "Search the public web. Use only when the question explicitly asks about external sources or current events.");
 }
 
