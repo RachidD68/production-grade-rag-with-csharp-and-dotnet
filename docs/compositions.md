@@ -1,0 +1,189 @@
+# Named compositions
+
+`SmartDocs.Api` runs as exactly one of three named compositions. The name
+fixes which environments, vector backends, LLM providers, registries,
+generation pointers and entitlement sources the host may use. At startup the
+API checks the configuration against that profile and **refuses to start**,
+listing every failed check at once, rather than running with a half-right
+setup. The book teaches this in Chapter 29; Chapter 1 says what each profile
+runs and Chapter 2 uses the offline one. The decisions are in
+[ADR-0020](decisions/0020-second-edition-contracts.md) and
+[ADR-0021](decisions/0021-index-generations-pinning-and-pointers.md).
+
+The code is `src/SmartDocs.Api/Composition/NamedCompositions.cs`:
+`SmartDocsComposition`, `CompositionProfile`, `CompositionProfiles`,
+`CompositionValidator`, `CompositionReport`, `CompositionCheck`,
+`CompositionValidationException` and `NamedCompositionExtensions`.
+`Program.cs` calls `builder.AddSmartDocsComposition()` and
+`app.MapCompositionReport()`.
+
+## Choosing one
+
+`SmartDocs:Composition` (environment variable `SmartDocs__Composition`) names
+the composition. It is **required outside Development**. In Development it
+defaults to `OfflineDemo`. An unknown name, or a missing one outside
+Development, stops the host with a message that names the setting.
+
+## The three profiles
+
+| | OfflineDemo | LocalReference | AzureReference |
+|---|---|---|---|
+| Runs in | Development only | Development, Staging | any environment |
+| Vector backend (`SmartDocs:Retrieval:Backend`) | `in-memory-demo` (seeded demo corpus) | `qdrant` | `azure-search` or `qdrant` |
+| LLM provider (`SmartDocs:Llm:Provider`) | `Offline` (`OfflineExtractiveChatClient` + `HashingEmbeddingGenerator`, no key, no network) | `Ollama` | `AzureOpenAI` |
+| Document and generation registries | in memory (`Volatile`), reseeded on every start | durable file journals, read lock-free | durable file journals on the shared `/home` mount, read lock-free |
+| Generation pointer (`SmartDocs:Generations:Pointer`) | `in-memory` | `file` (default), `qdrant-alias`, `postgres-row` | `azure-search-alias` or `qdrant-alias` (default follows the backend), `postgres-row` |
+| Entitlement source (`SmartDocs:Authorization:EntitlementSource`) | `in-memory` (seeded demo subject) | `file` (revocable `entitlements.json`) | `claims` (from the token) |
+| Authentication | none: every request is tenant `contoso-demo`, subject `demo-user` | JWT bearer: an authority, or a symmetric `SigningKey` (LocalReference only, at least 32 bytes) | JWT bearer against `SmartDocs:Authentication:Authority` (Entra ID) |
+| Distributed cache | in process | in process (Redis optional) | Redis required (`SmartDocs:Cache:Redis:Host`) |
+| Ownership index (`TenantGuard` over the registry) | checked when present, not required | required | required |
+
+Outside OfflineDemo, `/api/ask` and `/api/ask/stream` require an
+authenticated caller. Every request runs inside a `RetrievalContext` that
+`RetrievalScopeMiddleware` begins; see [authorization.md](authorization.md).
+
+## Revocation SLA
+
+How long a revoked grant can still be served, per composition. The
+disclosure guard caches each subject's entitlements for
+`SmartDocs:Authorization:EntitlementCacheTtl` (a `TimeSpan`, default
+`00:00:30`, design Q13); a value of `00:00:00` turns the cache off.
+
+| Composition | Entitlement source | Revocation SLA | What `/health/composition` prints (default TTL) |
+|---|---|---|---|
+| OfflineDemo | `InMemoryEntitlementSource` | the entitlement cache TTL | `<= 30 s (entitlement cache TTL)` |
+| LocalReference | `FileEntitlementSource`: editing the file is the revocation | file reload (at most `FileEntitlementSource.DefaultReloadInterval`, 2 s) + the entitlement cache TTL | `<= 2 s file reload + 30 s entitlement cache TTL` |
+| AzureReference | `ClaimsEntitlementSource`: entitlements come from the token | the token lifetime: there is no server-side revocation | `token lifetime (claims entitlement source: no server-side revocation)` |
+
+Within the SLA a revoked grant is still served; after it, the grant is
+denied at every boundary, even for a request that holds the old context. The
+tests check both sides (`tests/SmartDocs.UnitTests/Authorization/RevocationSlaTests.cs`).
+
+For AzureReference the string leaves out the entitlement cache TTL. That is
+accurate in practice only because the claims source cannot change during a
+token's life. A server-side source (an Entra group lookup with a cache) is
+the exercise Chapter 13 gives, and it would add its own refresh interval and
+the TTL.
+
+## Startup checks
+
+`CompositionValidator.Validate` runs every configuration check, then
+`MapCompositionReport` adds the service checks once the container is built.
+The names are what `/health/composition` and the startup exception print:
+
+| Check | What it verifies |
+|---|---|
+| `environment` | The host environment is one the profile allows (OfflineDemo is refused in Production). |
+| `backend`, `backend-settings` | The vector backend is allowed and every setting it needs is present (for example `SmartDocs:Retrieval:Qdrant:Host`). |
+| `llm-provider` | The LLM provider is allowed. |
+| `document-registry`, `generation-registry` | `SmartDocs:Registry:Directory` and `SmartDocs:Generations:Directory` are set when the profile needs a durable registry. |
+| `generation-pointer` | The pointer kind is allowed and matches the backend (a Qdrant alias needs `qdrant`, an Azure alias needs `azure-search`, `postgres-row` needs `SmartDocs:Generations:Postgres:ConnectionString`). |
+| `entitlement-source` | The source is allowed; the `file` source needs an existing `SmartDocs:Authorization:EntitlementsFile`. |
+| `entitlement-cache-ttl` | The TTL is a non-negative `TimeSpan`. |
+| `authentication` | Audience set; an authority, or (LocalReference only) a signing key of at least 32 bytes. |
+| `distributed-cache` | Redis is configured when the profile scales out. |
+| `ownership-index` | The disclosure guard can check every row's owner in the document registry. |
+| `vector-store` (service) | The registered reader `IVectorStore` is still the `AuthorizedVectorStore` over the pinned generation. |
+| `retriever` (service, one per retriever) | Every `IRetriever` was built over the authorized store or wrapped in an `AuthorizingRetriever`. |
+
+The service check looks at the outermost type of each registration. A
+decorator that a host adds around an unwrapped hybrid or graph retriever
+hides it; register such retrievers with `AddSmartDocsAuthorizingRetriever`.
+
+## Running each one
+
+### OfflineDemo
+
+No key, no network, no service:
+
+```bash
+dotnet run --project src/SmartDocs.Api
+curl http://localhost:5232/health/composition
+```
+
+`dotnet run` uses the launch profile (Development, port 5232) and the
+project folder as the content root, whose `appsettings.json` already says
+`SmartDocs:Llm:Provider = Offline`. Started from another directory (for
+example `dotnet src/SmartDocs.Api/bin/Release/net10.0/SmartDocs.Api.dll` from
+the repository root), it finds no `appsettings.json`, falls back to the
+`Ollama` default, and refuses to start:
+
+```
+SmartDocs.Api.Composition.CompositionValidationException: The OfflineDemo composition cannot start:
+  - llm-provider: SmartDocs:Llm:Provider = 'Ollama' is not allowed by OfflineDemo; expected 'Offline'.
+```
+
+The report of a correct start lists fourteen checks, all passed, ending with
+`vector-store` ("The reader store is the AuthorizedVectorStore over the
+pinned generation.") and `retriever` ("DenseRetriever (dense)."), and
+`"revocationSla": "<= 30 s (entitlement cache TTL)"`.
+
+### LocalReference
+
+Ollama, a local Qdrant (see [local-setup.md](local-setup.md)), a JWT and the
+durable state the reindex job writes. A minimal set of settings:
+
+```bash
+export SmartDocs__Composition=LocalReference
+export SmartDocs__Llm__Provider=Ollama
+export SmartDocs__Retrieval__Backend=qdrant
+export SmartDocs__Retrieval__Qdrant__Host=localhost
+export SmartDocs__Retrieval__Qdrant__Collection=smartdocs
+export SmartDocs__Registry__Directory=./.smartdocs-reindex/documents
+export SmartDocs__Generations__Directory=./.smartdocs-reindex/generations
+export SmartDocs__Generations__Pointer=qdrant-alias
+export SmartDocs__Authorization__EntitlementsFile=./entitlements.json
+export SmartDocs__Authentication__Audience=smartdocs-local
+export SmartDocs__Authentication__SigningKey=<at least 32 bytes, from user-secrets>
+```
+
+`entitlements.json` maps tenant → subject → entitlements:
+
+```json
+{ "contoso": { "alice": { "clearance": "Internal", "groups": ["finance"], "disabled": false } } }
+```
+
+Three things must line up with the reindex job (`tools/SmartDocs.Reindex`):
+
+- the job writes `{state}/documents`, `{state}/generations` and
+  `{state}/erasures` (`--state`, default `./.smartdocs-reindex`); the API
+  reads the first two;
+- with `--qdrant` the job publishes by moving the Qdrant alias (`--alias`,
+  default `smartdocs`), so the API needs `Pointer = qdrant-alias` and an alias
+  equal to the job's (`SmartDocs:Generations:Alias`, or the Qdrant collection
+  name when that is unset). The `file` pointer default is only useful for a
+  pointer some other writer moves;
+- tokens must carry `tid` and `sub` claims (inbound claim mapping is off).
+  With a signing key, the issuer is validated only when
+  `SmartDocs:Authentication:Issuer` is set.
+
+### AzureReference
+
+`deploy/modules/appService.bicep` sets `SmartDocs__Composition=AzureReference`,
+the registry directories on the shared mount, the Entra authority and the
+audience, and the integration test `BicepSettingsBindingTests` checks that the
+API reads each setting.
+
+**App registration.** Register the API in Entra ID and expose a scope.
+Entra issues v2.0 access tokens whose `aud` is the application (client) id,
+a GUID, not the App ID URI. The Bicep default `apiAudience =
+'api://smartdocs-api-<env>'` matches only v1.0 tokens, and the API validates a
+single audience. Until the default changes, deploy with `apiAudience` set to
+the API's client id (or set `requestedAccessTokenVersion` to 1 in the
+manifest and keep the URI). Clients request `api://<client-id>/.default`.
+
+**One writer.** The document and generation registries are written by one
+process, the reindex job, and read lock-free by every API instance over the
+App Service `/home` mount (design Q6). Nothing in `deploy/` runs that job
+yet, it writes Qdrant only, and its folder layout (`{state}/documents`)
+differs from the Bicep setting (`/home/smartdocs/registry`); ADR-0021 lists
+these gaps.
+
+## Known limits
+
+- Publications made by the reindex job do not evict the API's in-process
+  caches: invalidation is in process only (`CachedDependencyTracker`). The
+  generation in the cache partition and reauthorization at every hit keep
+  this safe; see [authorization.md](authorization.md#known-gaps).
+- `FileIndexGenerationRegistryReader` creates its directory when it opens
+  it, so the read-only host needs write access to the parent folder.
