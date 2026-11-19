@@ -1,5 +1,4 @@
-using System.Security.Cryptography;
-using System.Text;
+using SmartDocs.Core.Documents;
 
 namespace SmartDocs.Ingestion.Events;
 
@@ -16,10 +15,6 @@ namespace SmartDocs.Ingestion.Events;
 /// </remarks>
 public static class ChunkContentHash
 {
-    /// <summary>Compute the lower-case hex SHA-256 of <paramref name="text"/> (UTF-8).</summary>
-    public static string Compute(string text)
-    {
-        ArgumentNullException.ThrowIfNull(text);
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-    }
+    /// <summary>Compute the lower-case hex SHA-256 of <paramref name="text"/> (UTF-8); delegates to <see cref="ContentHash.Sha256Hex(string)"/>.</summary>
+    public static string Compute(string text) => ContentHash.Sha256Hex(text);
 }

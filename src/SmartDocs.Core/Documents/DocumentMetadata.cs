@@ -16,6 +16,14 @@ namespace SmartDocs.Core.Documents;
 /// <param name="Author">Free-text author name as it appears in front-matter.</param>
 /// <param name="LastModified">Date of the last revision.</param>
 /// <param name="Title">Human-readable title (matches the H1 in the document body).</param>
+/// <remarks>
+/// The four row stamps (<see cref="TenantId"/>, <see cref="AccessGroup"/>,
+/// <see cref="DocumentVersion"/>, <see cref="IndexGeneration"/>) are init-only and
+/// optional, so every existing <c>new DocumentMetadata(...)</c> call keeps compiling
+/// and an unstamped row behaves exactly as before. They live here, not on the chunk,
+/// because only <see cref="DocumentMetadata"/> members can be pre-filtered by the
+/// Qdrant, Azure AI Search and pgvector filter compilers.
+/// </remarks>
 public sealed record DocumentMetadata(
     string Id,
     string Silo,
@@ -26,4 +34,26 @@ public sealed record DocumentMetadata(
     int FiscalYear,
     string Author,
     DateOnly LastModified,
-    string Title);
+    string Title)
+{
+    /// <summary>
+    /// The owning tenant. <see langword="null"/> means unknown ownership, which is
+    /// denied under a <c>RetrievalContext</c>.
+    /// </summary>
+    public string? TenantId { get; init; }
+
+    /// <summary>
+    /// The single ACL grant a caller needs to see the row. <see langword="null"/>
+    /// means every member of the tenant (within their clearance).
+    /// </summary>
+    public string? AccessGroup { get; init; }
+
+    /// <summary>The <see cref="DocumentRevision.Version"/> of the indexed revision.</summary>
+    public string? DocumentVersion { get; init; }
+
+    /// <summary>
+    /// The index generation the row was written into. An evidence and audit stamp:
+    /// readers are pinned to a generation's physical index, so it is never filtered on.
+    /// </summary>
+    public string? IndexGeneration { get; init; }
+}

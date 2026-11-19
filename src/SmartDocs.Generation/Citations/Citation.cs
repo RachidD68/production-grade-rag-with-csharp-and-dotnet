@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Serialization;
 using SmartDocs.Core.Documents;
 
@@ -186,12 +184,8 @@ public sealed record Citation
 /// </summary>
 public static class CitationEvidence
 {
-    /// <summary>Lowercase hex SHA-256 of the UTF-8 bytes of <paramref name="text"/>.</summary>
-    public static string Sha256(string text)
-    {
-        ArgumentNullException.ThrowIfNull(text);
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-    }
+    /// <summary>Lowercase hex SHA-256 of the UTF-8 bytes of <paramref name="text"/>; delegates to <see cref="ContentHash.Sha256Hex(string)"/>.</summary>
+    public static string Sha256(string text) => ContentHash.Sha256Hex(text);
 
     /// <summary>
     /// Re-check <paramref name="citation"/> against <paramref name="current"/>,

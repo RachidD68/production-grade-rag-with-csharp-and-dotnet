@@ -28,4 +28,18 @@ public sealed record DocumentChunk(
     /// null until signed.
     /// </summary>
     public string? Provenance { get; init; }
+
+    /// <summary>
+    /// Where the chunk sits in its source: offsets plus, when the parser knows them,
+    /// the page, a region on the page and the section path (Chapter 7).
+    /// <see langword="null"/> means the offsets on the record are all there is.
+    /// </summary>
+    public EvidenceLocator? Locator { get; init; }
+
+    /// <summary>
+    /// The identity of the stored row:
+    /// <c>new StorageKey(Metadata.TenantId, ChunkId, Metadata.DocumentVersion)</c>.
+    /// Computed on every access, so a <c>with</c> copy never carries a stale key.
+    /// </summary>
+    public StorageKey StorageKey => new(Metadata.TenantId, ChunkId, Metadata.DocumentVersion);
 }
