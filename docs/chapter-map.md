@@ -1,13 +1,15 @@
 # Chapter Map
 
+> **First-edition map, kept as history.** It follows the 25 chapters and the build phases of the first edition, so its chapter numbers are the old ones. Its paths were updated when the samples lost their `ChNN_` prefixes. For the second edition (29 chapters), see the table in the [README](../README.md#table-of-contents), the [samples list](../samples/README.md) and [`sample-map.json`](sample-map.json).
+
 Maps each of the 25 chapters in the syllabus to the projects, files, tests, and samples that exercise it. Updated at the end of every phase. **Last updated: end of Phase 8.**
 
 | # | Part | Chapter | Phase | Primary code | Tests / Sample |
 |---|---|---|---|---|---|
-| 1 | I | The AI Landscape | **1 ✅** | `samples/Ch01_HelloWorldRag/HelloWorldRag.cs` | `HelloWorldRagTests` |
+| 1 | I | The AI Landscape | **1 ✅** | `samples/HelloWorldRag/HelloWorldRag.cs` | `HelloWorldRagTests` |
 | 2 | I | The .NET Toolkit | **1 ✅** | `SmartDocs.Core/{Documents,Abstractions,Tokens,Configuration,DependencyInjection}/`; `SmartDocs.Api/Program.cs` `/health` | `DomainModelTests`, `TokenCounterTests`, `LlmClientOptionsTests`, `HealthEndpointTests`, `OllamaProviderTests` (gated) |
-| 3 | II | Embeddings | **2 ✅** | `SmartDocs.Ingestion/Embeddings/` (`EmbeddingService`, `BatchEmbeddingPipeline`) | `EmbeddingServiceTests`, `BatchEmbeddingPipelineTests`; `samples/Ch03_EmbeddingBenchmarks` |
-| 4 | II | Chunking + Contextual Retrieval | **2 ✅** | `SmartDocs.Ingestion/Chunking/` (5 chunkers + Roslyn + `ContextualChunker`) | `ChunkerTests`, `ContextualChunkerTests`; `samples/Ch04_ChunkingPlayground` |
+| 3 | II | Embeddings | **2 ✅** | `SmartDocs.Ingestion/Embeddings/` (`EmbeddingService`, `BatchEmbeddingPipeline`) | `EmbeddingServiceTests`, `BatchEmbeddingPipelineTests`; `samples/EmbeddingBenchmarks` |
+| 4 | II | Chunking + Contextual Retrieval | **2 ✅** | `SmartDocs.Ingestion/Chunking/` (5 chunkers + Roslyn + `ContextualChunker`) | `ChunkerTests`, `ContextualChunkerTests`; `samples/ChunkingPlayground` |
 | 5 | II | Multimodal | **2 ✅** | `SmartDocs.Ingestion/Multimodal/` (PdfPig extractor + image captioner + chunker) | `MultimodalChunkerTests` |
 | 6 | II | Vector DBs | **2 ✅** | `SmartDocs.Retrieval/VectorStores/` (InMemory + Qdrant; AzAISearch deferred) | `InMemoryVectorStoreTests`, `QdrantVectorStoreTests` (gated) |
 | 7 | II | Indexing strategies | **2 ✅** | `SmartDocs.Ingestion/Indexing/` (4 strategies + `IndexingPipelineBuilder`) | `IndexingStrategyTests` |
@@ -28,7 +30,7 @@ Maps each of the 25 chapters in the syllabus to the projects, files, tests, and 
 | 22 | VI | Drift / operations | **6 ✅** | `SmartDocs.Operations/` (`MinHashDeduplicator`, `DriftAdapter`, `GdprDeletionPipeline`) | `OperationsTests` |
 | 23 | VI | Security | **6 ✅** | `SmartDocs.Security/` (`InputSanitizer`, `EmbeddingAnomalyDetector`, `ContentFilter`) | `SmartDocs.SecurityTests/RedTeamSuite` (27 tests) |
 | 24 | VI | Citations + EU AI Act | **6 ✅** | `SmartDocs.Generation/Citations/` (`CitationPipeline`, `AuditLogger`) | `CitationTests` |
-| 25 | VII | Capstone | **7 ✅** | `SmartDocs.Core/DependencyInjection/RagPipelineRegistration.cs`; `infra/azure/*.bicep`; `samples/Ch25_VerticalSliceVariant` | — |
+| 25 | VII | Capstone | **7 ✅** | `SmartDocs.Core/DependencyInjection/RagPipelineRegistration.cs`; `infra/azure/*.bicep`; `samples/VerticalSliceVariant` | — |
 
 ## Numbers
 
@@ -39,7 +41,7 @@ Maps each of the 25 chapters in the syllabus to the projects, files, tests, and 
 
 ## What's deferred (Phase 8 polish backlog — see `samples/README.md` and per-phase reports)
 
-- 7 chapter-specific samples (Ch04_ContextualRetrievalDemo, Ch06_VectorDbComparison, Ch07_IndexingStrategies, Ch16_VectorlessRetrieval, Ch17_LazyGraphRagDemo, Ch18_McpServer host, Ch19_MultiAgentOrchestration WorkflowBuilder demo, Ch22_DriftAdapterMigration)
+- 7 chapter-specific samples (ContextualRetrievalDemo, VectorDbComparison, IndexingStrategies, VectorlessRetrieval, LazyGraphRagDemo, McpServer host, MultiAgentOrchestration WorkflowBuilder demo, DriftAdapterMigration)
 - `SmartDocs.Dashboard` Blazor real-time eval UI (Ch 20)
 - `tools/eval-runner` + `tools/deepeval-bridge` (Ch 20)
 - AzureAISearchVectorStore adapter (Ch 6)

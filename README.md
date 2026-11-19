@@ -16,7 +16,7 @@
 
 ## What's in this book
 
-**Retrieval-Augmented Generation** is how you make a language model answer from *your* documents instead of improvising from its training data. This book builds one production system — **Contoso SmartDocs** — across twenty-five chapters, entirely in **C# 14 / .NET 10**, on the **Microsoft Agent Framework** and **Microsoft.Extensions.AI**.
+**Retrieval-Augmented Generation** is how you make a language model answer from *your* documents instead of improvising from its training data. This book builds one production system — **Contoso SmartDocs** — across twenty-nine chapters, entirely in **C# 14 / .NET 10**, on the **Microsoft Agent Framework** and **Microsoft.Extensions.AI**.
 
 Across seven parts you go from a ten-minute Hello-World RAG through the whole pipeline — embeddings, chunking with Anthropic's Contextual Retrieval, multimodal content, vector databases, indexing, retrieval, reranking, and first-class SSE streaming — into query intelligence, graph and hybrid storage, and the modern design patterns: HyDE, RAPTOR, RAG-Fusion, Self-RAG, CRAG, Vectorless, GraphRAG, LazyGraphRAG, MCP-served retrieval, and multi-agent orchestration. The last third is the part most RAG books skip: evaluation, latency and cost, freshness and drift, security, trust and compliance, and a capstone that ships to Azure with Bicep, runbooks, and an eval gate in CI.
 
@@ -28,31 +28,35 @@ Every code listing is anchored in a runnable project in this repository, every p
 
 | # | Chapter | Part |
 |---|---------|------|
-| 1 | The AI Landscape | **I — Foundations** |
-| 2 | The .NET Toolkit for RAG Development | I |
-| 3 | Embeddings: Turning Text into Vectors | **II — The RAG Pipeline** |
-| 4 | Chunking and Contextual Retrieval | II |
-| 5 | Multimodal RAG | II |
-| 6 | Vector Databases | II |
-| 7 | Indexing Strategies | II |
-| 8 | The Retriever | II |
-| 9 | Reranking | II |
-| 10 | The Complete RAG Pipeline | II |
-| 11 | Metadata Filtering and Query Construction | **III — Query Intelligence** |
-| 12 | Query Routing and Conversational Queries | III |
-| 13 | Graph Databases for RAG | **IV — Graph and Hybrid Storage** |
-| 14 | Hybrid Databases | IV |
-| 15 | Classic RAG Enhancements | **V — RAG Design Patterns** |
-| 16 | Vectorless RAG | V |
-| 17 | GraphRAG and LazyGraphRAG | V |
-| 18 | Model Context Protocol | V |
-| 19 | Agentic, Multi-Agent, and Memory | V |
-| 20 | Evaluation and Metrics | **VI — Production Concerns** |
-| 21 | Latency, Cost, and Performance | VI |
-| 22 | Freshness, Drift, and Migration | VI |
-| 23 | Security | VI |
-| 24 | Trust by Design | VI |
-| 25 | Production Capstone | **VII — Capstone Project** |
+| 1 | Choosing RAG for the Right Problem | **I — Foundations** |
+| 2 | The .NET Toolkit and Reproducible Environments | I |
+| 3 | Your First Measured RAG Baseline | I |
+| 4 | Embeddings and Retrieval Benchmarks | **II — The RAG Pipeline** |
+| 5 | Document Contracts and Reliable Ingestion | II |
+| 6 | Chunking and Contextual Retrieval | II |
+| 7 | Multimodal Evidence from Documents | II |
+| 8 | Vector Indexes and Storage Decisions | II |
+| 9 | Indexing Representations and Parent Evidence | II |
+| 10 | Dense, Lexical, and Hybrid Retrieval | II |
+| 11 | Reranking and Evidence Selection | II |
+| 12 | Context Assembly, Citations, and Streaming | II |
+| 13 | Authorization Across the RAG Pipeline | **III — Access and Query Intelligence** |
+| 14 | Metadata Filters and Query Construction | III |
+| 15 | Routing and Conversational Retrieval | III |
+| 16 | Graph Data and Entity Resolution | **IV — Graph and Hybrid Storage** |
+| 17 | Hybrid Backends in Practice | IV |
+| 18 | Measured RAG Enhancements | **V — RAG Design Patterns** |
+| 19 | Structural and Vectorless Retrieval | V |
+| 20 | GraphRAG and Deferred Graph Retrieval | V |
+| 21 | MCP Contracts and Secure Boundaries | V |
+| 22 | Bounded Agents, Workflows, and Memory | V |
+| 23 | Evaluation and Release Decisions | **VI — Production Concerns** |
+| 24 | Latency, Cost, Caching, and Backpressure | VI |
+| 25 | Freshness, Generations, and Model Migration | VI |
+| 26 | Security Testing and Incident Response | VI |
+| 27 | Governance and Evidence of Compliance | VI |
+| 28 | Production Failure Labs | VI |
+| 29 | The Reproducible Production Capstone | **VII — Capstone Project** |
 
 Nine appendices follow: worked exercise solutions, a design-pattern quick reference, a vector-database comparison, an embedding benchmark, a Python-to-.NET Rosetta stone, this repository's tour, a production debugging checklist, prompt-engineering patterns, and the math behind RAG.
 
@@ -101,7 +105,7 @@ Open `RAG-in-DotNet.slnx` once and every project loads together. On a clean clon
 
 ```bash
 # Chapter 1: the 10-minute Hello-World RAG
-dotnet run --project samples/Ch01_HelloWorldRag
+dotnet run --project samples/HelloWorldRag
 
 # The Minimal API, offline (OfflineDemo): /health/composition shows how it was composed
 dotnet run --project src/SmartDocs.Api
@@ -147,25 +151,25 @@ Embedding dimensions differ between providers (`nomic-embed-text` is 768, `text-
 
 | Folder | Chapter | Topic |
 |--------|---------|-------|
-| `src/SmartDocs.Core/` | 1–2, 11 | Domain models, the `IVectorStore` / `IRetriever` ports, DI, metadata filters |
-| `src/SmartDocs.Ingestion/` | 3–5, 7 | Parsing, chunking, Contextual Retrieval, embeddings, indexing |
-| `src/SmartDocs.Retrieval/` | 6, 8, 13–17 | Dense, sparse, hybrid, graph, and vectorless retrievers; vector stores |
-| `src/SmartDocs.Retrieval.{Qdrant,Postgres,AzureSearch}/` | 14 | Backend leaf packages over the hybrid retrievers |
-| `src/SmartDocs.Reranking/` (+ `.Cohere`, `.Onnx`) | 9 | Cohere, ONNX cross-encoder, and LLM rerankers |
-| `src/SmartDocs.Routing/` | 11–12 | Query construction, self-query, routing, conversational rewriting |
-| `src/SmartDocs.Generation/` | 10 | Prompt templates, context assembly, citation tracking |
-| `src/SmartDocs.Agents/` | 19 | `ChatClientAgent`, tools, the Workflow graph, agentic memory |
-| `src/SmartDocs.Mcp/` | 18 | MCP server tools and resources |
-| `src/SmartDocs.Security/` | 23 | Sanitization, injection detection, redaction, hash-chained audit |
-| `src/SmartDocs.Evaluation/` | 20 | Retrieval / generation metrics, statistical significance |
-| `src/SmartDocs.Operations/` | 22, 24 | Freshness, drift adapter, GDPR erasure, compliance |
-| `src/SmartDocs.Performance/` | 21 | Caching, SIMD cosine, Polly, OpenTelemetry, cost metering |
-| `src/SmartDocs.Api/` | 10, 25 | ASP.NET Core Minimal API with first-class SSE streaming |
-| `src/SmartDocs.Dashboard/` | 20 | Blazor evaluation dashboard |
-| `samples/` | 1–22 | One runnable micro-project per chapter that has one |
+| `src/SmartDocs.Core/` | 1–2, 13–14 | Domain models, the `IVectorStore` / `IRetriever` ports, DI, metadata filters |
+| `src/SmartDocs.Ingestion/` | 4–7, 9 | Parsing, chunking, Contextual Retrieval, embeddings, indexing |
+| `src/SmartDocs.Retrieval/` | 8, 10, 16–20 | Dense, sparse, hybrid, graph, and vectorless retrievers; vector stores |
+| `src/SmartDocs.Retrieval.{Qdrant,Postgres,AzureSearch}/` | 17 | Backend leaf packages over the hybrid retrievers |
+| `src/SmartDocs.Reranking/` (+ `.Cohere`, `.Onnx`) | 11 | Cohere, ONNX cross-encoder, and LLM rerankers |
+| `src/SmartDocs.Routing/` | 14–15 | Query construction, self-query, routing, conversational rewriting |
+| `src/SmartDocs.Generation/` | 12 | Prompt templates, context assembly, citation tracking |
+| `src/SmartDocs.Agents/` | 22 | `ChatClientAgent`, tools, the Workflow graph, agentic memory |
+| `src/SmartDocs.Mcp/` | 21 | MCP server tools and resources |
+| `src/SmartDocs.Security/` | 13, 26 | Sanitization, injection detection, redaction, hash-chained audit |
+| `src/SmartDocs.Evaluation/` | 23 | Retrieval / generation metrics, statistical significance |
+| `src/SmartDocs.Operations/` | 25, 27 | Freshness, drift adapter, GDPR erasure, compliance |
+| `src/SmartDocs.Performance/` | 24 | Caching, SIMD cosine, Polly, OpenTelemetry, cost metering |
+| `src/SmartDocs.Api/` | 12, 29 | ASP.NET Core Minimal API with first-class SSE streaming |
+| `src/SmartDocs.Dashboard/` | 23 | Blazor evaluation dashboard |
+| `samples/` | 1–29 | One runnable micro-project per chapter that has one (map: `docs/sample-map.json`) |
 | `tests/` | — | 1745 xUnit tests: unit, security (25-case red team), evaluation, failure labs, integration (live-service tests skip without their service) |
-| `tools/` | 20, 22, 25 | Dataset generator, eval-runner (`--gate`), smoke/load test, reindex |
-| `deploy/` | 25 | Bicep templates, prod deployment and NuGet publish workflows |
+| `tools/` | 23, 25, 29 | Dataset generator, eval-runner (`--gate`), smoke/load test, reindex |
+| `deploy/` | 29 | Bicep templates, prod deployment and NuGet publish workflows |
 | `docs/` | — | Local setup, named compositions, authorization boundaries, architecture, ADRs, runbooks, preflight checklist |
 
 ## A note on the workflow badges
