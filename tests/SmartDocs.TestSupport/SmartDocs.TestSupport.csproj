@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Shared test infrastructure for SmartDocs.UnitTests, SmartDocs.IntegrationTests
+    and the later test projects: the IVectorStore conformance cases every adapter
+    runs, and the RequiresEnvFact gate for live-service tests. A class library, not
+    a test project: it holds no tests of its own.
+  -->
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SmartDocs.Core\SmartDocs.Core.csproj" />
+  </ItemGroup>
+
+</Project>

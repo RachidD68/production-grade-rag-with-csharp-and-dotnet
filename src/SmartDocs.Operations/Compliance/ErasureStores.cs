@@ -1,5 +1,6 @@
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Conversations;
+using SmartDocs.Core.Documents;
 using SmartDocs.Core.Filtering;
 
 namespace SmartDocs.Operations.Compliance;
@@ -149,6 +150,13 @@ public sealed class KeyedErasureStore : IErasureStore
 /// </summary>
 /// <remarks>
 /// <para>
+/// Matches are deleted by <see cref="StorageKey"/> through
+/// <see cref="IVectorStore.DeleteByStorageKeyAsync"/>, so a tenant- or
+/// version-stamped row is erased too, and every stored version counts once. Rows in
+/// other index generations are out of this store's reach; erasure across
+/// generations is a registry operation.
+/// </para>
+/// <para>
 /// A point is matched when its document is one of the subject's source documents,
 /// or when its chunk id is listed in the footprint (a chunk about the subject in
 /// someone else's document).
@@ -227,7 +235,7 @@ public sealed class VectorStoreErasureStore : IErasureStore
             {
                 break;
             }
-            await _vector.DeleteAsync(page, cancellationToken).ConfigureAwait(false);
+            await _vector.DeleteByStorageKeyAsync(page, cancellationToken).ConfigureAwait(false);
             erased += page.Count;
             if (page.Count < _pageSize)
             {
@@ -250,7 +258,7 @@ public sealed class VectorStoreErasureStore : IErasureStore
         return await _inventory.GetAsync(subjectId, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<IReadOnlyList<string>> MatchesAsync(SubjectDataFootprint footprint, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<StorageKey>> MatchesAsync(SubjectDataFootprint footprint, CancellationToken cancellationToken)
     {
         var ownedDocs = footprint.SourceDocumentIds.ToHashSet(StringComparer.Ordinal);
         var listedChunks = footprint.Chunks.Select(c => c.ChunkId).ToHashSet(StringComparer.Ordinal);
@@ -265,8 +273,8 @@ public sealed class VectorStoreErasureStore : IErasureStore
         return [.. hits
             .Select(h => h.Chunk)
             .Where(c => ownedDocs.Contains(c.DocumentId) || listedChunks.Contains(c.ChunkId))
-            .Select(c => c.ChunkId)
-            .Distinct(StringComparer.Ordinal)];
+            .Select(c => c.StorageKey)
+            .Distinct()];
     }
 }
 

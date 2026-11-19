@@ -38,6 +38,7 @@
     <ProjectReference Include="..\..\samples\Ch20_MeaiEvaluation\Ch20_MeaiEvaluation.csproj" />
     <ProjectReference Include="..\..\samples\Ch20_SafetyEval\Ch20_SafetyEval.csproj" />
     <ProjectReference Include="..\..\tools\generate-dataset\GenerateDataset.csproj" />
+    <ProjectReference Include="..\SmartDocs.TestSupport\SmartDocs.TestSupport.csproj" />
   </ItemGroup>
 
 </Project>

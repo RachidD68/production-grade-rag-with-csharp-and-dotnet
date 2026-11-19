@@ -1,4 +1,4 @@
-namespace SmartDocs.IntegrationTests;
+namespace SmartDocs.TestSupport;
 
 /// <summary>
 /// A <see cref="FactAttribute"/> for live-service tests: unless the gate

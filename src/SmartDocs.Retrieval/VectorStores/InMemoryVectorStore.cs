@@ -11,6 +11,13 @@ namespace SmartDocs.Retrieval.VectorStores;
 /// sample, and the development inner loop where a real vector DB would
 /// be overkill.
 /// </summary>
+/// <remarks>
+/// Rows are keyed by <see cref="DocumentChunk.StorageKey"/> (tenant, chunk id,
+/// version): an upsert replaces the row with the same key, so two tenants' copies of
+/// <c>doc-1#0</c> and two versions of one chunk live side by side.
+/// <see cref="DeleteAsync"/> removes unstamped rows only;
+/// <see cref="DeleteByStorageKeyAsync"/> removes any row by its full key.
+/// </remarks>
 public sealed class InMemoryVectorStore : IVectorStore
 {
     private readonly List<EmbeddedChunk> _chunks = [];
@@ -38,7 +45,8 @@ public sealed class InMemoryVectorStore : IVectorStore
             foreach (var c in chunks)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var existing = _chunks.FindIndex(e => e.Chunk.ChunkId == c.Chunk.ChunkId);
+                var key = c.Chunk.StorageKey;
+                var existing = _chunks.FindIndex(e => e.Chunk.StorageKey == key);
                 if (existing >= 0)
                 {
                     _chunks[existing] = c;
@@ -75,13 +83,27 @@ public sealed class InMemoryVectorStore : IVectorStore
         return Task.FromResult<IReadOnlyList<RetrievalResult>>(ranked);
     }
 
+    /// <inheritdoc />
     public Task DeleteAsync(IEnumerable<string> chunkIds, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(chunkIds);
         var ids = chunkIds.ToHashSet(StringComparer.Ordinal);
         lock (_lock)
         {
-            _chunks.RemoveAll(c => ids.Contains(c.Chunk.ChunkId));
+            // Unstamped rows only: a tenant- or version-stamped row is addressed by its full key.
+            _chunks.RemoveAll(c => !c.Chunk.StorageKey.IsStamped && ids.Contains(c.Chunk.ChunkId));
+        }
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task DeleteByStorageKeyAsync(IEnumerable<StorageKey> keys, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        var set = keys.ToHashSet();
+        lock (_lock)
+        {
+            _chunks.RemoveAll(c => set.Contains(c.Chunk.StorageKey));
         }
         return Task.CompletedTask;
     }

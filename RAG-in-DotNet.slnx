@@ -50,6 +50,7 @@
     <Project Path="tests/SmartDocs.EvalTests/SmartDocs.EvalTests.csproj" />
     <Project Path="tests/SmartDocs.IntegrationTests/SmartDocs.IntegrationTests.csproj" />
     <Project Path="tests/SmartDocs.SecurityTests/SmartDocs.SecurityTests.csproj" />
+    <Project Path="tests/SmartDocs.TestSupport/SmartDocs.TestSupport.csproj" />
     <Project Path="tests/SmartDocs.UnitTests/SmartDocs.UnitTests.csproj" />
   </Folder>
   <Folder Name="/tools/" />

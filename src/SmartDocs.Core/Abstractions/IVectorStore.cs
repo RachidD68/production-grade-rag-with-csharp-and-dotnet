@@ -45,6 +45,35 @@ public interface IVectorStore
         MetadataFilter? filter = null,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Delete the chunks with the given <paramref name="chunkIds"/>.</summary>
+    /// <summary>
+    /// Delete rows by chunk id. Matches <em>unstamped</em> rows only (rows whose
+    /// <see cref="StorageKey"/> is <c>StorageKey.Unstamped(chunkId)</c>), which is
+    /// every row a pre-second-edition caller ever wrote. A row stamped with a tenant
+    /// or a version is never deleted by chunk id alone: use
+    /// <see cref="DeleteByStorageKeyAsync"/>.
+    /// </summary>
     Task DeleteAsync(IEnumerable<string> chunkIds, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Delete the rows with the given storage keys. Two tenants can own the same chunk
+    /// id, and two versions of one chunk coexist between publish and collect, so a
+    /// stamped row is addressed by its full key.
+    /// </summary>
+    /// <remarks>
+    /// The default implementation serves stores that predate storage keys: when every
+    /// key is unstamped it delegates to <see cref="DeleteAsync"/>; otherwise it throws
+    /// <see cref="NotSupportedException"/> naming the store type, rather than deleting
+    /// the wrong rows. Stores that hold stamped rows override it.
+    /// </remarks>
+    Task DeleteByStorageKeyAsync(IEnumerable<StorageKey> keys, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        var all = keys.ToList();
+        if (all.Exists(k => k.IsStamped))
+        {
+            throw new NotSupportedException(
+                $"{GetType().Name} cannot delete stamped rows by storage key; it supports unstamped keys only. Override DeleteByStorageKeyAsync.");
+        }
+        return DeleteAsync(all.Select(k => k.ChunkId), cancellationToken);
+    }
 }
