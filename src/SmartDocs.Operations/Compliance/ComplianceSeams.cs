@@ -38,6 +38,47 @@ public sealed class InMemoryAuditRecordStore : IAuditRecordStore
         _rows[queryId] = entry;
     }
 
+    /// <summary>The placeholder that replaces redacted text.</summary>
+    public const string RedactedText = "[redacted]";
+
+    /// <summary>
+    /// Redact every row recorded for <paramref name="userId"/>: query, response and
+    /// citation claim text become <see cref="RedactedText"/> and the user id is
+    /// cleared. Timestamps, retrieved chunk ids, citation targets and scores stay.
+    /// Returns the number of rows redacted; a second call returns 0.
+    /// </summary>
+    public int RedactSubject(string userId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+        var redacted = 0;
+        foreach (var (queryId, entry) in _rows)
+        {
+            if (!string.Equals(entry.UserId, userId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var scrubbed = entry with
+            {
+                Query = RedactedText,
+                Response = RedactedText,
+                Citations = [.. entry.Citations.Select(c => c with { ClaimText = RedactedText })],
+                UserId = null,
+            };
+            if (_rows.TryUpdate(queryId, scrubbed, entry))
+            {
+                redacted++;
+            }
+        }
+        return redacted;
+    }
+
+    /// <summary>Count the rows still attributed to <paramref name="userId"/>.</summary>
+    public int CountForSubject(string userId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+        return _rows.Values.Count(e => string.Equals(e.UserId, userId, StringComparison.Ordinal));
+    }
+
     public Task<AuditEntry?> GetAsync(string queryId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(queryId);
@@ -73,6 +114,16 @@ public sealed class InMemoryDocumentMetadataStore : IDocumentMetadataStore
     {
         ArgumentNullException.ThrowIfNull(metadata);
         _docs[metadata.Id] = metadata;
+    }
+
+    /// <summary>
+    /// Remove the record for <paramref name="documentId"/>; returns
+    /// <see langword="false"/> when it was not present (the erasure path).
+    /// </summary>
+    public bool Remove(string documentId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(documentId);
+        return _docs.TryRemove(documentId, out _);
     }
 
     public Task<DocumentMetadata?> GetAsync(string documentId, CancellationToken cancellationToken = default)

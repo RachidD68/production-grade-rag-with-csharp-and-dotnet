@@ -1,0 +1,347 @@
+using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Conversations;
+using SmartDocs.Core.Filtering;
+
+namespace SmartDocs.Operations.Compliance;
+
+/// <summary>
+/// An <see cref="IErasureStore"/> over a key-value style store: it reads the
+/// subject's keys from the <see cref="ISubjectDataInventory"/>, deletes each key
+/// that is still present, and verifies by probing every key again. Use it for any
+/// store that can answer "does this key exist" and "delete this key" (source
+/// blobs, a document table, a chunk lookup, a graph node, a cache entry).
+/// </summary>
+public sealed class KeyedErasureStore : IErasureStore
+{
+    private readonly ISubjectDataInventory _inventory;
+    private readonly Func<SubjectDataFootprint, IEnumerable<string>> _keys;
+    private readonly Func<string, CancellationToken, Task<bool>> _exists;
+    private readonly Func<string, CancellationToken, Task> _delete;
+
+    /// <summary>Create a keyed store adapter.</summary>
+    /// <param name="name">Store name printed on the receipt.</param>
+    /// <param name="stage">When the store is processed.</param>
+    /// <param name="inventory">Where the subject's keys are read from.</param>
+    /// <param name="keys">Selects this store's keys from the subject's footprint.</param>
+    /// <param name="exists">Returns whether a key is still present (the verification probe).</param>
+    /// <param name="delete">Deletes one key; must be a no-op for a missing key.</param>
+    public KeyedErasureStore(
+        string name,
+        ErasureStage stage,
+        ISubjectDataInventory inventory,
+        Func<SubjectDataFootprint, IEnumerable<string>> keys,
+        Func<string, CancellationToken, Task<bool>> exists,
+        Func<string, CancellationToken, Task> delete)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(inventory);
+        ArgumentNullException.ThrowIfNull(keys);
+        ArgumentNullException.ThrowIfNull(exists);
+        ArgumentNullException.ThrowIfNull(delete);
+        Name = name;
+        Stage = stage;
+        _inventory = inventory;
+        _keys = keys;
+        _exists = exists;
+        _delete = delete;
+    }
+
+    /// <inheritdoc />
+    public string Name { get; }
+
+    /// <inheritdoc />
+    public ErasureStage Stage { get; }
+
+    /// <inheritdoc />
+    public ErasureEffect Effect => ErasureEffect.Erased;
+
+    /// <summary>
+    /// The chunk lookup that serves <c>get_chunk</c>, the chunk resource and the
+    /// citation auditor. <see cref="IChunkLookup"/> is read-only, so the caller
+    /// supplies the removal for its implementation.
+    /// </summary>
+    public static KeyedErasureStore ForChunkLookup(
+        IChunkLookup lookup,
+        ISubjectDataInventory inventory,
+        Func<string, CancellationToken, Task> remove,
+        string name = "chunk-lookup")
+    {
+        ArgumentNullException.ThrowIfNull(lookup);
+        return new KeyedErasureStore(
+            name, ErasureStage.Index, inventory,
+            f => f.Chunks.Select(c => c.ChunkId),
+            async (id, ct) => await lookup.GetByIdAsync(id, ct).ConfigureAwait(false) is not null,
+            remove);
+    }
+
+    /// <summary>
+    /// Persisted conversation sessions (Ch 25 <see cref="IConversationStateStore"/>,
+    /// Redis hot tier or its durable tier).
+    /// </summary>
+    public static KeyedErasureStore ForConversationState(
+        IConversationStateStore conversations,
+        ISubjectDataInventory inventory,
+        string name = "conversation-state")
+    {
+        ArgumentNullException.ThrowIfNull(conversations);
+        return new KeyedErasureStore(
+            name, ErasureStage.Derived, inventory,
+            f => f.ConversationIds,
+            async (id, ct) => await conversations.GetAsync(id, ct).ConfigureAwait(false) is not null,
+            (id, ct) => conversations.DeleteAsync(id, ct));
+    }
+
+    /// <summary>
+    /// Graph entities extracted about the subject. <c>IGraphStore</c> exposes no
+    /// delete, so the caller supplies the store-specific delete (for Neo4j a
+    /// <c>MATCH (e {id: $id}) DETACH DELETE e</c>) and existence check.
+    /// </summary>
+    public static KeyedErasureStore ForGraph(
+        ISubjectDataInventory inventory,
+        Func<string, CancellationToken, Task<bool>> entityExists,
+        Func<string, CancellationToken, Task> deleteEntity,
+        string name = "graph-store") =>
+        new(name, ErasureStage.Index, inventory, f => f.GraphEntityIds, entityExists, deleteEntity);
+
+    /// <inheritdoc />
+    public async Task<int> EraseAsync(string subjectId, CancellationToken cancellationToken = default)
+    {
+        var erased = 0;
+        foreach (var key in await KeysAsync(subjectId, cancellationToken).ConfigureAwait(false))
+        {
+            if (await _exists(key, cancellationToken).ConfigureAwait(false))
+            {
+                await _delete(key, cancellationToken).ConfigureAwait(false);
+                erased++;
+            }
+        }
+        return erased;
+    }
+
+    /// <inheritdoc />
+    public async Task<int> CountRemainingAsync(string subjectId, CancellationToken cancellationToken = default)
+    {
+        var remaining = 0;
+        foreach (var key in await KeysAsync(subjectId, cancellationToken).ConfigureAwait(false))
+        {
+            if (await _exists(key, cancellationToken).ConfigureAwait(false))
+            {
+                remaining++;
+            }
+        }
+        return remaining;
+    }
+
+    private async Task<IReadOnlyList<string>> KeysAsync(string subjectId, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(subjectId);
+        var footprint = await _inventory.GetAsync(subjectId, cancellationToken).ConfigureAwait(false);
+        return [.. _keys(footprint).Distinct(StringComparer.Ordinal)];
+    }
+}
+
+/// <summary>
+/// <see cref="IErasureStore"/> over an <see cref="IVectorStore"/>. It finds the
+/// subject's points with a metadata pre-filtered search on the document ids in the
+/// footprint, so it also catches chunks of the subject's documents that a later
+/// re-ingest wrote under new chunk ids, deletes them, and verifies with the same
+/// search.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A point is matched when its document is one of the subject's source documents,
+/// or when its chunk id is listed in the footprint (a chunk about the subject in
+/// someone else's document).
+/// </para>
+/// <para>
+/// Verification is at the query level: the store no longer returns the points.
+/// Qdrant applies a point delete logically and removes the data physically later,
+/// when its optimizer rewrites the segment, and the write-ahead log and any
+/// snapshot keep the old points until they age out. Backups and snapshots are out
+/// of scope of the receipt; re-apply the erasure log after any restore.
+/// </para>
+/// </remarks>
+public sealed class VectorStoreErasureStore : IErasureStore
+{
+    private readonly IVectorStore _vector;
+    private readonly ISubjectDataInventory _inventory;
+    private readonly ReadOnlyMemory<float> _probeVector;
+    private readonly int _pageSize;
+
+    /// <summary>Create the adapter.</summary>
+    /// <param name="vector">The vector store.</param>
+    /// <param name="inventory">Where the subject's documents and chunks are read from.</param>
+    /// <param name="probeVector">
+    /// Any non-zero vector of the collection's dimension. Only the filter decides
+    /// what matches; the vector just satisfies the search call.
+    /// </param>
+    /// <param name="pageSize">
+    /// How many points one probe search returns. Keep it above the chunk count of
+    /// the largest document the subject's chunks sit in: the probe filters by
+    /// document, so other people's chunks of a shared document share the page.
+    /// </param>
+    /// <param name="name">Store name printed on the receipt; defaults to <c>vector-store</c>.</param>
+    public VectorStoreErasureStore(
+        IVectorStore vector,
+        ISubjectDataInventory inventory,
+        ReadOnlyMemory<float> probeVector,
+        int pageSize = 1000,
+        string name = "vector-store")
+    {
+        ArgumentNullException.ThrowIfNull(vector);
+        ArgumentNullException.ThrowIfNull(inventory);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (probeVector.IsEmpty)
+        {
+            throw new ArgumentException("The probe vector must have the collection's dimension.", nameof(probeVector));
+        }
+        _vector = vector;
+        _inventory = inventory;
+        _probeVector = probeVector;
+        _pageSize = pageSize;
+        Name = name;
+    }
+
+    /// <inheritdoc />
+    public string Name { get; }
+
+    /// <inheritdoc />
+    public ErasureStage Stage => ErasureStage.Index;
+
+    /// <inheritdoc />
+    public ErasureEffect Effect => ErasureEffect.Erased;
+
+    /// <inheritdoc />
+    public async Task<int> EraseAsync(string subjectId, CancellationToken cancellationToken = default)
+    {
+        var footprint = await FootprintAsync(subjectId, cancellationToken).ConfigureAwait(false);
+        var erased = 0;
+
+        // Page through the matches: delete one page, search again, until a search
+        // returns nothing new. The guard stops a store that ignores deletes.
+        for (var guard = 0; guard < 10_000; guard++)
+        {
+            var page = await MatchesAsync(footprint, cancellationToken).ConfigureAwait(false);
+            if (page.Count == 0)
+            {
+                break;
+            }
+            await _vector.DeleteAsync(page, cancellationToken).ConfigureAwait(false);
+            erased += page.Count;
+            if (page.Count < _pageSize)
+            {
+                break;
+            }
+        }
+        return erased;
+    }
+
+    /// <inheritdoc />
+    public async Task<int> CountRemainingAsync(string subjectId, CancellationToken cancellationToken = default)
+    {
+        var footprint = await FootprintAsync(subjectId, cancellationToken).ConfigureAwait(false);
+        return (await MatchesAsync(footprint, cancellationToken).ConfigureAwait(false)).Count;
+    }
+
+    private async Task<SubjectDataFootprint> FootprintAsync(string subjectId, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(subjectId);
+        return await _inventory.GetAsync(subjectId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<string>> MatchesAsync(SubjectDataFootprint footprint, CancellationToken cancellationToken)
+    {
+        var ownedDocs = footprint.SourceDocumentIds.ToHashSet(StringComparer.Ordinal);
+        var listedChunks = footprint.Chunks.Select(c => c.ChunkId).ToHashSet(StringComparer.Ordinal);
+        string[] docIds = [.. ownedDocs.Concat(footprint.Chunks.Select(c => c.DocumentId)).Distinct(StringComparer.Ordinal)];
+        if (docIds.Length == 0)
+        {
+            return [];
+        }
+
+        var filter = MetadataFilter.Where(m => docIds.Contains(m.Id));
+        var hits = await _vector.SearchAsync(_probeVector, _pageSize, filter, cancellationToken).ConfigureAwait(false);
+        return [.. hits
+            .Select(h => h.Chunk)
+            .Where(c => ownedDocs.Contains(c.DocumentId) || listedChunks.Contains(c.ChunkId))
+            .Select(c => c.ChunkId)
+            .Distinct(StringComparer.Ordinal)];
+    }
+}
+
+/// <summary>
+/// Redacts the subject's rows in the audit log instead of deleting them: the
+/// query, response and claim text are replaced and the user id is cleared, while
+/// the timestamp, retrieved chunk ids, citation targets and faithfulness score
+/// stay as the minimal record of system behaviour. Whether a given audit row must
+/// be kept, redacted or deleted is a legal decision (retention duties, GDPR
+/// Article 17(3) exceptions); this is the engineering default.
+/// </summary>
+public sealed class AuditLogRedactionStore : IErasureStore
+{
+    private readonly InMemoryAuditRecordStore _audit;
+
+    /// <summary>Create the adapter over the audit-record store.</summary>
+    public AuditLogRedactionStore(InMemoryAuditRecordStore audit, string name = "audit-log")
+    {
+        ArgumentNullException.ThrowIfNull(audit);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        _audit = audit;
+        Name = name;
+    }
+
+    /// <inheritdoc />
+    public string Name { get; }
+
+    /// <inheritdoc />
+    public ErasureStage Stage => ErasureStage.AuditRedaction;
+
+    /// <inheritdoc />
+    public ErasureEffect Effect => ErasureEffect.Redacted;
+
+    /// <inheritdoc />
+    public Task<int> EraseAsync(string subjectId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(_audit.RedactSubject(subjectId));
+
+    /// <inheritdoc />
+    public Task<int> CountRemainingAsync(string subjectId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(_audit.CountForSubject(subjectId));
+}
+
+/// <summary>
+/// Removes the subject's grants from the <see cref="ConsentRegistry"/>. Register it
+/// only when the controller does not need to keep proof of past consent; when it
+/// does, leave the ledger out of the inventory and say so in the response to the
+/// subject.
+/// </summary>
+public sealed class ConsentLedgerErasureStore : IErasureStore
+{
+    private readonly ConsentRegistry _consents;
+
+    /// <summary>Create the adapter over the consent registry.</summary>
+    public ConsentLedgerErasureStore(ConsentRegistry consents, string name = "consent-ledger")
+    {
+        ArgumentNullException.ThrowIfNull(consents);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        _consents = consents;
+        Name = name;
+    }
+
+    /// <inheritdoc />
+    public string Name { get; }
+
+    /// <inheritdoc />
+    public ErasureStage Stage => ErasureStage.Derived;
+
+    /// <inheritdoc />
+    public ErasureEffect Effect => ErasureEffect.Erased;
+
+    /// <inheritdoc />
+    public Task<int> EraseAsync(string subjectId, CancellationToken cancellationToken = default) =>
+        _consents.ForgetAsync(subjectId, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<int> CountRemainingAsync(string subjectId, CancellationToken cancellationToken = default) =>
+        (await _consents.GetCurrentAsync(subjectId, cancellationToken).ConfigureAwait(false)).Count;
+}

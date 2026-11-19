@@ -9,13 +9,13 @@ public sealed class ErasureReceiptSignatureTests
     private static readonly DateTimeOffset Received = new(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
 
     private static DeletionAuditEntry Deletion() =>
-        new("usr-alice", ["usr-alice#0"], ["entity-alice"], "dpo", Received.AddHours(2));
+        ErasureTestData.Completed(Received, Received.AddHours(2));
 
     [Fact]
     public void Receipt_verifies_from_its_json_with_only_the_published_public_key()
     {
         using var signer = EcdsaErasureReceiptSigner.Create("receipt-key-2026-11");
-        var receipt = new ErasureReceiptGenerator(signer).Build("req-1", Received, Deletion());
+        var receipt = new ErasureReceiptGenerator(signer).Build(Deletion());
 
         // What a subject or regulator holds: the receipt JSON and the published key.
         var json = ErasureReceiptGenerator.ToJson(receipt);
@@ -32,7 +32,7 @@ public sealed class ErasureReceiptSignatureTests
     public void Tampered_receipt_fails_public_key_verification()
     {
         using var signer = EcdsaErasureReceiptSigner.Create("k1");
-        var receipt = new ErasureReceiptGenerator(signer).Build("req-1", Received, Deletion());
+        var receipt = new ErasureReceiptGenerator(signer).Build(Deletion());
         var pem = signer.ExportPublicKeyPem();
 
         Assert.True(ErasureReceiptVerifier.Verify(receipt, pem));
@@ -49,7 +49,7 @@ public sealed class ErasureReceiptSignatureTests
     {
         using var signer = EcdsaErasureReceiptSigner.Create("k1");
         using var other = EcdsaErasureReceiptSigner.Create("k1");
-        var receipt = new ErasureReceiptGenerator(signer).Build("req-1", Received, Deletion());
+        var receipt = new ErasureReceiptGenerator(signer).Build(Deletion());
         Assert.False(ErasureReceiptVerifier.Verify(receipt, other.ExportPublicKeyPem()));
     }
 
@@ -57,7 +57,7 @@ public sealed class ErasureReceiptSignatureTests
     public void Unknown_key_id_or_algorithm_fails_verification()
     {
         using var signer = EcdsaErasureReceiptSigner.Create("k1");
-        var receipt = new ErasureReceiptGenerator(signer).Build("req-1", Received, Deletion());
+        var receipt = new ErasureReceiptGenerator(signer).Build(Deletion());
         var published = new Dictionary<string, string> { ["k-other"] = signer.ExportPublicKeyPem() };
         Assert.False(ErasureReceiptVerifier.Verify(receipt, published));
         Assert.False(ErasureReceiptVerifier.Verify(receipt with { Algorithm = "HS256" }, signer.ExportPublicKeyPem()));

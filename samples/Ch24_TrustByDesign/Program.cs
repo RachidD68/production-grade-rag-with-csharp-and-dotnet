@@ -6,8 +6,10 @@
 //   1. Ingest a small corpus that includes one user's content, signing each
 //      chunk's provenance with the Ch 23 HMAC signer.
 //   2. Run a couple of grounded queries and log them to the EU AI Act audit log.
-//   3. Honor a GDPR Article 17 erasure request via the Ch 22 deletion pipeline.
-//   4. Show the signed ErasureReceipt (chapter JSON shape) and verify it.
+//   3. Honor a GDPR Article 17 erasure request via the Ch 22 deletion pipeline:
+//      every store in the inventory is erased (sources first), then verified.
+//   4. Show the ECDSA-signed ErasureReceipt and verify it from its JSON with the
+//      published public key only.
 //   5. Trace a historical answer back to its sources with CitationAuditor,
 //      proving each cited chunk's provenance signature.
 //   6. Render and sign the live model card.
@@ -21,9 +23,10 @@
 //   dotnet run --project samples/Ch24_TrustByDesign
 
 using System.Text;
+using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Conversations;
 using SmartDocs.Core.Documents;
 using SmartDocs.Generation.Citations;
-using SmartDocs.Mcp;
 using SmartDocs.Operations;
 using SmartDocs.Operations.Compliance;
 using SmartDocs.Retrieval.VectorStores;
@@ -102,10 +105,33 @@ ReadOnlyMemory<float> Embed(string text)
 var store = new InMemoryVectorStore("hr-policies");
 await store.UpsertAsync(corpus.Select(c => new EmbeddedChunk(c, Embed(c.Text), "stub-embed")));
 
-var lookup = new InMemoryChunkLookup(corpus);
+var lookup = new ErasableChunkLookup(corpus);
 var docStore = new InMemoryDocumentMetadataStore();
 docStore.Put(hrMeta);
 docStore.Put(aliceMeta);
+
+// The source repository the corpus was ingested from (SharePoint / blob in
+// production). Erased first, so a re-ingest cannot bring alice's chunks back.
+var sourceRepository = new Dictionary<string, string>(StringComparer.Ordinal)
+{
+    ["hr-001"] = "hr-001.docx",
+    ["usr-alice"] = "usr-alice-accommodation.docx",
+};
+
+// Ingestion records where each subject's data lands; the erasure reads it back.
+var inventory = new InMemorySubjectDataInventory();
+inventory.AddSourceDocument("usr-alice", "usr-alice");
+foreach (var chunk in corpus.Where(c => c.DocumentId == "usr-alice"))
+{
+    inventory.AddChunk("usr-alice", chunk.ChunkId, chunk.DocumentId);
+}
+
+// Other places alice's data reached at runtime: a graph entity and a session.
+var graphEntities = new HashSet<string>(StringComparer.Ordinal) { "entity-alice", "entity-hr" };
+inventory.AddGraphEntity("usr-alice", "entity-alice");
+var conversations = new InMemoryConversationStateStore();
+await conversations.SetAsync("conv-alice-1", """{"turns":2}""", TimeSpan.FromDays(30));
+inventory.AddConversation("usr-alice", "conv-alice-1");
 
 Console.WriteLine($"Ingested {corpus.Count} signed chunks across 2 documents (incl. one user's content).");
 Console.WriteLine();
@@ -114,7 +140,7 @@ Console.WriteLine();
 
 var auditStore = new InMemoryAuditRecordStore();
 
-async Task RunQueryAsync(string queryId, string query, string answer, string citedChunkId, int sourceIndex)
+async Task RunQueryAsync(string queryId, string query, string answer, string citedChunkId, int sourceIndex, string userId = "user-42")
 {
     var hits = await store.SearchAsync(Embed(query), topK: 3);
     var citedChunk = corpus.First(c => c.ChunkId == citedChunkId);
@@ -133,7 +159,7 @@ async Task RunQueryAsync(string queryId, string query, string answer, string cit
         Response: answer,
         Citations: [citation],
         FaithfulnessScore: 0.95,
-        UserId: "user-42");
+        UserId: userId);
     auditStore.Put(queryId, entry);
     Console.WriteLine($"  [{queryId}] \"{query}\" -> {hits.Count} hits, logged with 1 citation.");
 }
@@ -143,35 +169,63 @@ await RunQueryAsync("q-1001", "How many vacation days do I get?",
     "You are entitled to 25 vacation days per year. [Source 1]", "hr-001#0", sourceIndex: 1);
 await RunQueryAsync("q-1002", "How far in advance must I request vacation?",
     "Vacation requests must be submitted at least two weeks in advance. [Source 1]", "hr-001#1", sourceIndex: 1);
+await RunQueryAsync("q-1003", "What accommodation did I request?",
+    "You requested a standing desk from March 2026. [Source 1]", "usr-alice#0", sourceIndex: 1, userId: "usr-alice");
 Console.WriteLine();
 
 // --- 3. Honor a GDPR Article 17 erasure request for alice ---
 
 Console.WriteLine("--- GDPR erasure (Ch 22 pipeline) ---");
-var receivedAt = DateTimeOffset.UtcNow.AddMinutes(-5);
-var graphDeleted = new List<string>();
-var pipeline = new GdprDeletionPipeline(
-    store,
-    id => { graphDeleted.Add(id); return Task.CompletedTask; },
-    _ => { });
+var request = new ErasureRequest(
+    RequestId: "req-7788",
+    SubjectId: "usr-alice",
+    RequestedBy: "dpo@contoso.com",
+    ReceivedAt: DateTimeOffset.UtcNow.AddMinutes(-5));
 
-var deletion = await pipeline.DeleteAsync(
-    subjectId: "usr-alice",
-    chunkIds: ["usr-alice#0"],
-    graphEntityIds: ["entity-alice"],
-    requestedBy: "dpo@contoso.com");
-Console.WriteLine($"  Erased {deletion.ChunkIds.Count} chunk(s) + {deletion.GraphEntityIds.Count} graph entity(ies) for {deletion.SubjectId}.");
+var pipeline = new GdprDeletionPipeline(
+    [
+        new KeyedErasureStore("source-repository", ErasureStage.Source, inventory,
+            f => f.SourceDocumentIds,
+            (id, _) => Task.FromResult(sourceRepository.ContainsKey(id)),
+            (id, _) => { sourceRepository.Remove(id); return Task.CompletedTask; }),
+        new KeyedErasureStore("document-records", ErasureStage.Source, inventory,
+            f => f.SourceDocumentIds,
+            async (id, ct) => await docStore.GetAsync(id, ct) is not null,
+            (id, _) => { docStore.Remove(id); return Task.CompletedTask; }),
+        new VectorStoreErasureStore(store, inventory, probeVector: Embed("probe")),
+        KeyedErasureStore.ForChunkLookup(lookup, inventory, (id, _) => { lookup.Remove(id); return Task.CompletedTask; }),
+        KeyedErasureStore.ForGraph(inventory,
+            (id, _) => Task.FromResult(graphEntities.Contains(id)),
+            (id, _) => { graphEntities.Remove(id); return Task.CompletedTask; }),
+        KeyedErasureStore.ForConversationState(conversations, inventory),
+        new AuditLogRedactionStore(auditStore),
+    ],
+    audit: e => Console.WriteLine($"  [audit] request {e.RequestId}: {e.Stores.Count} store(s), complete={e.Complete}"));
+
+var deletion = await pipeline.RunAsync(request);
+foreach (var line in deletion.Stores)
+{
+    var action = line.RecordsRedacted is { } r ? $"redacted {r}" : $"erased {line.RecordsErased}";
+    Console.WriteLine($"  {line.Stage,-14} {line.Name,-20} {action,-12} remaining {line.Remaining}  verified {line.Verified}");
+}
+
+// Re-running the same request is idempotent: everything verifies, nothing new is erased.
+var rerun = await pipeline.RunAsync(request);
+Console.WriteLine($"  Re-run of {rerun.RequestId}: complete={rerun.Complete}, erased again={rerun.Stores.Sum(s => s.RecordsErased ?? 0) - deletion.Stores.Sum(s => s.RecordsErased ?? 0)}");
+
+var stillServed = await lookup.GetByIdAsync("usr-alice#0");
+var stillRetrieved = (await store.SearchAsync(Embed("standing desk"), topK: 10)).Any(h => h.Chunk.DocumentId == "usr-alice");
+var auditRow = await auditStore.GetAsync("q-1003");
+Console.WriteLine($"  get_chunk(usr-alice#0) after erasure: {(stillServed is null ? "not found" : "STILL SERVED")}");
+Console.WriteLine($"  Vector search returns alice's chunks: {stillRetrieved}");
+Console.WriteLine($"  Audit row q-1003 query now: '{auditRow?.Query}' (user {auditRow?.UserId ?? "cleared"})");
 Console.WriteLine();
 
 // --- 4. Signed erasure receipt (chapter JSON shape) ---
 
 Console.WriteLine("--- Signed erasure receipt ---");
 var receiptGen = new ErasureReceiptGenerator(receiptSigner);
-var receipt = receiptGen.Build(
-    requestId: "req-7788",
-    receivedAt: receivedAt,
-    deletion: deletion,
-    redactedAuditRecords: 1);
+var receipt = receiptGen.Build(deletion);
 var receiptJson = ErasureReceiptGenerator.ToJson(receipt);
 Console.WriteLine(receiptJson);
 
@@ -237,6 +291,20 @@ Console.WriteLine();
 
 Console.WriteLine("Done.");
 return;
+
+// --- Erasable chunk lookup ---
+
+// The chunk lookup behind get_chunk and the citation auditor. Like
+// InMemoryChunkLookup, but with a Remove so the erasure path can reach it.
+sealed class ErasableChunkLookup(IEnumerable<DocumentChunk> chunks) : IChunkLookup
+{
+    private readonly Dictionary<string, DocumentChunk> _byId = chunks.ToDictionary(c => c.ChunkId, StringComparer.Ordinal);
+
+    public Task<DocumentChunk?> GetByIdAsync(string chunkId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(_byId.GetValueOrDefault(chunkId));
+
+    public void Remove(string chunkId) => _byId.Remove(chunkId);
+}
 
 // --- Offline stub ports for the model card ---
 

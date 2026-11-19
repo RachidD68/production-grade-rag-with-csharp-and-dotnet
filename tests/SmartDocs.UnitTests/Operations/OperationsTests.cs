@@ -1,6 +1,7 @@
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 using SmartDocs.Operations;
+using SmartDocs.Operations.Compliance;
 using SmartDocs.Retrieval.VectorStores;
 
 namespace SmartDocs.UnitTests.Operations;
@@ -329,7 +330,7 @@ public sealed class OperationsTests
     }
 
     [Fact]
-    public async Task GdprDeletionPipeline_deletes_from_vector_and_graph_then_audits()
+    public async Task GdprDeletionPipeline_erases_vector_and_graph_from_the_inventory_then_audits()
     {
         var store = new InMemoryVectorStore();
         await store.UpsertAsync(new[]
@@ -337,21 +338,28 @@ public sealed class OperationsTests
             new EmbeddedChunk(Chunk("a", "to be removed"), new ReadOnlyMemory<float>([1f, 0f]), "stub"),
         });
 
-        var graphDeleted = new List<string>();
+        var inventory = new InMemorySubjectDataInventory();
+        inventory.AddSourceDocument("subject-1", "a");
+        inventory.AddGraphEntity("subject-1", "entity-acme");
+        var graph = new HashSet<string>(StringComparer.Ordinal) { "entity-acme" };
+
         DeletionAuditEntry? logged = null;
         var pipeline = new GdprDeletionPipeline(
-            store,
-            id => { graphDeleted.Add(id); return Task.CompletedTask; },
+            [
+                new VectorStoreErasureStore(store, inventory, new ReadOnlyMemory<float>([1f, 0f])),
+                KeyedErasureStore.ForGraph(inventory,
+                    (id, _) => Task.FromResult(graph.Contains(id)),
+                    (id, _) => { graph.Remove(id); return Task.CompletedTask; }),
+            ],
             entry => { logged = entry; });
 
-        var entry = await pipeline.DeleteAsync(
-            subjectId: "subject-1",
-            chunkIds: ["a#0"],
-            graphEntityIds: ["entity-acme"],
-            requestedBy: "dpo@contoso.com");
+        var entry = await pipeline.RunAsync(new ErasureRequest(
+            "req-1", "subject-1", "dpo@contoso.com", DateTimeOffset.UtcNow));
 
         Assert.Equal("subject-1", entry.SubjectId);
-        Assert.Single(graphDeleted);
+        Assert.True(entry.Complete);
+        Assert.Equal([1, 1], entry.Stores.Select(s => s.RecordsErased ?? 0));
+        Assert.Empty(graph);
         Assert.NotNull(logged);
         Assert.Equal("dpo@contoso.com", logged.RequestedBy);
         // Vector store no longer returns the deleted chunk.

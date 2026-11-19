@@ -562,19 +562,17 @@ public sealed class ComplianceTests
     public void ErasureReceipt_built_from_deletion_signs_and_verifies()
     {
         var received = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
-        var deletion = new DeletionAuditEntry(
-            "usr-alice", ["usr-alice#0"], ["entity-alice"], "dpo@contoso.com",
-            received.AddHours(2));
+        var deletion = ErasureTestData.Completed(received, received.AddHours(2));
 
         var gen = new ErasureReceiptGenerator(ReceiptSigner);
-        var receipt = gen.Build("req-1", received, deletion, redactedAuditRecords: 2);
+        var receipt = gen.Build(deletion);
 
         Assert.Equal("req-1", receipt.RequestId);
         Assert.Equal("usr-alice", receipt.SubjectId);
         Assert.True(receipt.SlaMet);
-        Assert.Equal(3, receipt.Stores.Count); // vector + graph + audit-log
-        Assert.Equal(1, receipt.Stores[0].RecordsErased);
-        Assert.Equal(2, receipt.Stores[2].RecordsRedacted);
+        var line = Assert.Single(receipt.Stores);
+        Assert.Equal(1, line.RecordsErased);
+        Assert.True(line.Verified);
         Assert.NotEmpty(receipt.Signature);
         Assert.True(gen.Verify(receipt));
     }
@@ -583,10 +581,8 @@ public sealed class ComplianceTests
     public void ErasureReceipt_tampered_signature_fails_verification()
     {
         var received = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
-        var deletion = new DeletionAuditEntry(
-            "usr-alice", ["usr-alice#0"], [], "dpo", received.AddHours(1));
         var gen = new ErasureReceiptGenerator(ReceiptSigner);
-        var receipt = gen.Build("req-1", received, deletion);
+        var receipt = gen.Build(ErasureTestData.Completed(received, received.AddHours(1)));
 
         var tampered = receipt with { SubjectId = "usr-mallory" };
         Assert.False(gen.Verify(tampered));
@@ -596,10 +592,9 @@ public sealed class ComplianceTests
     public void ErasureReceipt_misses_sla_when_late()
     {
         var received = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
-        var deletion = new DeletionAuditEntry(
-            "usr-alice", [], [], "dpo", received.AddDays(45)); // beyond the one-month deadline
+        var deletion = ErasureTestData.Completed(received, received.AddDays(45)); // beyond the one-month deadline
         var gen = new ErasureReceiptGenerator(ReceiptSigner);
-        var receipt = gen.Build("req-1", received, deletion);
+        var receipt = gen.Build(deletion);
         Assert.False(receipt.SlaMet);
     }
 }

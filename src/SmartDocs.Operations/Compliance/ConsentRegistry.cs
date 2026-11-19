@@ -82,6 +82,16 @@ public sealed class ConsentRegistry
     }
 
     /// <summary>
+    /// Remove every grant (granted or revoked) recorded for <paramref name="userId"/>
+    /// and return how many were removed; the erasure path. A second call returns 0.
+    /// </summary>
+    public Task<int> ForgetAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+        return Task.FromResult(_grants.TryRemove(userId, out var scopes) ? scopes.Count : 0);
+    }
+
+    /// <summary>
     /// Coverage over a known user population for a given scope: the fraction with
     /// an active grant on <paramref name="scope"/>. Drives the dashboard's consent
     /// tile.
