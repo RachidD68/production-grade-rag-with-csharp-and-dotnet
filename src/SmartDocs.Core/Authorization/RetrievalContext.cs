@@ -103,6 +103,12 @@ public sealed record RetrievalContext
     /// A copy with <paramref name="current"/>'s scope, grants and policy version; the
     /// tenant, subject, pinned generation, physical index and request are kept.
     /// </summary>
+    /// <remarks>
+    /// <see cref="Entitlements.Disabled"/> is ignored here: a context has no "disabled"
+    /// state. Callers must check <c>current.Disabled</c> first and deny
+    /// (<see cref="DenialReason.SubjectDisabled"/>) before calling this method, as
+    /// <c>DisclosureGuard</c> does.
+    /// </remarks>
     public RetrievalContext WithEntitlements(Entitlements current)
     {
         ArgumentNullException.ThrowIfNull(current);

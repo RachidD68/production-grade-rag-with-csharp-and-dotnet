@@ -185,6 +185,20 @@ public sealed class RetrievalScope : IDisposable, IAsyncDisposable
 }
 
 /// <summary>Builds the request's <see cref="RetrievalContext"/> and begins its ambient scope.</summary>
+/// <remarks>
+/// <para>
+/// An implementation must install the async-local holder synchronously, in the caller's
+/// execution context: <see cref="BeginAsync"/> must NOT be an <c>async</c> method, or the
+/// ambient scope is lost when it returns. Delegate to
+/// <see cref="AmbientRetrievalContextAccessor.BeginAsync(string, Func{CancellationToken, ValueTask{RetrievalContext}}, CancellationToken)"/>,
+/// which does this and resolves the context asynchronously.
+/// </para>
+/// <para>
+/// When resolution fails (unknown subject, unset pointer), an empty holder is left in
+/// the caller's flow. It resolves to the outer value (none at a request edge), so the
+/// caller still sees no context and is denied by default.
+/// </para>
+/// </remarks>
 public interface IRetrievalScopeFactory
 {
     /// <summary>
