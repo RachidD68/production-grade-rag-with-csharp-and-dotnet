@@ -32,8 +32,37 @@ public static class ResilienceWiring
         /// <summary>Per-attempt timeout — each individual try is abandoned after this.</summary>
         public static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(30);
 
-        /// <summary>The circuit-breaker failure ratio that trips the breaker (0.5 = 50%).</summary>
+        /// <summary>
+        /// The circuit-breaker failure ratio that trips the breaker (0.5 = 50%).
+        /// Half the sampled attempts failing with a transient status (408, 429, 5xx)
+        /// or a transport exception means the provider is degraded, not unlucky.
+        /// </summary>
         public const double CircuitBreakerFailureRatio = 0.5;
+
+        /// <summary>
+        /// The minimum number of attempts the breaker must sample inside
+        /// <see cref="CircuitBreakerSamplingDuration"/> before the
+        /// <see cref="CircuitBreakerFailureRatio"/> is allowed to open it.
+        /// <para>
+        /// The framework default is 100, sized for high-traffic microservices. A RAG
+        /// API makes far fewer provider calls than that per minute, so with the
+        /// default the breaker almost never opens and every request keeps hammering
+        /// a provider that is already failing. 10 is low enough to trip during a
+        /// real outage at RAG call rates and high enough that two or three unlucky
+        /// calls do not open it. The breaker sits inside the retry strategy, so it
+        /// counts attempts: with <see cref="MaxRetryAttempts"/> = 4, two fully
+        /// failed logical requests (5 attempts each) are enough to open it.
+        /// </para>
+        /// </summary>
+        public const int CircuitBreakerMinimumThroughput = 10;
+
+        /// <summary>
+        /// How long the breaker stays open before letting one probe request through
+        /// (half-open). 15 s is short enough that a recovered provider is used again
+        /// quickly, and long enough to shed load from one that is throttling us.
+        /// The framework default is 5 s.
+        /// </summary>
+        public static readonly TimeSpan CircuitBreakerBreakDuration = TimeSpan.FromSeconds(15);
 
         /// <summary>
         /// The rolling window the breaker samples failures over. The standard
@@ -62,9 +91,11 @@ public static class ResilienceWiring
     ///
     /// <para>
     /// The pipeline is configured to the Ch 25 <see cref="StandardProfile"/>:
-    /// 4 retries with jitter on an exponential backoff, a 30-second per-attempt
-    /// timeout, a circuit breaker that opens at a 50% failure ratio, and a
-    /// 100-second total-request budget. One caveat the framework enforces: the
+    /// 4 retries with jitter on an exponential backoff (a <c>Retry-After</c> header
+    /// from the provider wins over the computed delay), a 30-second per-attempt
+    /// timeout, a circuit breaker that opens when at least 50% of at least 10
+    /// sampled attempts in a 60-second window fail and then stays open for 15
+    /// seconds, and a 100-second total-request budget. One caveat the framework enforces: the
     /// breaker's <c>SamplingDuration</c> must be ≥ 2× the attempt timeout, so the
     /// chapter's "30 s sampling" is clamped up to 60 s — anything lower fails the
     /// built-in options validation.
@@ -89,11 +120,14 @@ public static class ResilienceWiring
                 options.Retry.MaxRetryAttempts = StandardProfile.MaxRetryAttempts;
                 options.Retry.UseJitter = true;
                 options.Retry.BackoffType = DelayBackoffType.Exponential;
+                options.Retry.ShouldRetryAfterHeader = true; // the default, stated: honor 429/503 Retry-After
 
                 options.AttemptTimeout.Timeout = StandardProfile.AttemptTimeout;
 
                 options.CircuitBreaker.FailureRatio = StandardProfile.CircuitBreakerFailureRatio;
+                options.CircuitBreaker.MinimumThroughput = StandardProfile.CircuitBreakerMinimumThroughput;
                 options.CircuitBreaker.SamplingDuration = StandardProfile.CircuitBreakerSamplingDuration;
+                options.CircuitBreaker.BreakDuration = StandardProfile.CircuitBreakerBreakDuration;
 
                 options.TotalRequestTimeout.Timeout = StandardProfile.TotalRequestTimeout;
             });

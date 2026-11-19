@@ -60,6 +60,10 @@ public sealed class PerformanceWiringTests
         Assert.Equal(DelayBackoffType.Exponential, options.Retry.BackoffType);
         Assert.Equal(ResilienceWiring.StandardProfile.AttemptTimeout, options.AttemptTimeout.Timeout);
         Assert.Equal(ResilienceWiring.StandardProfile.CircuitBreakerFailureRatio, options.CircuitBreaker.FailureRatio);
+        Assert.Equal(10, options.CircuitBreaker.MinimumThroughput);
+        Assert.Equal(ResilienceWiring.StandardProfile.CircuitBreakerMinimumThroughput, options.CircuitBreaker.MinimumThroughput);
+        Assert.Equal(ResilienceWiring.StandardProfile.CircuitBreakerBreakDuration, options.CircuitBreaker.BreakDuration);
+        Assert.True(options.Retry.ShouldRetryAfterHeader);
         Assert.Equal(
             ResilienceWiring.StandardProfile.CircuitBreakerSamplingDuration,
             options.CircuitBreaker.SamplingDuration);
