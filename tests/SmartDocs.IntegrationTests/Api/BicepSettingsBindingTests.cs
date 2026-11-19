@@ -46,12 +46,19 @@ public sealed partial class BicepSettingsBindingTests
             ["SmartDocs__Graph__Neo4j__Uri"] = ("bolt://neo4j.example.internal:7687", sp => Deps(sp).Graph.Neo4j.Uri),
             ["SmartDocs__Graph__Neo4j__Password"] = ("neo4j-secret", sp => Deps(sp).Graph.Neo4j.Password),
             ["SmartDocs__Cache__Redis__Host"] = ("redis.example.redis.cache.windows.net:6380", sp => Deps(sp).Cache.Redis.Host),
+            ["SmartDocs__Cache__Redis__Authentication"] = (RedisAuthentication.EntraId, sp => Deps(sp).Cache.Redis.Authentication),
             ["SmartDocs__Audit__Cosmos__Endpoint"] = ("https://cosmos.example.documents.azure.com:443/", sp => Deps(sp).Audit.Cosmos.Endpoint),
             ["SmartDocs__Storage__BlobEndpoint"] = ("https://st.example.blob.core.windows.net/", sp => Deps(sp).Storage.BlobEndpoint),
         };
 
     [GeneratedRegex(@"name:\s*'(SmartDocs__[A-Za-z0-9_]+)'", RegexOptions.CultureInvariant)]
     private static partial Regex SettingName();
+
+    [GeneratedRegex(@"name:\s*'SmartDocs__Cache__Redis__Authentication'\s*value:\s*'([^']*)'", RegexOptions.CultureInvariant)]
+    private static partial Regex RedisAuthenticationSetting();
+
+    [GeneratedRegex(@"module\s+\w+\s+'modules/redisAccessPolicyAssignment\.bicep'\s*=\s*\{(?<body>.*?)\n\}", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex RedisAccessPolicyModule();
 
     private static DependencyEndpointOptions Deps(IServiceProvider sp) =>
         sp.GetRequiredService<IOptions<DependencyEndpointOptions>>().Value;
@@ -71,9 +78,12 @@ public sealed partial class BicepSettingsBindingTests
         throw new InvalidOperationException("RAG-in-DotNet.slnx not found above the test output directory.");
     }
 
+    private static string ReadDeployFile(params string[] parts) =>
+        File.ReadAllText(FindRepoFile(Path.Combine(["deploy", .. parts])));
+
     private static SortedSet<string> BicepSettingNames()
     {
-        var text = File.ReadAllText(FindRepoFile(Path.Combine("deploy", "modules", "appService.bicep")));
+        var text = ReadDeployFile("modules", "appService.bicep");
         return new SortedSet<string>(
             SettingName().Matches(text).Select(m => m.Groups[1].Value),
             StringComparer.Ordinal);
@@ -130,8 +140,10 @@ public sealed partial class BicepSettingsBindingTests
                 $"{name}: expected the API to bind '{expected}', got '{bound(services)}'.");
         }
 
-        // The Redis host switches the distributed cache to Redis.
+        // The Redis host switches the distributed cache to Redis, and the Entra ID mode
+        // makes it connect through the managed-identity factory (redis.bicep: aad-enabled).
         Assert.IsAssignableFrom<RedisCache>(services.GetRequiredService<IDistributedCache>());
+        Assert.NotNull(services.GetRequiredService<IOptions<RedisCacheOptions>>().Value.ConnectionMultiplexerFactory);
 
         // The backend keys reach the composed store.
         var store = services.GetRequiredService<IVectorStore>();
@@ -158,5 +170,30 @@ public sealed partial class BicepSettingsBindingTests
 
         Assert.NotNull(ex);
         Assert.Contains(key, AllMessages(ex), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Appservice_bicep_signs_in_to_the_aad_enabled_redis_with_entra_id()
+    {
+        // redis.bicep hands out no access keys: Entra ID is the only way in.
+        Assert.Matches(@"'aad-enabled':\s*'true'", ReadDeployFile("modules", "redis.bicep"));
+
+        var match = RedisAuthenticationSetting().Match(ReadDeployFile("modules", "appService.bicep"));
+        Assert.True(match.Success, "appService.bicep does not write SmartDocs__Cache__Redis__Authentication.");
+        Assert.Equal(RedisAuthentication.EntraId, match.Groups[1].Value);
+    }
+
+    [Theory]
+    [InlineData("appService.outputs.principalId")]
+    [InlineData("appService.outputs.slotPrincipalId")]
+    public void Main_bicep_grants_the_site_and_the_slot_a_redis_data_access_policy(string principal)
+    {
+        var bodies = RedisAccessPolicyModule().Matches(ReadDeployFile("main.bicep"))
+            .Select(m => m.Groups["body"].Value)
+            .ToList();
+
+        Assert.Contains(bodies, body =>
+            body.Contains($"principalId: {principal}", StringComparison.Ordinal) &&
+            body.Contains("redisName: redis.outputs.name", StringComparison.Ordinal));
     }
 }

@@ -302,7 +302,17 @@ NuGet pin; only the shared framework + already-pinned packages.
   `SmartDocsHealthChecks` registration — renamed from `HealthCheckRegistration` to
   avoid a clash with the framework type). No probe throws; a dependency the composed
   configuration requires is Unhealthy (503) when missing or down, the others degrade. `/health/live` (tag `live`) + `/health/ready` (tag `ready`)
-  mapped; `/health` kept.
+  mapped; `/health` kept. The HTTP probes prove reachability only (any answer below
+  500 from an Azure service counts as up), not credentials or a correct deployment or
+  index name. Redis in Azure signs in with Entra ID
+  (`SmartDocs__Cache__Redis__Authentication = EntraId`, Microsoft.Azure.StackExchangeRedis,
+  plus a `Data Contributor` access policy for the site and the slot in `main.bicep`),
+  because `redis.bicep` sets `aad-enabled` and hands out no access key.
+  **Book follow-up (Ch25, 2E revision):** the chapter text that says the probes
+  "degrade gracefully offline" is now wrong for the required ones. Readiness needs
+  the LLM in every environment (a local run with Ollama stopped answers 503 even on
+  `in-memory-demo`), and the Bicep listing gains the Redis Entra ID setting and the
+  access-policy module.
 - **3.5 Conversation state** — `IConversationStateStore` (Core) +
   `InMemoryConversationStateStore` (Core) + `DistributedConversationStateStore`
   (Performance, over `IDistributedCache`). TTL = consent/retention boundary

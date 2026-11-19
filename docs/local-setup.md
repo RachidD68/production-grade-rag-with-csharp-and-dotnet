@@ -187,6 +187,7 @@ or environment variables:
 | `SmartDocs:Retrieval:Qdrant:Host` / `Collection` | `localhost`, `smartdocs-chunks` | gRPC on `Qdrant:Port` (6334); the readiness probe uses `Qdrant:HttpPort` (6333) |
 | `SmartDocs:Retrieval:AzureSearch:Endpoint` / `IndexName` | `https://<name>.search.windows.net` | managed-identity search |
 | `SmartDocs:Cache:Redis:Host` | `localhost:6379` | Redis cache and conversation store; TLS on port 6380 unless `Cache:Redis:Ssl` says otherwise |
+| `SmartDocs:Cache:Redis:Authentication` / `ManagedIdentityClientId` | blank (local Redis without auth) | `EntraId` signs in with the managed identity (system-assigned unless a client id is set); Azure writes `EntraId` because `redis.bicep` enables Entra ID auth and hands out no access key |
 | `SmartDocs:Audit:Cosmos:Endpoint` | | audit store (optional readiness probe) |
 | `SmartDocs:Graph:Neo4j:Uri` / `Password` | `bolt://localhost:7687` | graph store (optional readiness probe; no graph retriever in this host) |
 | `SmartDocs:AppConfig:Endpoint`, `SmartDocs:Storage:BlobEndpoint` | | optional readiness probes |
@@ -200,7 +201,16 @@ configuration. The LLM, the vector backend `Retrieval:Backend` selects (`qdrant`
 is `Unhealthy` and the endpoint answers **503**. Everything else (the unselected
 backend, Cosmos, Neo4j, App Configuration, blob storage, an unset Redis) is
 optional and reports `Degraded`, which still answers 200. So a local run is ready
-only when Ollama (or your Azure OpenAI endpoint) answers.
+only when Ollama (or your Azure OpenAI endpoint) answers, even in Development with
+the `in-memory-demo` backend: stop Ollama and `/health/ready` answers 503.
+
+Readiness proves **reachability only**. The Azure probes (OpenAI, AI Search, Cosmos,
+App Configuration, Storage) send an unauthenticated GET and count any answer below
+500 as up, so a wrong key, a mistyped deployment or index name, or a 404 from a bad
+path still reads `Healthy`; those surface on the first real request. Redis is the
+exception: its probe is a real set/get through the composed cache, so in Azure it
+also proves the Entra ID sign-in and the data access policy `main.bicep` grants the
+site and its staging slot.
 
 ---
 

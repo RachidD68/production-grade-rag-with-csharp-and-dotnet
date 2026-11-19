@@ -12,7 +12,10 @@ internal enum ProbeAnswer
     /// Any answer below 500 means reachable. For the unauthenticated probes against
     /// Azure services (OpenAI, AI Search, Cosmos, App Configuration, Storage), which
     /// answer 401/403/404 to a GET without a credential: the service is up, auth is
-    /// not probed.
+    /// not probed. Even for a required dependency this proves <em>reachability only</em>:
+    /// a 4xx (a 404 from a mistyped path, a 400, a 401 from a wrong key) still counts as
+    /// Healthy, so readiness does not prove the credentials, the deployment name or the
+    /// index name. Those fail on the first real request instead.
     /// </summary>
     AnyAnswerBelow500,
 }
@@ -35,6 +38,8 @@ internal enum ProbeAnswer
 /// </list>
 /// A network exception is caught and mapped, never rethrown, so a down dependency
 /// changes the readiness report instead of throwing out of the health pipeline.
+/// "Reachable" means the endpoint answered: with <see cref="ProbeAnswer.AnyAnswerBelow500"/>
+/// the probe checks reachability, not credentials or a correct deployment or index name.
 /// </summary>
 internal static class HttpProbe
 {

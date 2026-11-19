@@ -70,7 +70,7 @@ az container show -g <resource-group> -n <aci-qdrant-name> \
 ## Mitigation
 
 1. **429s:** confirm PTU/quota headroom; back pressure abusive tenants via the spend/rate limiter; if provider-wide, shed load and serve the cache-degraded response path.
-2. **Auth:** confirm the Key Vault secret/version the app resolves; force a secret refresh or restart to pick up a rotated key; check the app's managed identity still has the role assignment.
+2. **Auth:** confirm the Key Vault secret/version the app resolves; force a secret refresh or restart to pick up a rotated key; check the app's managed identity still has the role assignment. Redis signs in with Entra ID (no access key): a `NOAUTH` / `WRONGPASS` error, or a Redis readiness entry that is Unhealthy while the cache itself is up, means the site or the slot identity lost its data access policy — list them with `az redis access-policy-assignment list -g rg-smartdocs-prod -n redis-smartdocs-prod` and redeploy `main.bicep` to restore `smartdocs-api` / `smartdocs-api-staging`.
 3. **Dependency down:** restart or fail over the dependency; confirm `/health/ready` correctly reports it unhealthy so traffic drains (it answers 503 when the LLM, the selected vector backend or a configured Redis is down; Cosmos, Neo4j, App Configuration and blob storage only degrade it, since the API does not compose them); scale the dependency if it is overloaded rather than crashed.
 4. **Bad deploy:** roll back (below) — do not debug forward on a paging alert.
 

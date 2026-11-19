@@ -35,7 +35,7 @@ param openAiEndpoint string
 @description('Cosmos DB endpoint.')
 param cosmosEndpoint string
 
-@description('Redis host (host:port).')
+@description('Redis host (host:port). The API signs in with Entra ID (SmartDocs:Cache:Redis:Authentication).')
 param redisHost string
 
 @description('Qdrant host (private IP / gRPC host). Empty when running the managed search backend.')
@@ -163,6 +163,12 @@ var appSettings = [
   {
     name: 'SmartDocs__Cache__Redis__Host'
     value: redisHost
+  }
+  // redis.bicep enables Entra ID auth and hands out no access key: the API signs in with
+  // the site's (or the slot's) managed identity, granted a data access policy in main.bicep.
+  {
+    name: 'SmartDocs__Cache__Redis__Authentication'
+    value: 'EntraId'
   }
   // --- Compliance store ---
   {

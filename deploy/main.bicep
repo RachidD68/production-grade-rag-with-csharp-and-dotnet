@@ -355,6 +355,31 @@ module ingestKvSecretsUser 'modules/keyVaultRoleAssignment.bicep' = {
   }
 }
 
+// Azure Cache for Redis data access: redis.bicep enables Entra ID auth and hands out no
+// access key, so the API and its staging slot sign in with their managed identities
+// (SmartDocs__Cache__Redis__Authentication = EntraId) and need a data access policy. The
+// cache accepts one access-policy operation at a time, hence the explicit ordering.
+module appRedisDataContributor 'modules/redisAccessPolicyAssignment.bicep' = {
+  name: 'redis-access-app'
+  params: {
+    redisName: redis.outputs.name
+    principalId: appService.outputs.principalId
+    principalAlias: 'smartdocs-api'
+  }
+}
+
+module slotRedisDataContributor 'modules/redisAccessPolicyAssignment.bicep' = {
+  name: 'redis-access-slot'
+  params: {
+    redisName: redis.outputs.name
+    principalId: appService.outputs.slotPrincipalId
+    principalAlias: 'smartdocs-api-staging'
+  }
+  dependsOn: [
+    appRedisDataContributor
+  ]
+}
+
 // App Configuration Data Reader: the App Service and its blue-green staging slot read config
 // + feature flags at request scope.
 module appConfigDataReader 'modules/appConfigRoleAssignment.bicep' = {

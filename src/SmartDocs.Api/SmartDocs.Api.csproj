@@ -9,6 +9,8 @@
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <!-- Keyless Azure AI Search (managed identity) for the azure-search backend. -->
     <PackageReference Include="Azure.Identity" />
+    <!-- Keyless Azure Cache for Redis (Entra ID token instead of an access key). -->
+    <PackageReference Include="Microsoft.Azure.StackExchangeRedis" />
   </ItemGroup>
 
   <ItemGroup>

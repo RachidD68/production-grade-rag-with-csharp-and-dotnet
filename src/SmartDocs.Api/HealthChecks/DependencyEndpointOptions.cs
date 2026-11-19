@@ -91,6 +91,30 @@ public sealed class RedisDependencyOptions
 
     /// <summary>Connect over TLS. When unset, TLS is used on port 6380 (the Azure TLS port) only.</summary>
     public bool? Ssl { get; set; }
+
+    /// <summary>
+    /// How the API signs in to Redis: blank or <see cref="RedisAuthentication.None"/> for an
+    /// unauthenticated local Redis, <see cref="RedisAuthentication.EntraId"/> for Azure Cache
+    /// for Redis with <c>aad-enabled</c> (deploy/modules/redis.bicep): a managed-identity
+    /// token, refreshed by Microsoft.Azure.StackExchangeRedis, instead of an access key.
+    /// </summary>
+    public string? Authentication { get; set; }
+
+    /// <summary>
+    /// Client id of a user-assigned managed identity for <see cref="RedisAuthentication.EntraId"/>.
+    /// Blank means the system-assigned identity of the site (the deploy default).
+    /// </summary>
+    public string? ManagedIdentityClientId { get; set; }
+}
+
+/// <summary>The values of <c>SmartDocs:Cache:Redis:Authentication</c>.</summary>
+public static class RedisAuthentication
+{
+    /// <summary>No credential: a local Redis without auth.</summary>
+    public const string None = "None";
+
+    /// <summary>Entra ID sign-in with the site's managed identity (Azure Cache for Redis).</summary>
+    public const string EntraId = "EntraId";
 }
 
 /// <summary><c>SmartDocs:Graph</c>.</summary>

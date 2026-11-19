@@ -114,6 +114,9 @@
     <PackageVersion Include="Microsoft.Extensions.Resilience" Version="10.11.0" />
     <PackageVersion Include="Microsoft.Extensions.Caching.Memory" Version="10.0.14" />
     <PackageVersion Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="10.0.14" />
+    <!-- Entra ID (managed identity) auth for Azure Cache for Redis: redis.bicep sets
+         aad-enabled, so the API signs in with a token instead of an access key. -->
+    <PackageVersion Include="Microsoft.Azure.StackExchangeRedis" Version="3.3.1" />
   </ItemGroup>
 
   <ItemGroup Label="DI composition (Scrutor — Ch 9 reranking decorator)">
