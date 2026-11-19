@@ -29,8 +29,12 @@ returns a refusal string). There is no anonymous fallback.
 | `ClaimsRetrievalScopeFactory` (Security) | LocalReference, AzureReference, the HTTP MCP server | The authenticated `ClaimsPrincipal`: `tid`, then `ClaimTypes.NameIdentifier` or `sub`; entitlements from the composition's `IEntitlementSource` |
 
 `RetrievalScopeMiddleware` (API) begins the scope for endpoints marked with
-`RequireRetrievalScope()`. A principal the factory refuses (anonymous, or with
-no tenant or subject claim) gets 401 before any retrieval runs.
+`RequireRetrievalScope()`. Outside `OfflineDemo`, an anonymous caller gets 401
+from authentication (`RequireAuthorization()` on `/api/ask` and
+`/api/ask/stream`). An authenticated principal the factory refuses (no tenant or
+subject claim, or a subject the entitlement source does not know or has
+disabled) gets 403 `No retrieval context` from the middleware. Neither reaches
+retrieval.
 
 ## What the guard checks
 

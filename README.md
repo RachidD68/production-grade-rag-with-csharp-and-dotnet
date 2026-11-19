@@ -74,7 +74,7 @@ Every package version is pinned centrally in `Directory.Packages.props` (Central
 
 ### Prerequisites
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) or later. The projects target `net10.0`; `global.json` rolls forward to the newest installed SDK (the second edition is built with SDK 11.0.100), and `LangVersion` is pinned to 14 so a newer compiler does not change the language.
 - **[Ollama](https://ollama.com)** — the default provider, so the samples cost nothing and need no API key. The samples also support Azure OpenAI; Chapter 2 covers the switch.
 
 Everything installs **natively — there is no Docker**. The API's offline composition and the whole test suite need no service and no key at all; Ollama is the first service the samples and the `LocalReference` composition use:
@@ -95,7 +95,7 @@ dotnet build RAG-in-DotNet.slnx
 dotnet test
 ```
 
-Open `RAG-in-DotNet.slnx` once and every project loads together. On a clean clone with no local services, `dotnet test` reports **1691 passed and 22 skipped**: the ONNX real-model test and 21 live-service tests (Qdrant, Azure AI Search, PostgreSQL and Ollama). Each skipped test names the `RUN_*_INTEGRATION=1` gate and the service it needs; see `docs/local-setup.md`.
+Open `RAG-in-DotNet.slnx` once and every project loads together. On a clean clone with no local services, `dotnet test` reports **1721 passed and 24 skipped**: the ONNX real-model test, 21 live-service tests (Qdrant, Azure AI Search, PostgreSQL and Ollama) and the two version-pair failure-lab tests, which build a second project and run only with `RUN_BUILD_LABS=1`. Each skipped test names the `RUN_*_INTEGRATION=1` gate and the service it needs; see `docs/local-setup.md`.
 
 ### Run a sample
 
@@ -163,7 +163,7 @@ Embedding dimensions differ between providers (`nomic-embed-text` is 768, `text-
 | `src/SmartDocs.Api/` | 10, 25 | ASP.NET Core Minimal API with first-class SSE streaming |
 | `src/SmartDocs.Dashboard/` | 20 | Blazor evaluation dashboard |
 | `samples/` | 1–22 | One runnable micro-project per chapter that has one |
-| `tests/` | — | 1713 xUnit tests: unit, security (25-case red team), evaluation, integration (live-service tests skip without their service) |
+| `tests/` | — | 1745 xUnit tests: unit, security (25-case red team), evaluation, failure labs, integration (live-service tests skip without their service) |
 | `tools/` | 20, 22, 25 | Dataset generator, eval-runner (`--gate`), smoke/load test, reindex |
 | `deploy/` | 25 | Bicep templates, prod deployment and NuGet publish workflows |
 | `docs/` | — | Local setup, named compositions, authorization boundaries, architecture, ADRs, runbooks, preflight checklist |

@@ -164,7 +164,8 @@ These are known and are not fixed by this record:
 
 ## Consequences
 
-- Around 45 `IRetriever` implementations compile unchanged; every host must
+- The 24 `IRetriever` implementations in `src/` and `samples/` (and the test
+  doubles) compile unchanged; every host must
   begin a retrieval scope, and a component that needs a context and lacks
   one fails closed.
 - Legacy unstamped rows are unreadable under a `RetrievalContext`
