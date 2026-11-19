@@ -3,7 +3,7 @@
 // This is the first-party answer to "how do I score a RAG answer in .NET?" —
 // the same library MAF's own agent evaluation builds on. It runs offline here.
 //
-// Two layers, cheapest first:
+// Three layers, cheapest first:
 //
 //   1) NLP BLEU (Microsoft.Extensions.AI.Evaluation.NLP) — a deterministic,
 //      no-LLM n-gram overlap against a reference answer. Free and instant; use
@@ -17,6 +17,11 @@
 //      stub wired in through ChatConfiguration, so the printed scores reproduce
 //      run to run with no API key. Swap it for a real IChatClient to grade with
 //      a frontier model.
+//
+//   3) An agent as the judge: a ChatClientAgent with judge instructions, turned
+//      into an IChatClient with AIAgent.AsIChatClient() (no session, so no case
+//      sees another's claims) and handed to SmartDocs' GenerationEvaluator, which
+//      grades each claim SUPPORTED / PARTIALLY_SUPPORTED / NOT_SUPPORTED.
 //
 // Each evaluator returns an EvaluationResult whose Metrics are NumericMetrics
 // (Value in 1–5) carrying an Interpretation (Rating + Failed). We print each
@@ -124,6 +129,32 @@ Console.WriteLine(
 Console.WriteLine();
 Console.WriteLine("Scores are 1–5 (higher is better). The stub judge makes them deterministic;");
 Console.WriteLine("pass a real IChatClient to ChatConfiguration to grade with a frontier model.");
+Console.WriteLine();
+
+// ── Layer 3: an agent as the judge (AIAgent.AsIChatClient). ──────────────────
+// The judge is a ChatClientAgent with judge instructions. AsIChatClient() with no
+// session turns it into the IChatClient that SmartDocs' GenerationEvaluator grades
+// claims with, so nothing accumulates from one case to the next. The offline model
+// behind the agent grades by word overlap and flags a number the context lacks.
+var judgeModel = new OfflineJudgeModel();
+var agentJudge = new AgentJudge(judgeModel);
+
+Console.WriteLine($"--- Layer 3: GenerationEvaluator via agent '{agentJudge.Agent.Name}' (AsIChatClient, no session) ---");
+Console.WriteLine($"{"question",-52} {"claims",6} {"S/P/N",7} {"faithful",9}");
+Console.WriteLine(new string('-', 77));
+var faithfulness = new List<double>();
+foreach (var c in cases)
+{
+    var assessment = await agentJudge.AssessAsync(c.Question, c.Answer, c.RetrievedContext);
+    faithfulness.Add(assessment.FaithfulnessScore);
+    var claims = assessment.SupportedClaims + assessment.PartiallySupportedClaims + assessment.NotSupportedClaims;
+    var spn = $"{assessment.SupportedClaims}/{assessment.PartiallySupportedClaims}/{assessment.NotSupportedClaims}";
+    Console.WriteLine($"{Truncate(c.Question, 52),-52} {claims,6} {spn,7} {assessment.FaithfulnessScore,9:F2}");
+}
+Console.WriteLine(new string('-', 77));
+Console.WriteLine($"{"mean faithfulness",-52} {"",6} {"",7} {faithfulness.Average(),9:F2}");
+Console.WriteLine();
+Console.WriteLine($"Judge calls: {judgeModel.Calls}; most messages in one call: {judgeModel.LargestRequest} (no history carried between claims).");
 
 return 0;
 

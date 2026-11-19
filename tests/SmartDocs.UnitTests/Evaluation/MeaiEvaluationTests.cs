@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.AI.Evaluation;
 using Microsoft.Extensions.AI.Evaluation.NLP;
 using Microsoft.Extensions.AI.Evaluation.Quality;
+using RagInDotNet.Samples.Ch20_MeaiEvaluation;
 
 namespace SmartDocs.UnitTests.Evaluation;
 
@@ -88,5 +90,80 @@ public sealed class MeaiEvaluationTests
         var metric = result.Get<NumericMetric>(BLEUEvaluator.BLEUMetricName);
         // An identical reference scores a perfect BLEU of 1.0 — and it's deterministic.
         Assert.Equal(1.0, metric.Value!.Value, precision: 6);
+    }
+
+    [Fact]
+    public async Task AgentJudge_verdicts_parse_and_two_cases_do_not_share_history()
+    {
+        var model = new ScriptedVerdictModel(" supported\n", "NOT_SUPPORTED");
+        var judge = new AgentJudge(model);
+
+        var first = await judge.AssessAsync(
+            "How many vacation days do I get?",
+            "Employees get twenty paid vacation days per fiscal year.",
+            ["Employees accrue twenty paid vacation days per fiscal year."]);
+        var second = await judge.AssessAsync(
+            "How long is parental leave?",
+            "Parental leave is twenty-four weeks.",
+            ["Primary caregivers receive sixteen weeks of paid parental leave."]);
+
+        Assert.Equal((1, 0, 0, 1.0), (first.SupportedClaims, first.PartiallySupportedClaims, first.NotSupportedClaims, first.FaithfulnessScore));
+        Assert.Equal((0, 0, 1, 0.0), (second.SupportedClaims, second.PartiallySupportedClaims, second.NotSupportedClaims, second.FaithfulnessScore));
+
+        // One model call per claim; each call carries only its own grading prompt.
+        var requests = model.Requests.ToList();
+        Assert.Equal(2, requests.Count);
+        Assert.All(requests, r => Assert.Single(r.Messages, m => m.Role != ChatRole.System));
+        Assert.All(requests, r => Assert.Equal(AgentJudge.Instructions, r.Instructions));
+        Assert.Contains("vacation", requests[0].Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("vacation", requests[1].Text, StringComparison.Ordinal);
+        Assert.Contains("parental", requests[1].Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AgentJudge_refuses_a_verdict_it_cannot_parse()
+    {
+        var judge = new AgentJudge(new ScriptedVerdictModel("Probably fine."));
+
+        await Assert.ThrowsAsync<FormatException>(() => judge.AssessAsync(
+            "How many vacation days do I get?",
+            "Employees get twenty paid vacation days per fiscal year.",
+            ["Employees accrue twenty paid vacation days per fiscal year."]));
+    }
+
+    /// <summary>The judge model: returns the scripted verdicts in order and records every request.</summary>
+    private sealed class ScriptedVerdictModel(params string[] verdicts) : IChatClient
+    {
+        private int _next;
+
+        public ConcurrentQueue<(IReadOnlyList<ChatMessage> Messages, string? Instructions, string Text)> Requests { get; } = new();
+
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            var list = messages.ToList();
+            Requests.Enqueue((list, options?.Instructions, string.Join("\n", list.Select(m => m.Text))));
+            var verdict = verdicts[Math.Min(Interlocked.Increment(ref _next) - 1, verdicts.Length - 1)];
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, verdict)));
+        }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var response = await GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
+            foreach (var update in response.ToChatResponseUpdates())
+            {
+                yield return update;
+            }
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) =>
+            serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
+
+        public void Dispose() { }
     }
 }
