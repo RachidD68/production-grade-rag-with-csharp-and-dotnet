@@ -1,125 +1,158 @@
-# Runbook: reindex cutover (embedding-model migration)
+# Runbook: reindex cutover (index generations)
 
-**Alert:** none — this is a planned, operator-driven procedure, not a paged event. Run it when migrating to a new embedding model (or chunking/index-schema change) that requires re-embedding the whole corpus.
+**Alert:** none. This is a planned, operator-driven procedure. Run it when a change needs every stored vector rebuilt: a new embedding model or dimension, a new chunker, a new parser version or a new index format.
 
-A new embedding model means every stored vector is in a different space. You cannot mix old and new vectors in one collection — cosine distance across model boundaries is meaningless. The job is to build a parallel index, prove it is at least as good as the live one, and cut over atomically, with the old index kept one cycle as the rollback. Zero downtime, no quality regression.
+Vectors from two embedding models cannot share one index, and an index built with one chunker cannot answer for another. So a rebuild is never done in place. It becomes a new **index generation**: its own physical index, built beside the live one, validated, then published by moving the active pointer with a compare-and-swap. The previous generation stays, retired, until its retention period ends, and that is the rollback. Each request resolves the pointer once, when it starts, and reads only that physical index until it finishes, so a cutover never mixes two generations in one answer.
+
+The tool is `tools/SmartDocs.Reindex` (assembly `smartdocs-reindex`). It is the **only writer** of the generation registry, the document registry and the erasure log: file journals with a single-writer lock. The API and MCP hosts read them next to it.
+
+## The command line
+
+```text
+smartdocs-reindex <command> [options]   [--state <dir>] [--qdrant host:port] [--alias <name>] [--tenant <id>]
+  discover --model <id> --dimensions <n> [--distance cosine|dot|euclid] [--chunker <id>]
+           [--parser <name>/<version>] [--format <index-format>] [--reason <text>]
+  build <generation-id> --source <path>
+  validate <generation-id>
+  publish <generation-id>
+  rollback [<generation-id>]
+  retire <generation-id>
+  collect <generation-id>
+  status
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--state` | `./.smartdocs-reindex` | Folder that holds `generations/`, `documents/`, `erasures/` (and `pointer/` without `--qdrant`) |
+| `--qdrant` | none | Qdrant gRPC endpoint. Each generation is the collection `{alias}__{id}`; the active pointer is the Qdrant alias `{alias}` |
+| `--alias` | `smartdocs` | Logical index name. It must equal the API's `SmartDocs:Generations:Alias` |
+| `--tenant` | `default` | Tenant stamped on the documents that `build --source` reads |
+
+`build`, `validate`, `publish`, `rollback` and `collect` need a vector backend. Without `--qdrant` the tool refuses them, because an in-memory index would not outlive the process. Only `discover`, `retire` and `status` run without one.
+
+Exit codes: `0` done; `1` refused (an invalid transition, a lost compare-and-swap, a failed validation, an unknown generation, retention not over); `2` usage error.
+
+With no arguments the tool runs every verb once, offline, over in-memory parts, and exits 0:
+
+```bash
+dotnet run --project tools/SmartDocs.Reindex
+```
+
+## Lifecycle
+
+```text
+Discovered -> Preparing -> Validating -> Ready -> Published -> Retired -> Collected
+                                    \-> Failed -------------------------> Collected
+```
+
+| Command | Transition | What it does |
+|---|---|---|
+| `discover` | new -> Discovered | Records the spec (embedding profile, chunker, parsers, index format), assigns the id `g-YYYYMMDD-NNN` and the physical name `{alias}__{id}` |
+| `build` | Discovered -> Preparing | Creates the physical index and runs the backfill: each source document goes through prepare, validate and publish inside that generation, against the document registry |
+| `validate` | Preparing -> Ready or Failed | Runs the size check and every release gate the composition registers |
+| `publish` | Ready -> Published | Re-applies the erasure log, then moves the active pointer with a compare-and-swap. The generation it replaces becomes Retired |
+| `rollback` | Retired -> Published | Re-applies the erasure log **first**, then moves the pointer back: to the newest retired generation that was once published, or to the one named |
+| `retire` | Ready -> Retired | Takes a generation out of the release path without publishing it. The active generation is never retired this way |
+| `collect` | Retired or Failed -> Collected | Drops the physical index once the retention period (24 h by default) has passed |
+| `status` | none | Prints the active pointer and every generation with its counts, recall and erasure watermark |
 
 ## Pre-flight
 
-- Confirm the new model is pinned to an explicit version in the Azure OpenAI deployment (no floating alias) — see `faithfulness-degraded.md` for why.
-- Confirm the eval baseline (Chapter 20, `eval-baseline.json`) is current for the live index — it is the gate the shadow index must pass.
-- Capture the live collection's point count so you can verify the backfill is complete.
+- Pin the new embedding model to an explicit version (no floating alias). See `faithfulness-degraded.md` for why.
+- Confirm the eval baseline (Chapter 23, `eval-baseline.json`) is current for the live generation. It is the gate the new generation must pass.
+- Confirm that the API runs with `SmartDocs:Generations:Pointer = qdrant-alias` and that `SmartDocs:Generations:Alias` equals the `--alias` you pass the tool. With `--qdrant` the tool moves the Qdrant alias and nothing else. `LocalReference` defaults to the `file` pointer, which the tool never moves in that mode, so an API left on `file` keeps reading the old generation.
+- Record the current state:
 
 ```bash
-# Live collection point count (qdrant backend)
-curl -s "http://<qdrant-host>:6333/collections/smartdocs" \
-  | sed -n 's/.*"points_count":\([0-9]*\).*/\1/p'
+dotnet run --project tools/SmartDocs.Reindex -- status --state ./state
 ```
 
 ## Procedure
 
-The flow is: **shadow index -> dual-write -> backfill -> eval-gate -> atomic cutover -> keep old one cycle.**
-
-### 1. Create the shadow index
-
-Provision a second collection (`smartdocs-next`) sized for the new model's vector dimension. The reindex tool owns schema creation.
+### 1. Discover the new generation
 
 ```bash
-dotnet run --project tools/SmartDocs.Reindex -- create-shadow \
-  --target smartdocs-next \
-  --embedding-model text-embedding-3-large
+dotnet run --project tools/SmartDocs.Reindex -- discover \
+  --model text-embedding-3-large --dimensions 3072 --chunker recursive-800 \
+  --reason "embedding model upgrade" \
+  --state ./state --qdrant localhost:6334
 ```
 
-### 2. Turn on dual-write
+The tool prints the id it assigned, for example `discovered g-20261119-002 (smartdocs__g-20261119-002) ...`. Use that id in the steps below.
 
-Flip the dual-write feature flag in Azure App Configuration so every new/updated document is embedded with **both** models and written to both collections. New writes now stay current in the shadow index while you backfill history.
+### 2. Build it
 
 ```bash
-az appconfig feature set --endpoint <appConfigEndpoint> --auth-mode login \
-  --feature reindex-dual-write --yes
+dotnet run --project tools/SmartDocs.Reindex -- build g-20261119-002 \
+  --source ./data/hr-policies --state ./state --qdrant localhost:6334
 ```
 
-### 3. Backfill the history
+The result line counts the documents `published`, `unchanged`, `rejected`, `stale` and `skipped`, and each problem follows on its own `  ! ` line. A rejected document failed its document contract (Chapter 5): fix the source and run `build` again. The backfill is idempotent.
 
-Re-embed the existing corpus into the shadow index. Idempotent and resumable — safe to re-run.
+### 3. Validate it
 
 ```bash
-dotnet run --project tools/SmartDocs.Reindex -- backfill \
-  --source smartdocs --target smartdocs-next \
-  --embedding-model text-embedding-3-large \
-  --batch-size 256 --resume
+dotnet run --project tools/SmartDocs.Reindex -- validate g-20261119-002 --state ./state --qdrant localhost:6334
 ```
 
-```kql
-// App Insights — backfill progress + error rate
-customMetrics
-| where timestamp > ago(6h) and name in ("reindex.backfilled", "reindex.errors")
-| summarize sum(value) by name, bin(timestamp, 5m)
-| render timechart
-```
-
-Confirm the shadow point count matches live (plus any documents added during backfill).
-
-### 4. Eval-gate the shadow index
-
-This is the cutover gate. Run the offline eval (Chapter 20) against the shadow index and compare to the baseline. Do not proceed unless recall and faithfulness hold within the allowed delta.
+Exit `0` means `Ready`. Exit `1` means `Failed`, and the problems are printed: stop, and do **not** publish. The command-line composition registers the size check only; it has no recall gate over the new generation. So also run the offline eval gate on the configuration change before you publish, and do not continue unless it passes. The gate runs the HR gold set over its own offline index and compares the result with the baseline; it does not read the generation you just built.
 
 ```bash
-dotnet run --project tools/eval-runner -- --gate \
-  --index smartdocs-next \
-  --baseline eval-baseline.json \
-  --max-hit-rate-drop 0.02 --max-faithfulness-drop 0.03 --max-correctness-drop 0.03
+dotnet run --project tools/eval-runner -c Release -- --gate --generator offline \
+  --baseline eval-baseline.json --report eval-report.json
 ```
 
-A non-zero exit means the new model regressed retrieval — stop, investigate (chunking, dimension, normalization), and do **not** cut over.
-
-### 5. Atomic cutover
-
-Point reads at the shadow index by flipping the active-index feature flag. Because retrieval reads the alias from App Configuration at request scope, the switch is atomic and takes effect on the next request — no redeploy, no downtime.
+### 4. Publish it
 
 ```bash
-az appconfig kv set --endpoint <appConfigEndpoint> --auth-mode login \
-  --key SmartDocs:Retrieval:ActiveIndex --value smartdocs-next --yes
+dotnet run --project tools/SmartDocs.Reindex -- publish g-20261119-002 --state ./state --qdrant localhost:6334
 ```
 
-### 6. Keep the old index one cycle (rollback window)
+The tool prints `published g-20261119-002: pointer -> smartdocs__g-20261119-002 (published; erasures re-applied: ...)`. Requests that start after this line read the new generation. Requests already running finish on the generation they pinned. If another writer moved the pointer first, the compare-and-swap is refused with exit `1`: run `status`, then decide.
 
-Leave `smartdocs` (old) intact and dual-write **on** for one full backfill/eval cycle. If anything regresses in production, rollback is a single flag flip back.
+### 5. Keep the previous generation for one retention period
+
+The previous generation is now `Retired` and still queryable. Leave it while you watch production (see Verification). Once the retention period is over, drop it:
 
 ```bash
-# Rollback: point reads back at the old index (instant)
-az appconfig kv set --endpoint <appConfigEndpoint> --auth-mode login \
-  --key SmartDocs:Retrieval:ActiveIndex --value smartdocs --yes
+dotnet run --project tools/SmartDocs.Reindex -- collect g-20261119-001 --state ./state --qdrant localhost:6334
 ```
 
-After the rollback window passes clean, retire the old collection and turn dual-write off.
-
-```bash
-az appconfig feature delete --endpoint <appConfigEndpoint> --auth-mode login \
-  --feature reindex-dual-write --yes
-dotnet run --project tools/SmartDocs.Reindex -- drop --target smartdocs
-```
+A `collect` before the retention period ends is refused (exit `1`).
 
 ## Verification
 
+- `status` shows the new generation `Published`, marked `*`, with the expected document and chunk counts.
+- The API's `GET /health/composition` passes every startup check for its named composition.
+- Faithfulness stays at or above its pre-cutover level, and p95 retrieval latency is unchanged. A larger vector dimension can raise it.
+
 ```kql
-// Faithfulness should hold flat across the cutover timestamp — no step down
+// Faithfulness should hold flat across the cutover timestamp: no step down
 customMetrics
 | where timestamp > ago(2d) and name == "rag.faithfulness.sample"
 | summarize avg(value) by bin(timestamp, 1h)
 | render timechart
 ```
 
-- Daily faithfulness sample stays at or above its pre-cutover level.
-- p95 retrieval latency unchanged (a larger vector dimension can raise it — watch `qdrant.search`).
-- No spike in "no results" / thin-retrieval answers.
-
 ## Rollback
 
-The rollback is built into the procedure: the old index is live until you retire it. Flip `SmartDocs:Retrieval:ActiveIndex` back to `smartdocs` (step 6). Because dual-write stayed on, the old index never went stale, so rollback loses no data.
+```bash
+dotnet run --project tools/SmartDocs.Reindex -- rollback --state ./state --qdrant localhost:6334
+```
+
+`rollback` re-applies every GDPR erasure recorded since the target generation was built **before** the pointer moves, so a rollback never brings erased text back. From the offline demo, after one erasure:
+
+```text
+rolled back to g-20261119-001: pointer -> smartdocs__g-20261119-001 (rolled back; erasures re-applied: 1 document(s); after erasure: 5 document(s), 5 chunk(s))
+```
+
+## Known gaps
+
+- The tool writes its document registry to `{state}/documents`, but the App Service setting `SmartDocs__Registry__Directory` is `/home/smartdocs/registry`. Until they are aligned, point `--state` and both API settings (`SmartDocs__Registry__Directory`, `SmartDocs__Generations__Directory`) at the same folders by hand, or the API reads a registry the tool never wrote.
+- There is no Azure AI Search generation writer yet. The tool provisions generations on Qdrant only.
 
 ## Escalation
 
-- Shadow index fails the eval gate twice after config fixes: page the retrieval owner; do not cut over.
-- Faithfulness or recall regresses in production after cutover despite a passing gate: roll back immediately, then convene the eval/quality team for a baseline review (`faithfulness-degraded.md`).
-- Backfill cannot complete (persistent embedding errors / quota): check Azure OpenAI PTU headroom and 429s, then escalate to the platform lead.
+- The new generation fails `validate` or the eval gate twice after config fixes: page the retrieval owner. Do not publish.
+- Faithfulness or recall regresses in production after publish despite a passing gate: run `rollback` at once, then ask the eval and quality team for a baseline review (`faithfulness-degraded.md`).
+- `build` cannot finish (persistent embedding errors or quota): check Azure OpenAI headroom and 429s, then escalate to the platform lead.
