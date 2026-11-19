@@ -1,6 +1,9 @@
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using SmartDocs.Agents.Guardrails;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 
 namespace SmartDocs.Agents;
 
@@ -38,18 +41,38 @@ namespace SmartDocs.Agents;
 /// <c>Magentic</c> builder). Here the application owns it: a Manager agent that
 /// calls workers as functions.
 /// </para>
+/// <para>
+/// Authorization. The Researcher's <see cref="SmartDocsAgentTools.VectorSearch"/> tool is
+/// guarded by <see cref="RetrievalToolGuardExtensions.UseRetrievalToolGuard"/>: a search
+/// runs only under the caller's <see cref="RetrievalContext"/> (pass it to the
+/// <c>RunXxxAsync(question, context)</c> overloads, or begin the ambient scope before the
+/// call), and every search is audited. Without a context the tool returns
+/// <see cref="RetrievalToolGuardExtensions.RefusalMessage"/> and the retriever is never
+/// called, so the workers have no evidence to cite (deny by default).
+/// </para>
 /// </summary>
 public sealed class MultiAgentWorkflow
 {
     private readonly IChatClient _chat;
-    private readonly ChatClientAgent _researcher;
+    private readonly AIAgent _researcher;
     private readonly ChatClientAgent _analyst;
     private readonly ChatClientAgent _factChecker;
     private readonly ChatClientAgent _writer;
     private readonly AIFunction _search;
     public int MaxLoops { get; }
 
-    public MultiAgentWorkflow(IChatClient chat, IRetriever retriever, int maxLoops = 2)
+    /// <summary>Create the workflow.</summary>
+    /// <param name="chat">The model every agent runs on.</param>
+    /// <param name="retriever">The Researcher's retriever; it should read through <c>AuthorizedVectorStore</c>.</param>
+    /// <param name="maxLoops">The largest number of research / draft / check rounds.</param>
+    /// <param name="audit">Optional callback for each guarded search (hosts forward it to <c>IAuditSink</c>).</param>
+    /// <param name="loggerFactory">Optional logger factory for the guard.</param>
+    public MultiAgentWorkflow(
+        IChatClient chat,
+        IRetriever retriever,
+        int maxLoops = 2,
+        Func<AgentToolAuditRecord, CancellationToken, ValueTask>? audit = null,
+        ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(chat);
         ArgumentNullException.ThrowIfNull(retriever);
@@ -57,19 +80,24 @@ public sealed class MultiAgentWorkflow
 
         _chat = chat;
         _search = AIFunctionFactory.Create(
-            async (string q, int topK) =>
+            async (string query, int topK) =>
             {
-                var hits = await retriever.RetrieveAsync(q, Math.Clamp(topK, 1, 10)).ConfigureAwait(false);
+                using var scope = AgentRetrievalContext.BeginCurrent();
+                var hits = await retriever.RetrieveAsync(query, Math.Clamp(topK, 1, 10)).ConfigureAwait(false);
                 return string.Join("\n", hits.Select((h, i) => $"[Source {i + 1}] {h.Chunk.Text}"));
             },
-            name: "search",
+            name: SmartDocsAgentTools.VectorSearch,
             description: "Search the SmartDocs knowledge base.");
 
+        // The guard refuses a search that has no authorized context and audits every search.
         _researcher = new ChatClientAgent(chat,
             name: "Researcher",
             description: "Finds relevant source material.",
-            instructions: "You retrieve evidence. Use the search tool. Output a bullet list of source quotes.",
-            tools: [_search]);
+            instructions: $"You retrieve evidence. Use the {SmartDocsAgentTools.VectorSearch} tool. Output a bullet list of source quotes.",
+            tools: [_search])
+            .AsBuilder()
+            .UseRetrievalToolGuard(audit, loggerFactory)
+            .Build();
         _analyst = new ChatClientAgent(chat,
             name: "Analyst",
             description: "Synthesizes findings into a draft answer.",
@@ -91,10 +119,40 @@ public sealed class MultiAgentWorkflow
 
     /// <summary>
     /// Default entry point — runs the agents-as-tools (LLM-as-manager) workflow.
-    /// Equivalent to calling <see cref="RunAgentsAsToolsAsync"/>.
+    /// Equivalent to calling <see cref="RunAgentsAsToolsAsync(string, CancellationToken)"/>.
     /// </summary>
     public Task<string> RunAsync(string question, CancellationToken cancellationToken = default)
         => RunAgentsAsToolsAsync(question, cancellationToken);
+
+    /// <summary>
+    /// <see cref="RunAsync(string, CancellationToken)"/> under <paramref name="context"/>:
+    /// the Researcher's searches run, and are audited, as that caller.
+    /// </summary>
+    public Task<string> RunAsync(string question, RetrievalContext context, CancellationToken cancellationToken = default)
+        => RunAgentsAsToolsAsync(question, context, cancellationToken);
+
+    /// <summary>
+    /// <see cref="RunAgentsAsToolsAsync(string, CancellationToken)"/> under
+    /// <paramref name="context"/>. The ambient scope covers the whole run, so the nested
+    /// Researcher's search sees the caller's context.
+    /// </summary>
+    public async Task<string> RunAgentsAsToolsAsync(string question, RetrievalContext context, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        using var scope = AmbientRetrievalContextAccessor.Begin(context);
+        return await RunAgentsAsToolsAsync(question, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// <see cref="RunSequentialAsync(string, CancellationToken)"/> under
+    /// <paramref name="context"/>: the Researcher's searches run, and are audited, as that caller.
+    /// </summary>
+    public async Task<string> RunSequentialAsync(string question, RetrievalContext context, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        using var scope = AmbientRetrievalContextAccessor.Begin(context);
+        return await RunSequentialAsync(question, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// Agents-as-tools (LLM-as-manager) orchestration.
