@@ -79,7 +79,11 @@ public interface IDocumentRegistry : IDocumentRegistryReader
         long expectedRevision,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Delete or erasure: the published revision becomes superseded and <see cref="DocumentRecord.PublishedVersion"/> null.</summary>
+    /// <summary>
+    /// Delete or erasure: the published revision becomes superseded, every prepared or validated
+    /// revision becomes rejected (it can never publish after the tombstone), and
+    /// <see cref="DocumentRecord.PublishedVersion"/> becomes null.
+    /// </summary>
     Task<RegistryWriteResult> TombstoneAsync(
         DocumentKey key,
         long expectedRevision,

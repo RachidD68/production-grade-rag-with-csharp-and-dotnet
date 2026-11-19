@@ -32,6 +32,7 @@ internal sealed partial class RegistryJsonContext : JsonSerializerContext;
 internal sealed class DocumentRegistryState
 {
     private const string RevisionConflict = "revision";
+    private const string TombstonedReason = "The document was deleted or erased before this revision was published.";
 
     private readonly Dictionary<DocumentKey, DocumentRecord> _records = [];
 
@@ -221,7 +222,15 @@ internal sealed class DocumentRegistryState
     public static (DocumentRecord?, string?) Tombstoned(DocumentRecord record, DateTimeOffset now)
     {
         var revisions = record.Revisions
-            .Select(r => r.State == PublicationState.Published ? r with { State = PublicationState.Superseded, StateChangedUtc = now } : r)
+            .Select(r => r.State switch
+                {
+                    PublicationState.Published => r with { State = PublicationState.Superseded, StateChangedUtc = now },
+                    // A revision still pending at the delete can never publish: the delete (or
+                    // erasure) overtook it, and its rows may already be erased.
+                    PublicationState.Prepared or PublicationState.Validated =>
+                        r with { State = PublicationState.Rejected, StateChangedUtc = now, RejectionReason = TombstonedReason },
+                    _ => r,
+                })
             .ToList();
         return (record with { PublishedVersion = null, Tombstoned = true, Revisions = revisions }, null);
     }

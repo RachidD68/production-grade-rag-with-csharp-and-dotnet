@@ -280,8 +280,8 @@ public sealed class DocumentPublicationService
     /// <remarks>
     /// <para>
     /// A prepared or validated revision is <em>abandoned</em> once the registry has seen a newer
-    /// source sequence for the document, or the document is tombstoned: it can no longer be
-    /// published.
+    /// source sequence for the document: it can no longer be published. A tombstone (a delete
+    /// or an erasure) rejects every revision still pending, so those are collected as rejected.
     /// </para>
     /// <para>
     /// The rows to delete are chosen from one read of the registry. Each entry is then recorded
@@ -347,8 +347,10 @@ public sealed class DocumentPublicationService
     }
 
     /// <summary>
-    /// A delete event: tombstone the document (its published revision becomes superseded and
-    /// nothing is published), tell the observers; the next <see cref="CollectAsync"/> removes the rows.
+    /// A delete event: tombstone the document (its published revision becomes superseded, every
+    /// prepared or validated revision is rejected, and nothing is published), tell the
+    /// observers; the next <see cref="CollectAsync"/> removes the rows. A revision prepared
+    /// before the tombstone can therefore never publish afterwards.
     /// </summary>
     public async Task<PublishOutcome> UnpublishAsync(DocumentKey key, CancellationToken cancellationToken = default)
     {
@@ -416,9 +418,11 @@ public sealed class DocumentPublicationService
         {
             PublicationState.Superseded or PublicationState.Rejected => true,
             // Prepared or validated but overtaken by a newer sequence (a newer revision, or an
-            // acknowledged event), or the document was deleted: it can never be published.
+            // acknowledged event): it can never be published. A revision pending at a delete is
+            // rejected by the tombstone itself, so a revision prepared after it (the document
+            // re-created) stays publishable.
             PublicationState.Prepared or PublicationState.Validated =>
-                entry.Revision.SourceSequence < record.LastSourceSequence || record.Tombstoned,
+                entry.Revision.SourceSequence < record.LastSourceSequence,
             _ => false,
         };
     }

@@ -412,6 +412,53 @@ public sealed class DocumentPublicationServiceTests
     }
 
     [Fact]
+    public async Task A_revision_validated_before_an_unpublish_is_refused_at_publish()
+    {
+        foreach (var file in new[] { false, true })
+        {
+            using var dir = new TempDirectory();
+            var clock = new MutableTimeProvider(Start);
+            var store = new InMemoryVectorStore();
+            await using var fileRegistry = file ? await FileDocumentRegistry.OpenWriterAsync(dir.Path, clock) : null;
+            IDocumentRegistry registry = fileRegistry ?? (IDocumentRegistry)new InMemoryDocumentRegistry(clock);
+            var service = new DocumentPublicationService(new ControllableEmbedder(), store, registry, Generation, Options, time: clock);
+            var key = Key();
+            var prepared = await service.PrepareAsync(Revision(key, 1, "v1"), Chunks("doc-1", "v1", 2));
+            Assert.True((await service.ValidateAsync(prepared)).IsValid);
+
+            await service.UnpublishAsync(key);   // a delete or an erasure overtakes the pending revision
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.PublishAsync(prepared));
+            var record = (await registry.GetAsync(key))!;
+            Assert.True(record.Tombstoned);
+            Assert.Null(record.PublishedVersion);
+            Assert.Equal(PublicationState.Rejected, Assert.Single(record.Revisions).State);
+        }
+    }
+
+    [Fact]
+    public async Task A_document_recreated_after_an_unpublish_publishes_and_is_not_collected()
+    {
+        var clock = new MutableTimeProvider(Start);
+        var store = new InMemoryVectorStore();
+        var registry = new InMemoryDocumentRegistry(clock);
+        var service = new DocumentPublicationService(new ControllableEmbedder(), store, registry, Generation, Options, time: clock);
+        var key = Key();
+        await PublishAsync(service, Revision(key, 1, "v1"), Chunks("doc-1", "v1", 1));
+        await service.UnpublishAsync(key);
+
+        var recreated = await service.PrepareAsync(Revision(key, 2, "v2"), Chunks("doc-1", "v2", 1));
+        clock.Advance(TimeSpan.FromMinutes(5));
+        await service.CollectAsync(key);   // must not take the new, still pending revision
+        Assert.True((await service.ValidateAsync(recreated)).IsValid);
+        var outcome = await service.PublishAsync(recreated);
+
+        Assert.Equal(Revision(key, 2, "v2").Version, outcome.PublishedVersion);
+        Assert.All(await RowsAsync(store), r => Assert.Equal(Revision(key, 2, "v2").Version, r.Metadata.DocumentVersion));
+        Assert.Single(await RowsAsync(store));
+    }
+
+    [Fact]
     public async Task Collect_never_marks_a_revision_prepared_again_meanwhile_as_collected()
     {
         var clock = new MutableTimeProvider(Start);
