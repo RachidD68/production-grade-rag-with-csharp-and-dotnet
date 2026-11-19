@@ -291,6 +291,42 @@ public sealed class ComplianceTests
         Assert.Null(step.CurrentDocumentVersion);
     }
 
+    [Fact]
+    public async Task CitationAuditor_ignores_another_tenants_canonical_record_under_the_same_document_id()
+    {
+        var signer = new HmacProvenanceSigner(Key);
+        var chunk = StampedChunk("b", signer);
+        var (audit, queryId) = await GroundedAnswerAsync("It is b [Source 1].", chunk);
+        var docs = new InMemoryDocumentMetadataStore();
+        docs.Put(Meta("doc-1") with { TenantId = "tenant-b", LastModified = new DateOnly(2030, 1, 1) });
+
+        var auditor = new CitationAuditor(audit, new InMemoryChunkLookup([chunk]), docs, signer);
+        var step = Assert.Single((await auditor.TraceAsync(queryId)).Chain);
+
+        Assert.True(step.SignatureValid);
+        Assert.Equal(new DateTimeOffset(2026, 5, 10, 0, 0, 0, TimeSpan.Zero), step.ModifiedAt);
+    }
+
+    [Fact]
+    public async Task CitationAuditor_scopes_a_legacy_citation_to_the_tenant_of_its_audit_row()
+    {
+        // A citation without a TenantId stamp falls back to the audit row's tenant.
+        var signer = new HmacProvenanceSigner(Key);
+        var foreign = StampedChunk("Tenant B salary bands.", signer, tenant: "tenant-b");
+        var audit = new InMemoryAuditRecordStore();
+        var legacy = new Citation("claim", 1, foreign.ChunkId, foreign.DocumentId, "Title", "SUPPORTED");
+        audit.Put("q-legacy", new AuditEntry(
+            DateTimeOffset.UnixEpoch, "q?", [foreign.ChunkId], "It is b [Source 1].", [legacy], 0, "user-1",
+            QueryId: "q-legacy", TenantId: "tenant-a"));
+
+        var auditor = new CitationAuditor(audit, new InMemoryChunkLookup([foreign]), new InMemoryDocumentMetadataStore(), signer);
+        var step = Assert.Single((await auditor.TraceAsync("q-legacy")).Chain);
+
+        Assert.False(step.SignatureValid);
+        Assert.Equal(string.Empty, step.ChunkText);
+        Assert.Equal(string.Empty, step.ProvenanceSignature);
+    }
+
     // --- ModelCardGenerator ---
 
     private sealed class StubModelRegistry(IReadOnlyList<ModelEntry> models) : IModelRegistry

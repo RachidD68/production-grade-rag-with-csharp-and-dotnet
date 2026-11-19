@@ -105,7 +105,15 @@ public sealed record AuditTrace(
 /// (<see cref="ChainStep.GenerationChanged"/>) without treating a re-embedding of the
 /// same version as changed evidence. The chunk lookup is by id only, so a row of
 /// another tenant under the cited id is traced as gone: its text, signature and
-/// stamps are never shown. Invalid markers are traced
+/// stamps are never shown. The tenant checked is the citation's
+/// <see cref="Citation.TenantId"/>, or the audit row's <see cref="AuditEntry.TenantId"/>
+/// for a first-edition citation that carries none; with neither, no tenant check is
+/// possible. The canonical document record is likewise used only when its tenant is
+/// the chunk's; otherwise the chunk's own metadata supplies the source uri and date.
+/// Known limit: when the id-only lookup returns another tenant's row although the
+/// caller's own row still exists, the link is reported as gone (a false
+/// <see cref="CitationStatus.ChangedSinceAnswer"/>); closing it needs a
+/// <see cref="Core.Documents.StorageKey"/>-aware lookup. Invalid markers are traced
 /// as <see cref="CitationStatus.InvalidMarker"/> without a lookup. The audit
 /// store holds the hash, not the text the answer saw; a trace cannot show that
 /// text once the chunk was re-ingested.
@@ -150,13 +158,13 @@ public sealed class CitationAuditor
         foreach (var citation in entry.Citations)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            steps.Add(await BuildStepAsync(citation, cancellationToken).ConfigureAwait(false));
+            steps.Add(await BuildStepAsync(citation, entry.TenantId, cancellationToken).ConfigureAwait(false));
         }
 
         return new AuditTrace(queryId, entry.Response, steps);
     }
 
-    private async Task<ChainStep> BuildStepAsync(Citation citation, CancellationToken cancellationToken)
+    private async Task<ChainStep> BuildStepAsync(Citation citation, string? rowTenant, CancellationToken cancellationToken)
     {
         if (citation.Status == CitationStatus.InvalidMarker || string.IsNullOrWhiteSpace(citation.ChunkId))
         {
@@ -180,7 +188,7 @@ public sealed class CitationAuditor
 
         var chunk = await _chunks.GetByIdAsync(citation.ChunkId, cancellationToken).ConfigureAwait(false);
         if (chunk is not null
-            && citation.TenantId is { } tenant
+            && (citation.TenantId ?? rowTenant) is { } tenant
             && !string.Equals(chunk.Metadata.TenantId, tenant, StringComparison.Ordinal))
         {
             // Another tenant owns a row under the same positional id. It is not the
@@ -207,9 +215,14 @@ public sealed class CitationAuditor
         }
 
         // Prefer the canonical document record for the modified-at / source uri,
-        // falling back to the metadata denormalized onto the chunk.
-        var doc = await _documents.GetAsync(chunk.DocumentId, cancellationToken).ConfigureAwait(false)
-            ?? chunk.Metadata;
+        // falling back to the metadata denormalized onto the chunk. The record store is
+        // keyed by document id only, so another tenant's record under the same id is
+        // ignored: it must not supply this trace's source uri or date.
+        var canonical = await _documents.GetAsync(chunk.DocumentId, cancellationToken).ConfigureAwait(false);
+        var doc = canonical is not null
+            && string.Equals(canonical.TenantId, chunk.Metadata.TenantId, StringComparison.Ordinal)
+                ? canonical
+                : chunk.Metadata;
         var sourceUri = SourceUriResolver.Resolve(doc);
         var modifiedAt = new DateTimeOffset(doc.LastModified.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
 
