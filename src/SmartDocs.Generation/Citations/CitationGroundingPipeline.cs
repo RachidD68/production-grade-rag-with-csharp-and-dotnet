@@ -116,9 +116,7 @@ public sealed class CitationGroundingPipeline : IRagPipeline
         var citations = await GroundAsync(response.Answer, response.Sources, ct).ConfigureAwait(false);
         var queryId = _options.QueryIdFactory();
         var requestId = context?.RequestId ?? response.RequestId;
-        var generation = context?.IndexGeneration
-            ?? response.IndexGeneration
-            ?? AnswerStamps.GenerationOf(null, response.Sources);
+        var generation = AnswerStamps.GenerationOf(context, response.Sources, response.IndexGeneration);
 
         await AuditAsync(new AnswerFacts(
             queryId, question, response.Answer, response.Sources, citations, response.Strategy,

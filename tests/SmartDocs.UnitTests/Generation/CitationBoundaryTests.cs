@@ -39,6 +39,7 @@ public sealed class CitationBoundaryTests
         Assert.Equal(answer.Citations, replay.Citations);
         Assert.Equal(answer.Sources, replay.Sources);
         Assert.Equal(answer.Answer, replay.Answer);
+        Assert.False(replay.AnswerWithheld);
     }
 
     [Fact]
@@ -59,8 +60,69 @@ public sealed class CitationBoundaryTests
         Assert.Equal(string.Empty, withheld.ClaimText);
         Assert.Equal(string.Empty, withheld.Title);
         Assert.Equal(answer.Citations[0].Evidence, withheld.Evidence);   // the pin survives: it is identity, not content
-        Assert.Equal(answer.Citations[1], replay.Citations[1]);
+        Assert.Equal(answer.Citations[1] with { ClaimText = string.Empty }, replay.Citations[1]);
         Assert.Equal(leave.ChunkId, Assert.Single(replay.Sources).Chunk.ChunkId);
+    }
+
+    [Fact]
+    public async Task A_replay_after_revocation_withholds_the_answer_text_that_carries_the_revoked_claim()
+    {
+        var world = new AuthorizationWorld(TimeSpan.Zero);
+        var ctx = world.Grant("tenant-a", "alice", "Internal", "finance");
+        var budget = await world.PublishAsync("tenant-a", "doc-fin", "The 2026 budget is frozen.", Axis(0), group: "finance");
+        var leave = await world.PublishAsync("tenant-a", "doc-hr", "Employees get 25 days.", Axis(1));
+        var answer = Answer("The budget is frozen [Source 1]. Leave is 25 days [Source 2].", budget, leave);
+
+        world.Entitlements.Revoke("tenant-a", "alice", "finance");
+        var replay = await new CitationReauthorizer(world.Guard).ReauthorizeAsync(ctx, answer);
+
+        Assert.True(replay.AnswerWithheld);
+        Assert.Equal(CitationReauthorizer.WithheldAnswer, replay.Answer);
+        Assert.DoesNotContain("budget", replay.Answer, StringComparison.OrdinalIgnoreCase);
+        Assert.All(replay.Citations, c => Assert.DoesNotContain("budget", c.ClaimText, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task A_denied_source_that_was_never_cited_still_withholds_the_answer()
+    {
+        // The answer may draw on a source without citing it: a denial anywhere in the
+        // replayed sources fails closed on the answer text.
+        var world = new AuthorizationWorld(TimeSpan.Zero);
+        var ctx = world.Grant("tenant-a", "alice", "Internal", "finance");
+        var budget = await world.PublishAsync("tenant-a", "doc-fin", "The 2026 budget is frozen.", Axis(0), group: "finance");
+        var leave = await world.PublishAsync("tenant-a", "doc-hr", "Employees get 25 days.", Axis(1));
+        var answer = Answer("Leave is 25 days while the budget is frozen [Source 2].", budget, leave);
+
+        world.Entitlements.Revoke("tenant-a", "alice", "finance");
+        var reauthorizer = new CitationReauthorizer(world.Guard);
+        var citations = await reauthorizer.ReauthorizeAsync(ctx, answer.Citations, answer.Sources);
+        var replay = await reauthorizer.ReauthorizeAsync(ctx, answer);
+
+        Assert.Equal(0, citations.WithheldCount);
+        Assert.True(citations.AnyDenied);
+        Assert.Equal(string.Empty, Assert.Single(citations.Citations).ClaimText);
+        Assert.True(replay.AnswerWithheld);
+        Assert.Equal(CitationReauthorizer.WithheldAnswer, replay.Answer);
+        Assert.Equal(CitationStatus.Unverified, Assert.Single(replay.Citations).Status);
+    }
+
+    [Fact]
+    public async Task A_sentence_citing_a_permitted_and_a_withheld_source_loses_its_claim_text_on_both()
+    {
+        var world = new AuthorizationWorld(TimeSpan.Zero);
+        var ctx = world.Grant("tenant-a", "alice", "Internal", "finance");
+        var budget = await world.PublishAsync("tenant-a", "doc-fin", "The 2026 budget is frozen.", Axis(0), group: "finance");
+        var leave = await world.PublishAsync("tenant-a", "doc-hr", "Employees get 25 days.", Axis(1));
+        var answer = Answer("The budget is frozen and leave is 25 days [Source 1] [Source 2]. Odd [Source 9].", budget, leave);
+
+        world.Entitlements.Revoke("tenant-a", "alice", "finance");
+        var replay = await new CitationReauthorizer(world.Guard).ReauthorizeAsync(ctx, answer.Citations, answer.Sources);
+
+        Assert.True(replay.AnyDenied);
+        Assert.All(replay.Citations, c => Assert.Equal(string.Empty, c.ClaimText));
+        Assert.Equal(
+            [CitationStatus.Withheld, CitationStatus.Unverified, CitationStatus.InvalidMarker],
+            replay.Citations.Select(c => c.Status));
     }
 
     [Fact]

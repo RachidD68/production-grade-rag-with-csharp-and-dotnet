@@ -139,6 +139,29 @@ public sealed class AuditStampTests
     }
 
     [Fact]
+    public async Task One_shot_and_streaming_use_the_same_generation_rule_when_the_context_pins_none()
+    {
+        var accessor = new AmbientRetrievalContextAccessor();
+        var ctx = AuthorizationFixtures.Context(requestId: "req-u") with { IndexGeneration = null! };
+        var leave = Stamped("hr-leave", "Employees get 25 days.", generation: "g-5");
+        var (oneShot, oneShotRow) = Grounding(accessor);
+        var (streaming, streamingRow) = Grounding(accessor);
+
+        using var scope = AmbientRetrievalContextAccessor.Begin(ctx);
+        var bare = await Pipeline(accessor, leave).AskAsync("q?");
+        var response = await Pipeline(null, leave).WithCitationGrounding(oneShot).AskAsync("q?");
+        await foreach (var _ in Pipeline(null, leave).WithCitationGrounding(streaming).AskStreamingAsync("q?"))
+        {
+        }
+
+        Assert.Equal("g-5", bare.IndexGeneration);
+        Assert.Equal("g-5", response.IndexGeneration);
+        Assert.Equal("g-5", oneShotRow()!.IndexGeneration);
+        Assert.Equal("g-5", streamingRow()!.IndexGeneration);
+        Assert.Equal("req-u", streamingRow()!.RequestId);
+    }
+
+    [Fact]
     public async Task AuditLogger_raw_overload_pins_the_retrieved_evidence()
     {
         AuditEntry? captured = null;

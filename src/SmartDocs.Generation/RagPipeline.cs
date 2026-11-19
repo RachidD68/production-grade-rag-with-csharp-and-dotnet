@@ -55,22 +55,41 @@ public sealed record RagResponse(
 
     /// <summary>
     /// The index generation the answer was retrieved from: the generation the request was
-    /// pinned to (<see cref="RetrievalContext.IndexGeneration"/>), or, without a context, the
-    /// <see cref="DocumentMetadata.IndexGeneration"/> stamped on the sources when they all
-    /// agree; null otherwise.
+    /// pinned to (<see cref="RetrievalContext.IndexGeneration"/>), or, when no context pins
+    /// one, the <see cref="DocumentMetadata.IndexGeneration"/> stamped on the sources when
+    /// they all agree; null otherwise.
     /// </summary>
     public string? IndexGeneration { get; init; }
+
+    /// <summary>
+    /// True when <see cref="CitationReauthorizer"/> replaced <see cref="Answer"/> with
+    /// <see cref="CitationReauthorizer.WithheldAnswer"/> on a replay, because some of the
+    /// evidence is no longer visible to the caller. Always false on a fresh answer.
+    /// </summary>
+    public bool AnswerWithheld { get; init; }
 }
 
 /// <summary>Request stamps shared by <see cref="RagPipeline"/> and <see cref="CitationGroundingPipeline"/>.</summary>
 internal static class AnswerStamps
 {
-    /// <summary>The pinned generation, else the one generation the sources agree on, else null.</summary>
-    public static string? GenerationOf(RetrievalContext? context, IReadOnlyList<RetrievalResult> sources)
+    /// <summary>
+    /// The one rule for an answer's generation, shared by the one-shot and streaming paths:
+    /// the generation the context pins (when it pins a non-empty one), else
+    /// <paramref name="stamped"/> (what an inner pipeline already stamped), else the one
+    /// generation the sources agree on, else null.
+    /// </summary>
+    public static string? GenerationOf(
+        RetrievalContext? context,
+        IReadOnlyList<RetrievalResult> sources,
+        string? stamped = null)
     {
-        if (context is not null)
+        if (context is { IndexGeneration: { Length: > 0 } pinned })
         {
-            return context.IndexGeneration;
+            return pinned;
+        }
+        if (!string.IsNullOrEmpty(stamped))
+        {
+            return stamped;
         }
         string? generation = null;
         foreach (var source in sources)

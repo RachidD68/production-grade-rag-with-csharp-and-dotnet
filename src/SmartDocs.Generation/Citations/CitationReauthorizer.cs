@@ -10,7 +10,9 @@ namespace SmartDocs.Generation.Citations;
 /// The citations in their input order. A citation the caller may no longer see is
 /// <see cref="CitationStatus.Withheld"/>, with its claim text and title blanked; its
 /// evidence pin (ids, hash, offsets, version, generation) is kept, because it is
-/// identity, not content.
+/// identity, not content. When anything was denied (<see cref="AnyDenied"/>), the
+/// claim text of <em>every</em> citation is blanked as well: a claim is a sentence of
+/// the answer, and the answer may draw on the denied evidence.
 /// </param>
 /// <param name="Sources">The evidence the caller may still see, in its input order.</param>
 /// <param name="Disclosure">The guard's decision at <see cref="DisclosureBoundary.Citation"/>.</param>
@@ -24,6 +26,13 @@ public sealed record CitationReplay(
 
     /// <summary>True when at least one citation was withheld.</summary>
     public bool AnyWithheld => WithheldCount > 0;
+
+    /// <summary>
+    /// True when a citation was withheld <em>or</em> the guard denied any supplied row,
+    /// cited or not: an answer can draw on a source it never cites. A caller that shows
+    /// the answer text must not show it when this is true.
+    /// </summary>
+    public bool AnyDenied => AnyWithheld || Disclosure.Denied.Count > 0;
 }
 
 /// <summary>
@@ -40,15 +49,27 @@ public sealed record CitationReplay(
 /// chunk id, document version) is in the evidence and the guard permits that row.
 /// A citation whose row is not supplied is withheld without reaching the guard: what
 /// cannot be checked is not shown. <see cref="CitationStatus.InvalidMarker"/>
-/// citations point at no row and are returned unchanged.
+/// citations point at no row and keep their status.
 /// </para>
 /// <para>
-/// The answer text itself is not rewritten. A caller that must not show text derived
-/// from withheld evidence checks <see cref="CitationReplay.AnyWithheld"/>.
+/// Replay fails closed on the answer text. When the guard denies any supplied row
+/// (cited or not) or a citation is withheld (<see cref="CitationReplay.AnyDenied"/>),
+/// every claim text is blanked, and the <see cref="RagResponse"/> overload replaces
+/// <see cref="RagResponse.Answer"/> with <see cref="WithheldAnswer"/> and sets
+/// <see cref="RagResponse.AnswerWithheld"/>. Stripping only the sentences that carry a
+/// withheld marker would not be enough, because an answer can use a source without
+/// citing it. This agrees with the response cache, which treats any denial as a miss.
 /// </para>
 /// </remarks>
 public sealed class CitationReauthorizer
 {
+    /// <summary>
+    /// The <see cref="RagResponse.Answer"/> of a replayed response when some of its
+    /// evidence is no longer visible to the caller.
+    /// </summary>
+    public const string WithheldAnswer =
+        "[Answer withheld: it draws on sources you are no longer permitted to see.]";
+
     private readonly IDisclosureGuard _guard;
     private readonly IRetrievalContextAccessor? _accessor;
 
@@ -87,7 +108,18 @@ public sealed class CitationReauthorizer
                 ? citation
                 : Withhold(citation));
         }
-        return new CitationReplay(replayed, decision.Permitted, decision);
+        var replay = new CitationReplay(replayed, decision.Permitted, decision);
+        if (!replay.AnyDenied)
+        {
+            return replay;
+        }
+
+        // Fail closed: every claim is a sentence of the answer, and the answer may draw on
+        // the denied evidence (one sentence can also cite a permitted and a denied source).
+        return replay with
+        {
+            Citations = [.. replayed.Select(c => c.ClaimText.Length == 0 ? c : c with { ClaimText = string.Empty })],
+        };
     }
 
     /// <summary>Reauthorize <paramref name="citations"/> under the ambient context.</summary>
@@ -101,7 +133,9 @@ public sealed class CitationReauthorizer
     /// <summary>
     /// Reauthorize a replayed <paramref name="response"/>: its citations against its own
     /// sources. The result keeps only the sources the caller may still see and marks the
-    /// other citations <see cref="CitationStatus.Withheld"/>.
+    /// other citations <see cref="CitationStatus.Withheld"/>. When anything is denied, the
+    /// answer text is replaced with <see cref="WithheldAnswer"/> and
+    /// <see cref="RagResponse.AnswerWithheld"/> is set.
     /// </summary>
     public async ValueTask<RagResponse> ReauthorizeAsync(
         RetrievalContext context,
@@ -110,7 +144,15 @@ public sealed class CitationReauthorizer
     {
         ArgumentNullException.ThrowIfNull(response);
         var replay = await ReauthorizeAsync(context, response.Citations, response.Sources, cancellationToken).ConfigureAwait(false);
-        return response with { Sources = replay.Sources, Citations = replay.Citations };
+        return replay.AnyDenied
+            ? response with
+            {
+                Answer = WithheldAnswer,
+                AnswerWithheld = true,
+                Sources = replay.Sources,
+                Citations = replay.Citations,
+            }
+            : response with { Sources = replay.Sources, Citations = replay.Citations };
     }
 
     /// <summary>Reauthorize a replayed <paramref name="response"/> under the ambient context.</summary>
