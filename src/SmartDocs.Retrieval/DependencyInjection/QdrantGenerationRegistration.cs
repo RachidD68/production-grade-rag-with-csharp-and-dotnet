@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Qdrant.Client;
 using SmartDocs.Core.Generations;
 using SmartDocs.Retrieval.Generations;
+using SmartDocs.Retrieval.VectorStores;
 
 namespace SmartDocs.Retrieval.DependencyInjection;
 
@@ -18,6 +19,12 @@ public static class QdrantGenerationRegistration
     /// over Qdrant. A <see cref="QdrantClient"/> singleton for <paramref name="host"/> /
     /// <paramref name="port"/> is added unless one is already registered.
     /// </summary>
+    /// <remarks>
+    /// When a <see cref="QdrantHybridVectors"/> is registered (the Qdrant hybrid
+    /// retriever registers one), the provisioner runs in hybrid mode: each generation
+    /// declares the named dense and sparse vectors that retriever queries. The lookup
+    /// happens when the provisioner is resolved, so registration order does not matter.
+    /// </remarks>
     /// <param name="services">The service collection.</param>
     /// <param name="aliasName">The alias readers resolve; generation collections are <c>{alias}__{id}</c>.</param>
     /// <param name="host">Qdrant host (default <c>localhost</c>).</param>
@@ -38,7 +45,9 @@ public static class QdrantGenerationRegistration
         services.AddSingleton<IActiveGenerationPointer>(sp =>
             new QdrantAliasGenerationPointer(sp.GetRequiredService<QdrantClient>(), aliasName));
         services.AddSingleton<IGenerationIndexProvisioner>(sp =>
-            new QdrantGenerationIndexProvisioner(sp.GetRequiredService<QdrantClient>(), useScalarQuantization));
+            sp.GetService<QdrantHybridVectors>() is { } hybrid
+                ? new QdrantGenerationIndexProvisioner(sp.GetRequiredService<QdrantClient>(), hybrid, useScalarQuantization)
+                : new QdrantGenerationIndexProvisioner(sp.GetRequiredService<QdrantClient>(), useScalarQuantization));
         return services;
     }
 }

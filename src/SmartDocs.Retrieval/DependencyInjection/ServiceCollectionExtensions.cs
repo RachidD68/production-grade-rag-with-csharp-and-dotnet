@@ -3,6 +3,7 @@ using Azure.Core;
 using Azure.Search.Documents.Indexes;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using Qdrant.Client;
 using Qdrant.Client.Grpc;
@@ -232,6 +233,12 @@ public static class ServiceCollectionExtensions
     /// and pinned physical index enter the native query) and its output is wrapped in
     /// <see cref="AuthorizingRetriever"/>. The container must therefore also supply an
     /// <see cref="IDisclosureGuard"/>; without one the retriever does not resolve.
+    /// <para>
+    /// The <c>qdrant</c> backend also registers its <see cref="QdrantHybridVectors"/>, so
+    /// <see cref="QdrantGenerationRegistration.AddSmartDocsQdrantGenerations"/> provisions
+    /// each generation as a hybrid collection (named dense + sparse vectors) that this
+    /// retriever can read on the pinned physical index.
+    /// </para>
     /// </remarks>
     /// <param name="services">The DI container being built.</param>
     /// <param name="backend">One of <c>postgres</c>, <c>qdrant</c>, or <c>azure</c> (case-insensitive).</param>
@@ -265,6 +272,9 @@ public static class ServiceCollectionExtensions
                 var collectionName = options.QdrantCollectionName
                     ?? throw new InvalidOperationException(
                         "Hybrid backend 'qdrant' requires HybridRetrieverOptions.QdrantCollectionName.");
+                // The layout the retriever queries: AddSmartDocsQdrantGenerations reads it,
+                // so every provisioned generation declares these named vectors.
+                services.TryAddSingleton(new QdrantHybridVectors(options.QdrantDenseVectorName, options.QdrantSparseVectorName));
                 services.AddSmartDocsAuthorizingRetriever((sp, accessor) =>
                     new QdrantHybridRetriever(
                         new QdrantClient(options.QdrantHost, options.QdrantPort),
@@ -386,9 +396,8 @@ public sealed class HybridRetrieverOptions
     /// <remarks>
     /// The collection must carry the named dense and sparse vectors below. Under index
     /// generations the retriever reads the pinned <c>PhysicalIndexName</c> instead, and
-    /// <c>QdrantGenerationIndexProvisioner</c> creates single unnamed-vector collections
-    /// today, so a generation built by it cannot serve the Qdrant hybrid until a hybrid
-    /// provisioning mode exists.
+    /// <c>QdrantGenerationIndexProvisioner</c> creates each generation in that hybrid
+    /// layout once this backend is registered.
     /// </remarks>
     public string? QdrantCollectionName { get; init; }
 

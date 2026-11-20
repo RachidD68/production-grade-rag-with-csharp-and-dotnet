@@ -11,6 +11,10 @@ using SmartDocs.Retrieval.VectorStores;
 // QdrantVectorStore type and a genuine dependency edge onto the umbrella.
 [assembly: TypeForwardedTo(typeof(QdrantVectorStore))]
 
+// The named dense + sparse layout of a hybrid collection, taken by the store and
+// the generation provisioner.
+[assembly: TypeForwardedTo(typeof(QdrantHybridVectors))]
+
 // Index generations over Qdrant (alias pointer, per-generation collections and
 // their DI helper) live in the umbrella for the same reason.
 [assembly: TypeForwardedTo(typeof(QdrantAliasGenerationPointer))]

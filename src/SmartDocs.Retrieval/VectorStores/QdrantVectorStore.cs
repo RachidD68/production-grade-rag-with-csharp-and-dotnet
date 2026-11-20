@@ -33,6 +33,13 @@ namespace SmartDocs.Retrieval.VectorStores;
 /// unstamped. The chunk's <see cref="DocumentChunk.Provenance"/> signature rides
 /// under <c>provenance</c> when it is set.
 /// </para>
+/// <para>
+/// Given <see cref="QdrantHybridVectors"/>, the store uses the hybrid layout that
+/// <see cref="Hybrid.QdrantHybridRetriever"/> reads: the collection is created with a
+/// named dense vector and a named sparse vector (<c>Modifier.Idf</c>), every point
+/// carries both (the sparse one holds the chunk's hashed term frequencies, encoded as
+/// the retriever encodes a query), and <see cref="SearchAsync"/> queries the dense one.
+/// </para>
 /// </remarks>
 public sealed class QdrantVectorStore : IVectorStore
 {
@@ -40,6 +47,7 @@ public sealed class QdrantVectorStore : IVectorStore
     private readonly int _vectorSize;
     private readonly Distance _distance;
     private readonly bool _useScalarQuantization;
+    private readonly QdrantHybridVectors? _hybridVectors;
 
     /// <param name="client">An initialized Qdrant gRPC client (default port 6334).</param>
     /// <param name="collectionName">The Qdrant collection backing this store.</param>
@@ -70,7 +78,33 @@ public sealed class QdrantVectorStore : IVectorStore
         _useScalarQuantization = useScalarQuantization;
     }
 
+    /// <summary>
+    /// A store over a hybrid collection: a named dense vector plus a named sparse vector
+    /// (see <see cref="QdrantHybridVectors"/>), the layout <see cref="Hybrid.QdrantHybridRetriever"/> queries.
+    /// </summary>
+    /// <param name="client">An initialized Qdrant gRPC client (default port 6334).</param>
+    /// <param name="collectionName">The Qdrant collection backing this store.</param>
+    /// <param name="vectorSize">Embedding dimensionality of the dense vector.</param>
+    /// <param name="hybridVectors">The names of the dense and sparse vectors.</param>
+    /// <param name="distance">Similarity metric of the dense vector.</param>
+    /// <param name="useScalarQuantization">Int8 scalar quantization on the dense vector.</param>
+    public QdrantVectorStore(
+        QdrantClient client,
+        string collectionName,
+        int vectorSize,
+        QdrantHybridVectors hybridVectors,
+        Distance distance = Distance.Cosine,
+        bool useScalarQuantization = false)
+        : this(client, collectionName, vectorSize, distance, useScalarQuantization)
+    {
+        ArgumentNullException.ThrowIfNull(hybridVectors);
+        _hybridVectors = hybridVectors;
+    }
+
     public string CollectionName { get; }
+
+    /// <summary>The named vectors of a hybrid collection; <see langword="null"/> for one unnamed vector.</summary>
+    public QdrantHybridVectors? HybridVectors => _hybridVectors;
 
     /// <summary>
     /// Creates the collection when it does not exist. Refuses an alias name: a reader
@@ -90,10 +124,22 @@ public sealed class QdrantVectorStore : IVectorStore
         }
         try
         {
-            await _client.CreateCollectionAsync(
-                CollectionName,
-                BuildVectorParams(_vectorSize, _distance, _useScalarQuantization),
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+            var vectorParams = BuildVectorParams(_vectorSize, _distance, _useScalarQuantization);
+            if (_hybridVectors is { } hybrid)
+            {
+                await _client.CreateCollectionAsync(
+                    CollectionName,
+                    new VectorParamsMap { Map = { [hybrid.DenseVectorName] = vectorParams } },
+                    sparseVectorsConfig: BuildSparseVectorConfig(hybrid),
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await _client.CreateCollectionAsync(
+                    CollectionName,
+                    vectorParams,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -138,10 +184,14 @@ public sealed class QdrantVectorStore : IVectorStore
         return vectorParams;
     }
 
+    /// <summary>The sparse half of a hybrid collection: one IDF-modified sparse vector.</summary>
+    internal static SparseVectorConfig BuildSparseVectorConfig(QdrantHybridVectors hybrid) =>
+        new() { Map = { [hybrid.SparseVectorName] = new SparseVectorParams { Modifier = Modifier.Idf } } };
+
     public async Task UpsertAsync(IEnumerable<EmbeddedChunk> chunks, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(chunks);
-        var points = chunks.Select(BuildPoint).ToList();
+        var points = chunks.Select(c => BuildPoint(c, _hybridVectors)).ToList();
         if (points.Count == 0)
         {
             return;
@@ -171,6 +221,7 @@ public sealed class QdrantVectorStore : IVectorStore
         var hits = await _client.QueryAsync(
             CollectionName,
             query: queryVector.ToArray(),
+            usingVector: _hybridVectors?.DenseVectorName,
             filter: grpcFilter,
             limit: (ulong)topK,
             payloadSelector: true,
@@ -207,12 +258,19 @@ public sealed class QdrantVectorStore : IVectorStore
     }
 
     /// <summary>The point written for one chunk: id from the storage key, payload with stamps and locator.</summary>
-    internal static PointStruct BuildPoint(EmbeddedChunk e)
+    internal static PointStruct BuildPoint(EmbeddedChunk e) => BuildPoint(e, hybridVectors: null);
+
+    /// <summary>
+    /// The point written for one chunk. With <paramref name="hybridVectors"/> it carries
+    /// the named dense vector and, when the text has at least one term, the named sparse
+    /// vector of its hashed term frequencies.
+    /// </summary>
+    internal static PointStruct BuildPoint(EmbeddedChunk e, QdrantHybridVectors? hybridVectors)
     {
         var p = new PointStruct
         {
             Id = ToPointId(e.Chunk.StorageKey.ToPointKey()),
-            Vectors = e.Vector.ToArray(),
+            Vectors = hybridVectors is null ? e.Vector.ToArray() : HybridVectorsOf(e, hybridVectors),
         };
         var m = e.Chunk.Metadata;
         p.Payload["chunk_id"] = e.Chunk.ChunkId;
@@ -283,6 +341,17 @@ public sealed class QdrantVectorStore : IVectorStore
                 ? provenance.StringValue
                 : null,
         };
+    }
+
+    private static Vectors HybridVectorsOf(EmbeddedChunk e, QdrantHybridVectors hybrid)
+    {
+        var named = new Dictionary<string, Vector>(StringComparer.Ordinal) { [hybrid.DenseVectorName] = e.Vector.ToArray() };
+        var (values, indices) = Hybrid.QdrantHybridRetriever.BuildSparseVector(e.Chunk.Text);
+        if (indices.Length > 0)
+        {
+            named[hybrid.SparseVectorName] = (values, indices);
+        }
+        return named;
     }
 
     private static void SetIfPresent(Google.Protobuf.Collections.MapField<string, Value> payload, string key, string? value)

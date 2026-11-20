@@ -163,6 +163,70 @@ public sealed class QdrantGenerationTests
     }
 
     [Fact]
+    public async Task Hybrid_create_declares_named_dense_and_sparse_vectors()
+    {
+        var fake = ProvisioningServer(exists: false);
+
+        await new QdrantGenerationIndexProvisioner(fake.Client, new QdrantHybridVectors()).CreateAsync(Generation("g-20261119-001"));
+
+        var create = Assert.Single(fake.Requests<CreateCollection>("Collections/Create"));
+        Assert.Equal(VectorsConfig.ConfigOneofCase.ParamsMap, create.VectorsConfig.ConfigCase);
+        var dense = Assert.Single(create.VectorsConfig.ParamsMap.Map);
+        Assert.Equal("dense", dense.Key);
+        Assert.Equal(768ul, dense.Value.Size);
+        Assert.Equal(QdrantDistance.Cosine, dense.Value.Distance);
+        var sparse = Assert.Single(create.SparseVectorsConfig.Map);
+        Assert.Equal("sparse", sparse.Key);
+        Assert.Equal(Modifier.Idf, sparse.Value.Modifier);
+        Assert.Equal(["tenant_id", "access_group"], fake.Requests<CreateFieldIndexCollection>("Points/CreateFieldIndex").Select(i => i.FieldName));
+    }
+
+    [Fact]
+    public async Task Hybrid_create_uses_the_configured_vector_names()
+    {
+        var fake = ProvisioningServer(exists: false);
+
+        await new QdrantGenerationIndexProvisioner(fake.Client, new QdrantHybridVectors("text-dense", "text-bm25"))
+            .CreateAsync(Generation("g-20261119-001"));
+
+        var create = fake.Requests<CreateCollection>("Collections/Create").Single();
+        Assert.Equal("text-dense", Assert.Single(create.VectorsConfig.ParamsMap.Map).Key);
+        Assert.Equal("text-bm25", Assert.Single(create.SparseVectorsConfig.Map).Key);
+    }
+
+    [Fact]
+    public async Task A_hybrid_generation_store_writes_both_named_vectors_and_searches_the_dense_one()
+    {
+        var fake = new QdrantFakeGrpc()
+            .On("Points/Upsert", _ => QdrantFakeGrpc.Completed())
+            .On("Points/Query", _ => new QueryResponse());
+        var store = new QdrantGenerationIndexProvisioner(fake.Client, new QdrantHybridVectors()).Open(Generation("g-20261119-001"));
+
+        await store.UpsertAsync([Embedded("Remote work: two days a week, remote.")]);
+        await store.SearchAsync(new float[] { 1, 0, 0, 0 }, topK: 3);
+
+        var vectors = Assert.Single(fake.Requests<UpsertPoints>("Points/Upsert").Single().Points).Vectors.Vectors_.Vectors;
+        Assert.Equal([1f, 0f, 0f, 0f], vectors["dense"].Dense.Data);
+        // Term frequencies under the same hashed indices the hybrid retriever queries with.
+        var (values, indices) = SmartDocs.Retrieval.Hybrid.QdrantHybridRetriever.BuildSparseQueryVector("Remote work: two days a week, remote.");
+        Assert.Equal(indices, vectors["sparse"].Sparse.Indices);
+        Assert.Equal(values, vectors["sparse"].Sparse.Values);
+        Assert.Equal("dense", fake.Requests<QueryPoints>("Points/Query").Single().Using);
+    }
+
+    [Fact]
+    public async Task A_single_vector_generation_store_still_writes_one_unnamed_vector()
+    {
+        var fake = new QdrantFakeGrpc().On("Points/Upsert", _ => QdrantFakeGrpc.Completed());
+        var store = new QdrantGenerationIndexProvisioner(fake.Client).Open(Generation("g-20261119-001"));
+
+        await store.UpsertAsync([Embedded("Remote work.")]);
+
+        var point = Assert.Single(fake.Requests<UpsertPoints>("Points/Upsert").Single().Points);
+        Assert.Equal(Vectors.VectorsOptionsOneofCase.Vector, point.Vectors.VectorsOptionsCase);
+    }
+
+    [Fact]
     public async Task Create_refuses_a_physical_index_that_already_exists()
     {
         var fake = ProvisioningServer(exists: true);
@@ -267,6 +331,49 @@ public sealed class QdrantGenerationTests
         Assert.Equal("qdrant-alias", pointer.Kind);
         Assert.IsType<QdrantGenerationIndexProvisioner>(provider.GetRequiredService<IGenerationIndexProvisioner>());
         Assert.Same(provider.GetRequiredService<QdrantClient>(), provider.GetRequiredService<QdrantClient>());
+    }
+
+    [Fact]
+    public async Task Registering_the_qdrant_hybrid_retriever_provisions_hybrid_generations()
+    {
+        var fake = ProvisioningServer(exists: false);
+        using var provider = new ServiceCollection()
+            .AddSingleton(fake.Client)
+            .AddSmartDocsHybridRetriever("qdrant", new HybridRetrieverOptions { QdrantCollectionName = Alias })
+            .AddSmartDocsQdrantGenerations(Alias)
+            .BuildServiceProvider();
+
+        await provider.GetRequiredService<IGenerationIndexProvisioner>().CreateAsync(Generation("g-20261119-001"));
+
+        var create = Assert.Single(fake.Requests<CreateCollection>("Collections/Create"));
+        Assert.Equal("dense", Assert.Single(create.VectorsConfig.ParamsMap.Map).Key);
+        Assert.Equal("sparse", Assert.Single(create.SparseVectorsConfig.Map).Key);
+    }
+
+    [Fact]
+    public async Task Without_the_hybrid_retriever_generations_keep_one_unnamed_vector()
+    {
+        var fake = ProvisioningServer(exists: false);
+        using var provider = new ServiceCollection()
+            .AddSingleton(fake.Client)
+            .AddSmartDocsQdrantGenerations(Alias)
+            .BuildServiceProvider();
+
+        await provider.GetRequiredService<IGenerationIndexProvisioner>().CreateAsync(Generation("g-20261119-001"));
+
+        var create = Assert.Single(fake.Requests<CreateCollection>("Collections/Create"));
+        Assert.Equal(VectorsConfig.ConfigOneofCase.Params, create.VectorsConfig.ConfigCase);
+        Assert.Null(create.SparseVectorsConfig);
+    }
+
+    private static SmartDocs.Core.Documents.EmbeddedChunk Embedded(string text)
+    {
+        var metadata = new SmartDocs.Core.Documents.DocumentMetadata("doc-1", "hr-policies", "HR", "Paris", "Internal", "Policy",
+            2026, "author", new DateOnly(2026, 1, 1), "Remote work");
+        return new SmartDocs.Core.Documents.EmbeddedChunk(
+            new SmartDocs.Core.Documents.DocumentChunk("doc-1#0", "doc-1", 0, text, 0, text.Length, metadata),
+            new float[] { 1, 0, 0, 0 },
+            "test-model");
     }
 
     private static QdrantFakeGrpc ProvisioningServer(bool exists) => new QdrantFakeGrpc()

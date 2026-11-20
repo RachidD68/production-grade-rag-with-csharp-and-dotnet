@@ -20,6 +20,13 @@ namespace SmartDocs.Retrieval.Generations;
 /// and audit, but a request selects its generation by the collection it is pinned to.
 /// </para>
 /// <para>
+/// <b>Hybrid mode.</b> Given <see cref="QdrantHybridVectors"/>, every generation is a
+/// hybrid collection: a named dense vector plus a named IDF-modified sparse vector,
+/// the layout <see cref="Hybrid.QdrantHybridRetriever"/> queries on the pinned
+/// physical index. The stores it creates and opens write both vectors. Without it,
+/// a generation holds one unnamed vector, which only the dense path can read.
+/// </para>
+/// <para>
 /// <see cref="Open"/> never calls the server and never creates anything; it is the
 /// reader path. <see cref="DropAsync"/> refuses a collection an alias still points at,
 /// and returns quietly when the collection is already gone.
@@ -44,6 +51,20 @@ public sealed class QdrantGenerationIndexProvisioner : IGenerationIndexProvision
         _client = client;
         _useScalarQuantization = useScalarQuantization;
     }
+
+    /// <summary>A provisioner whose generations are hybrid collections (named dense + sparse vectors).</summary>
+    /// <param name="client">An initialized Qdrant gRPC client.</param>
+    /// <param name="hybridVectors">The names of the dense and sparse vectors every generation declares.</param>
+    /// <param name="useScalarQuantization">Int8 scalar quantization on the dense vector.</param>
+    public QdrantGenerationIndexProvisioner(QdrantClient client, QdrantHybridVectors hybridVectors, bool useScalarQuantization = false)
+        : this(client, useScalarQuantization)
+    {
+        ArgumentNullException.ThrowIfNull(hybridVectors);
+        HybridVectors = hybridVectors;
+    }
+
+    /// <summary>The hybrid layout of every generation; <see langword="null"/> for one unnamed vector.</summary>
+    public QdrantHybridVectors? HybridVectors { get; }
 
     /// <inheritdoc />
     /// <exception cref="InvalidOperationException">The physical index already exists.</exception>
@@ -77,12 +98,10 @@ public sealed class QdrantGenerationIndexProvisioner : IGenerationIndexProvision
     {
         ArgumentNullException.ThrowIfNull(generation);
         var embedding = generation.Spec.Embedding;
-        return new QdrantVectorStore(
-            _client,
-            generation.PhysicalIndexName,
-            embedding.Dimensions,
-            ToDistance(embedding.Distance),
-            _useScalarQuantization);
+        var distance = ToDistance(embedding.Distance);
+        return HybridVectors is { } hybrid
+            ? new QdrantVectorStore(_client, generation.PhysicalIndexName, embedding.Dimensions, hybrid, distance, _useScalarQuantization)
+            : new QdrantVectorStore(_client, generation.PhysicalIndexName, embedding.Dimensions, distance, _useScalarQuantization);
     }
 
     /// <inheritdoc />

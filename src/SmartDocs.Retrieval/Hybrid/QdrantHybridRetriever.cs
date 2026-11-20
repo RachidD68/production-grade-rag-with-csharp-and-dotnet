@@ -39,6 +39,14 @@ namespace SmartDocs.Retrieval.Hybrid;
 /// queries.
 /// </para>
 /// <para>
+/// A collection in this layout is what <see cref="VectorStores.QdrantVectorStore"/>
+/// creates and writes when given <see cref="VectorStores.QdrantHybridVectors"/>; under
+/// index generations, registering this retriever makes
+/// <c>QdrantGenerationIndexProvisioner</c> provision every generation that way, and
+/// each point's sparse vector is encoded with <see cref="BuildSparseVector"/>, the
+/// same encoder the query uses.
+/// </para>
+/// <para>
 /// Integration adapter: build-verified and correct-by-construction, but not
 /// run in CI (it needs a live Qdrant with a hybrid collection) — the same
 /// policy as <see cref="VectorStores.QdrantVectorStore"/>.
@@ -173,9 +181,21 @@ public sealed partial class QdrantHybridRetriever : IRetriever
     internal static (float[] Values, uint[] Indices) BuildSparseQueryVector(string query)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(query);
+        return BuildSparseVector(query);
+    }
+
+    /// <summary>
+    /// Encodes any text (a query or a chunk) as hashed term frequencies; see
+    /// <see cref="BuildSparseQueryVector"/>. A text without a term encodes as empty arrays.
+    /// The indexing side and the query side must share this encoder, or the sparse leg
+    /// matches nothing.
+    /// </summary>
+    internal static (float[] Values, uint[] Indices) BuildSparseVector(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
 
         var weights = new Dictionary<uint, float>();
-        foreach (System.Text.RegularExpressions.Match m in TokenRegex().Matches(query))
+        foreach (System.Text.RegularExpressions.Match m in TokenRegex().Matches(text))
         {
             var term = m.Value.ToLowerInvariant();
             var index = HashTerm(term);
