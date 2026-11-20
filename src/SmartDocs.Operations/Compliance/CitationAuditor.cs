@@ -108,7 +108,9 @@ public sealed record AuditTrace(
 /// stamps are never shown. The tenant checked is the citation's
 /// <see cref="Citation.TenantId"/>, or the audit row's <see cref="AuditEntry.TenantId"/>
 /// for a first-edition citation that carries none; with neither, no tenant check is
-/// possible. The canonical document record is likewise used only when its tenant is
+/// possible. When both are set and disagree, the link is traced as gone: a citation
+/// stamped with another tenant than its audit row is not trusted to name the evidence.
+/// The canonical document record is likewise used only when its tenant is
 /// the chunk's; otherwise the chunk's own metadata supplies the source uri and date.
 /// Known limit: when the id-only lookup returns another tenant's row although the
 /// caller's own row still exists, the link is reported as gone (a false
@@ -187,6 +189,16 @@ public sealed class CitationAuditor
         }
 
         var chunk = await _chunks.GetByIdAsync(citation.ChunkId, cancellationToken).ConfigureAwait(false);
+        if (chunk is not null
+            && citation.TenantId is { } citedTenant
+            && rowTenant is not null
+            && !string.Equals(citedTenant, rowTenant, StringComparison.Ordinal))
+        {
+            // The citation and its audit row name different tenants. Neither stamp can be
+            // trusted over the other, and the row's reader must not see another tenant's
+            // chunk: treat the evidence as gone.
+            chunk = null;
+        }
         if (chunk is not null
             && (citation.TenantId ?? rowTenant) is { } tenant
             && !string.Equals(chunk.Metadata.TenantId, tenant, StringComparison.Ordinal))

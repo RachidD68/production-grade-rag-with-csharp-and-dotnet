@@ -327,6 +327,33 @@ public sealed class ComplianceTests
         Assert.Equal(string.Empty, step.ProvenanceSignature);
     }
 
+    [Fact]
+    public async Task CitationAuditor_treats_a_citation_whose_tenant_disagrees_with_its_audit_row_as_gone()
+    {
+        // An audit row of tenant B whose citation claims tenant A: neither stamp can be
+        // trusted over the other, so tenant A's chunk must not appear in B's trace.
+        var signer = new HmacProvenanceSigner(Key);
+        var tenantA = StampedChunk("Tenant A salary bands.", signer, tenant: "tenant-a");
+        var audit = new InMemoryAuditRecordStore();
+        var citation = new Citation("claim", 1, tenantA.ChunkId, tenantA.DocumentId, "Title", CitationStatus.Supported,
+            CitationEvidence.Sha256(tenantA.Text), tenantA.StartCharOffset, tenantA.EndCharOffset, tenantA.Metadata.DocumentVersion)
+        {
+            TenantId = "tenant-a",
+        };
+        audit.Put("q-mixed", new AuditEntry(
+            DateTimeOffset.UnixEpoch, "q?", [tenantA.ChunkId], "It is a [Source 1].", [citation], 0, "user-1",
+            QueryId: "q-mixed", TenantId: "tenant-b"));
+
+        var auditor = new CitationAuditor(audit, new InMemoryChunkLookup([tenantA]), new InMemoryDocumentMetadataStore(), signer);
+        var step = Assert.Single((await auditor.TraceAsync("q-mixed")).Chain);
+
+        Assert.Equal(CitationStatus.ChangedSinceAnswer, step.Status);
+        Assert.False(step.SignatureValid);
+        Assert.Equal(string.Empty, step.ChunkText);
+        Assert.Equal(string.Empty, step.ProvenanceSignature);
+        Assert.Null(step.CurrentContentSha256);
+    }
+
     // --- ModelCardGenerator ---
 
     private sealed class StubModelRegistry(IReadOnlyList<ModelEntry> models) : IModelRegistry
