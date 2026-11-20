@@ -2,10 +2,17 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using SmartDocs.Api.Composition;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
+using SmartDocs.Performance;
+using SmartDocs.Performance.Caching;
+using SmartDocs.Reranking;
 using SmartDocs.Retrieval.VectorStores;
 
 namespace SmartDocs.IntegrationTests.Api;
@@ -296,6 +303,33 @@ public sealed class NamedCompositionTests : IDisposable
     }
 
     [Fact]
+    public void A_reranking_middleware_around_an_unwrapped_retriever_is_refused()
+    {
+        using var host = new ApiTestHost(configureServices: services =>
+            services.AddSingleton<IRetriever>(new RerankingMiddleware(new OwnIndexRetriever(), new NoOpReranker())));
+
+        var ex = Assert.IsType<CompositionValidationException>(StartupFailure(host));
+
+        Assert.Contains("OwnIndexRetriever", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("RerankingMiddleware", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_retrieval_cache_around_an_unwrapped_retriever_is_refused()
+    {
+        using var host = new ApiTestHost(configureServices: services =>
+            services.AddSingleton<IRetriever>(new RetrievalCache(
+                new OwnIndexRetriever(),
+                new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
+                new NoPartitionScope())));
+
+        var ex = Assert.IsType<CompositionValidationException>(StartupFailure(host));
+
+        Assert.Contains("OwnIndexRetriever", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("RetrievalCache", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_vector_store_registered_after_the_composition_is_refused()
     {
         using var host = new ApiTestHost(configureServices: services =>
@@ -304,6 +338,16 @@ public sealed class NamedCompositionTests : IDisposable
         var ex = Assert.IsType<CompositionValidationException>(StartupFailure(host));
 
         Assert.Contains("vector-store", ex.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A cache scope without a partition (the cache bypasses).</summary>
+    private sealed class NoPartitionScope : ICacheScope
+    {
+        public string? PartitionKey => null;
+
+        public RetrievalContext? Context => null;
+
+        public bool Permits(DocumentMetadata metadata) => false;
     }
 
     /// <summary>A retriever over an index of its own (a native hybrid, a graph), registered unwrapped.</summary>

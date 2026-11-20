@@ -40,7 +40,7 @@ namespace SmartDocs.Performance;
 /// request's <see cref="ICacheScope"/> (see <c>CachingRegistration</c>).
 /// </para>
 /// </summary>
-public sealed class RetrievalCache : IRetriever
+public sealed class RetrievalCache : IDecoratingRetriever
 {
     private const string Layer = "retrieval";
     private const string KeyPrefix = "retr:v2:";
@@ -52,6 +52,9 @@ public sealed class RetrievalCache : IRetriever
     private readonly ICacheScope _scope;
     private readonly CachedDependencyTracker? _dependencies;
     private readonly IDisclosureGuard? _guard;
+
+    /// <inheritdoc />
+    public IRetriever Inner => _inner;
 
     /// <summary>The time-to-live applied to cached retrieval results.</summary>
     public TimeSpan Ttl { get; }

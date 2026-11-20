@@ -30,15 +30,21 @@ internal sealed class CompositionReportHolder(CompositionReport report)
 /// the startup filter runs it for a host that maps no report. It runs once.
 /// </para>
 /// <para>
-/// The check sees the outermost type of each registration; a decorator a host adds around
-/// an unwrapped retriever hides it. Register such retrievers with
-/// <c>AddSmartDocsAuthorizingRetriever</c>.
+/// The check walks each registration's decorator chain: a known decorator
+/// (<see cref="RerankingMiddleware"/>, <see cref="Performance.RetrievalCache"/>, both
+/// <see cref="IDecoratingRetriever"/>s) is followed through <see cref="IDecoratingRetriever.Inner"/>
+/// to the retriever that queries an index, which must be a <see cref="DenseRetriever"/> or an
+/// <see cref="AuthorizingRetriever"/>. Any other type, at any depth, is refused. Register such
+/// retrievers with <c>AddSmartDocsAuthorizingRetriever</c>.
 /// </para>
 /// </remarks>
 internal sealed class CompositionStartupCheck(IServiceProvider services, CompositionReportHolder holder) : IStartupFilter
 {
-    private static readonly Type[] ComposedRetrievers =
-        [typeof(DenseRetriever), typeof(RerankingMiddleware), typeof(Performance.RetrievalCache), typeof(AuthorizingRetriever)];
+    /// <summary>The retrievers that may answer a query: over the authorized store, or wrapped.</summary>
+    private static readonly Type[] AuthorizedRetrievers = [typeof(DenseRetriever), typeof(AuthorizingRetriever)];
+
+    /// <summary>The decorators the composition builds; the check walks through them.</summary>
+    private static readonly Type[] ComposedDecorators = [typeof(RerankingMiddleware), typeof(Performance.RetrievalCache)];
 
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
     {
@@ -70,12 +76,7 @@ internal sealed class CompositionStartupCheck(IServiceProvider services, Composi
         {
             foreach (var retriever in scope.ServiceProvider.GetServices<IRetriever>())
             {
-                var type = retriever.GetType();
-                checks.Add(ComposedRetrievers.Contains(type)
-                    ? new("retriever", true, $"{type.Name} ({retriever.Strategy}).")
-                    : new("retriever", false,
-                        $"{type.Name} ({retriever.Strategy}) is not wrapped: its results would skip the VectorSearch exit check. " +
-                        "Register it with AddSmartDocsAuthorizingRetriever."));
+                checks.Add(CheckChain(retriever));
             }
         }
 
@@ -86,6 +87,25 @@ internal sealed class CompositionStartupCheck(IServiceProvider services, Composi
         {
             throw new CompositionValidationException(report);
         }
+    }
+
+    /// <summary>Walk the known decorators down to the retriever that queries an index, and check it.</summary>
+    private static CompositionCheck CheckChain(IRetriever retriever)
+    {
+        var chain = new List<string>();
+        var current = retriever;
+        while (current is IDecoratingRetriever decorator && ComposedDecorators.Contains(current.GetType()))
+        {
+            chain.Add(current.GetType().Name);
+            current = decorator.Inner;
+        }
+        chain.Add(current.GetType().Name);
+        var path = string.Join(" -> ", chain);
+        return AuthorizedRetrievers.Contains(current.GetType())
+            ? new("retriever", true, $"{path} ({retriever.Strategy}).")
+            : new("retriever", false,
+                $"{path} ({retriever.Strategy}): {current.GetType().Name} is not wrapped, so its results would skip the VectorSearch exit check. " +
+                "Register it with AddSmartDocsAuthorizingRetriever.");
     }
 }
 

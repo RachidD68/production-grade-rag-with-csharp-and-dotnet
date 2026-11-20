@@ -35,10 +35,13 @@ namespace SmartDocs.Reranking;
 /// retriever must already enforce the caller's authorization.
 /// </para>
 /// </summary>
-public sealed class RerankingMiddleware : IRetriever
+public sealed class RerankingMiddleware : IDecoratingRetriever
 {
     private readonly IRetriever _inner;
     private readonly IReranker _reranker;
+
+    /// <inheritdoc />
+    public IRetriever Inner => _inner;
 
     /// <summary>How many candidates to pull from the inner retriever before reranking.</summary>
     public int CandidateCount { get; }

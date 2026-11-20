@@ -86,9 +86,14 @@ The names are what `/health/composition` and the startup exception print:
 | `vector-store` (service) | The registered reader `IVectorStore` is still the `AuthorizedVectorStore` over the pinned generation. |
 | `retriever` (service, one per retriever) | Every `IRetriever` was built over the authorized store or wrapped in an `AuthorizingRetriever`. |
 
-The service check looks at the outermost type of each registration. A
-decorator that a host adds around an unwrapped hybrid or graph retriever
-hides it; register such retrievers with `AddSmartDocsAuthorizingRetriever`.
+The service check walks each registration's decorator chain. The decorators
+the composition builds (`RerankingMiddleware`, `RetrievalCache`, both
+`IDecoratingRetriever`) are followed through `Inner` to the retriever that
+queries an index, which must be a `DenseRetriever` or an
+`AuthorizingRetriever`. A reranker or cache around an unwrapped hybrid or
+graph retriever therefore fails startup, and the detail prints the chain
+(`RerankingMiddleware -> OwnIndexRetriever`). Register such retrievers with
+`AddSmartDocsAuthorizingRetriever`.
 
 ## Running each one
 
