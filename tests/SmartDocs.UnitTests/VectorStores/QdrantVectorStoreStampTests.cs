@@ -101,6 +101,69 @@ public sealed class QdrantVectorStoreStampTests
         Assert.Equal(row.Chunk.StorageKey, hit.Chunk.StorageKey);
     }
 
+    [Theory]
+    [InlineData("tenant_id")]
+    [InlineData("access_group")]
+    public async Task A_non_string_security_stamp_fails_closed_instead_of_reading_as_unrestricted(string key)
+    {
+        var fake = UpsertServer();
+        var store = new QdrantVectorStore(fake.Client, Collection, vectorSize: 4);
+        await store.UpsertAsync([Row("tenant-a", "sha-v1", accessGroup: "hr-managers")]);
+        var written = fake.Requests<UpsertPoints>("Points/Upsert").Single().Points.Single().Clone();
+        written.Payload[key] = 42L;
+        fake.On("Points/Query", _ => QueryAnswer(written));
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.SearchAsync(new float[] { 1, 0, 0, 0 }, topK: 1));
+    }
+
+    [Fact]
+    public async Task Integral_region_coordinates_round_trip()
+    {
+        var fake = UpsertServer();
+        var store = new QdrantVectorStore(fake.Client, Collection, vectorSize: 4);
+        await store.UpsertAsync([Row(null, null, locator: new EvidenceLocator(0, 29, PageNumber: 1, new RegionBox(10, 20, 300, 400), null))]);
+        var written = fake.Requests<UpsertPoints>("Points/Upsert").Single().Points.Single().Clone();
+        // A JSON payload keeps no int/float distinction: Qdrant can hand an integral number back as an integer.
+        var box = written.Payload["locator"].StructValue.Fields["region"].StructValue.Fields;
+        foreach (var field in box.Keys.ToList())
+        {
+            box[field] = new Value { IntegerValue = (long)box[field].DoubleValue };
+        }
+        fake.On("Points/Query", _ => QueryAnswer(written));
+
+        var hit = Assert.Single(await store.SearchAsync(new float[] { 1, 0, 0, 0 }, topK: 1));
+
+        Assert.Equal(new RegionBox(10, 20, 300, 400), hit.Chunk.Locator?.Region);
+    }
+
+    [Fact]
+    public async Task Provenance_round_trips_through_the_payload()
+    {
+        var fake = UpsertServer();
+        var store = new QdrantVectorStore(fake.Client, Collection, vectorSize: 4);
+        var row = Row("tenant-a", "sha-v1");
+        row = row with { Chunk = row.Chunk with { Provenance = "hmac-sha256:abc123" } };
+        await store.UpsertAsync([row]);
+        var written = fake.Requests<UpsertPoints>("Points/Upsert").Single().Points.Single();
+        fake.On("Points/Query", _ => QueryAnswer(written));
+
+        var hit = Assert.Single(await store.SearchAsync(new float[] { 1, 0, 0, 0 }, topK: 1));
+
+        Assert.Equal("hmac-sha256:abc123", written.Payload["provenance"].StringValue);
+        Assert.Equal("hmac-sha256:abc123", hit.Chunk.Provenance);
+    }
+
+    [Fact]
+    public async Task A_chunk_without_provenance_writes_no_provenance_key()
+    {
+        var fake = UpsertServer();
+        var store = new QdrantVectorStore(fake.Client, Collection, vectorSize: 4);
+
+        await store.UpsertAsync([Row(null, null)]);
+
+        Assert.False(fake.Requests<UpsertPoints>("Points/Upsert").Single().Points.Single().Payload.ContainsKey("provenance"));
+    }
+
     [Fact]
     public async Task A_legacy_payload_reads_back_unstamped()
     {

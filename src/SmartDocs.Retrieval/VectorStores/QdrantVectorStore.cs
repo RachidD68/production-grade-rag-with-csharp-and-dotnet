@@ -28,7 +28,10 @@ namespace SmartDocs.Retrieval.VectorStores;
 /// payload, so a search round-trip rebuilds a complete <see cref="DocumentChunk"/>
 /// without a separate document store. A stamp that is <see langword="null"/> is left
 /// out of the payload, so the compiled <c>m.AccessGroup == null</c> clause
-/// (<c>is_empty</c>) matches it.
+/// (<c>is_empty</c>) matches it. A stamp that is present but not a string fails
+/// closed on read (<see cref="InvalidDataException"/>) rather than reading as
+/// unstamped. The chunk's <see cref="DocumentChunk.Provenance"/> signature rides
+/// under <c>provenance</c> when it is set.
 /// </para>
 /// </remarks>
 public sealed class QdrantVectorStore : IVectorStore
@@ -231,6 +234,7 @@ public sealed class QdrantVectorStore : IVectorStore
         SetIfPresent(p.Payload, "access_group", m.AccessGroup);
         SetIfPresent(p.Payload, "document_version", m.DocumentVersion);
         SetIfPresent(p.Payload, "index_generation", m.IndexGeneration);
+        SetIfPresent(p.Payload, "provenance", e.Chunk.Provenance);
         if (e.Chunk.Locator is { } locator)
         {
             p.Payload["locator"] = LocatorValue(locator);
@@ -257,10 +261,10 @@ public sealed class QdrantVectorStore : IVectorStore
                 payload["last_modified"].StringValue, "yyyy-MM-dd", CultureInfo.InvariantCulture),
             Title: payload["title"].StringValue)
         {
-            TenantId = StringOrNull(payload, "tenant_id"),
-            AccessGroup = StringOrNull(payload, "access_group"),
-            DocumentVersion = StringOrNull(payload, "document_version"),
-            IndexGeneration = StringOrNull(payload, "index_generation"),
+            TenantId = StampOrNull(payload, "tenant_id"),
+            AccessGroup = StampOrNull(payload, "access_group"),
+            DocumentVersion = StampOrNull(payload, "document_version"),
+            IndexGeneration = StampOrNull(payload, "index_generation"),
         };
 
         return new DocumentChunk(
@@ -275,6 +279,9 @@ public sealed class QdrantVectorStore : IVectorStore
             Locator = payload.TryGetValue("locator", out var locator) && locator.KindCase == Value.KindOneofCase.StructValue
                 ? ReadLocator(locator.StructValue)
                 : null,
+            Provenance = payload.TryGetValue("provenance", out var provenance) && provenance.KindCase == Value.KindOneofCase.StringValue
+                ? provenance.StringValue
+                : null,
         };
     }
 
@@ -286,10 +293,36 @@ public sealed class QdrantVectorStore : IVectorStore
         }
     }
 
-    private static string? StringOrNull(Google.Protobuf.Collections.MapField<string, Value> payload, string key) =>
-        payload.TryGetValue(key, out var value) && value.KindCase == Value.KindOneofCase.StringValue
-            ? value.StringValue
-            : null;
+    /// <summary>
+    /// Reads a row stamp. A missing key or a JSON <c>null</c> is an unstamped row (the
+    /// compiled <c>is_empty</c> clause matches both). Any other non-string value is a
+    /// corrupt row and fails closed: read as <see langword="null"/>, a numeric
+    /// <c>access_group</c> would make the row public and a numeric <c>tenant_id</c>
+    /// would make it unstamped.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The stamp is present but is not a string.</exception>
+    private static string? StampOrNull(Google.Protobuf.Collections.MapField<string, Value> payload, string key)
+    {
+        if (!payload.TryGetValue(key, out var value))
+        {
+            return null;
+        }
+        return value.KindCase switch
+        {
+            Value.KindOneofCase.StringValue => value.StringValue,
+            Value.KindOneofCase.NullValue or Value.KindOneofCase.None => null,
+            _ => throw new InvalidDataException(
+                $"Qdrant payload key '{key}' of chunk '{(payload.TryGetValue("chunk_id", out var id) ? id.StringValue : "?")}' is a {value.KindCase}, not a string; the row is refused."),
+        };
+    }
+
+    /// <summary>A JSON number as a double, whether Qdrant hands it back as a double or as an integer.</summary>
+    private static double Number(Value value) => value.KindCase switch
+    {
+        Value.KindOneofCase.DoubleValue => value.DoubleValue,
+        Value.KindOneofCase.IntegerValue => value.IntegerValue,
+        _ => throw new InvalidDataException($"Qdrant payload value is a {value.KindCase}, not a number."),
+    };
 
     private static Value LocatorValue(EvidenceLocator locator)
     {
@@ -323,7 +356,7 @@ public sealed class QdrantVectorStore : IVectorStore
         if (f.TryGetValue("region", out var r) && r.KindCase == Value.KindOneofCase.StructValue)
         {
             var box = r.StructValue.Fields;
-            region = new RegionBox(box["x"].DoubleValue, box["y"].DoubleValue, box["width"].DoubleValue, box["height"].DoubleValue);
+            region = new RegionBox(Number(box["x"]), Number(box["y"]), Number(box["width"]), Number(box["height"]));
         }
         return new EvidenceLocator(
             (int)f["start_offset"].IntegerValue,
