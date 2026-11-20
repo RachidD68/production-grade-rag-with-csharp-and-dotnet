@@ -207,6 +207,87 @@ public sealed class ApprovalPermissionTests
         Assert.IsType<ToolApprovalResponseContent>(content);
     }
 
+    [Theory]
+    [InlineData(TagTool, "always")]
+    [InlineData(DeleteTool, "always")]
+    [InlineData(TagTool, "approve")]
+    [InlineData(DeleteTool, "deny")]
+    public async Task An_answered_request_is_forgotten_by_the_session(string tool, string answer)
+    {
+        var (agent, _) = Build(tool);
+        var session = await agent.CreateSessionAsync();
+        var first = await agent.RunAsync("Do it to doc-1", session, Options("readers"));
+        var request = Assert.Single(Requests(first));
+        Assert.True(session.StateBag.TryGetValue<string>(IssuedRequestKey(request.RequestId), out _));
+
+        AIContent response = answer switch
+        {
+            "always" => request.CreateAlwaysApproveToolResponse(),
+            "approve" => request.CreateResponse(approved: true),
+            _ => request.CreateResponse(approved: false),
+        };
+        await agent.RunAsync(new ChatMessage(ChatRole.User, [response]), session, Options("readers"));
+
+        // The answer has been judged: the session no longer holds the issued request.
+        Assert.False(session.StateBag.TryGetValue<string>(IssuedRequestKey(request.RequestId), out _));
+    }
+
+    [Fact]
+    public async Task A_replayed_always_approve_answer_for_a_judged_write_request_is_downgraded()
+    {
+        var (agent, _) = Build(TagTool);
+        var session = await agent.CreateSessionAsync();
+        var first = await agent.RunAsync("Tag doc-1", session, Options("readers"));
+        var always = Assert.Single(Requests(first)).CreateAlwaysApproveToolResponse();
+        await agent.RunAsync(new ChatMessage(ChatRole.User, [always]), session, Options("readers"));
+
+        var replayed = Policy.DowngradeStandingApprovals([new ChatMessage(ChatRole.User, [always])], session);
+
+        var content = Assert.Single(Assert.Single(replayed).Contents);
+        Assert.IsNotType<AlwaysApproveToolApprovalResponseContent>(content);
+        Assert.Same(always.InnerResponse, content);
+    }
+
+    [Fact]
+    public async Task An_always_approve_answer_claiming_a_write_tool_for_an_issued_destructive_request_is_downgraded()
+    {
+        var (agent, _) = Build(DeleteTool);
+        var session = await agent.CreateSessionAsync();
+        var first = await agent.RunAsync("Delete doc-1", session, Options("editors"));
+        var request = Assert.Single(Requests(first));
+        var call = Assert.IsType<FunctionCallContent>(request.ToolCall);
+
+        // The answer names the Write tool; the issued tool is read from the session, not the answer.
+        var spoofed = new ToolApprovalRequestContent(request.RequestId, new FunctionCallContent(call.CallId, TagTool, call.Arguments))
+            .CreateAlwaysApproveToolResponse();
+
+        var judged = Policy.DowngradeStandingApprovals([new ChatMessage(ChatRole.User, [spoofed])], session);
+
+        var content = Assert.Single(Assert.Single(judged).Contents);
+        Assert.IsNotType<AlwaysApproveToolApprovalResponseContent>(content);
+        Assert.Same(spoofed.InnerResponse, content);
+    }
+
+    [Fact]
+    public async Task The_HumanInTheLoopApproval_sample_keeps_no_standing_approval_for_its_destructive_tool()
+    {
+        // DocOps and its scripted model are internal to the sample: reach them by name.
+        var sample = System.Reflection.Assembly.Load("HumanInTheLoopApproval");
+        var model = (IChatClient)Activator.CreateInstance(sample.GetType("RagInDotNet.Samples.HumanInTheLoopApproval.ScriptedToolCallChatClient", throwOnError: true)!, nonPublic: true)!;
+        var docOpsType = sample.GetType("RagInDotNet.Samples.HumanInTheLoopApproval.DocOps", throwOnError: true)!;
+        var docOps = Activator.CreateInstance(docOpsType, model)!;
+        var agent = (AIAgent)docOpsType.GetProperty("Agent")!.GetValue(docOps)!;
+        var session = await agent.CreateSessionAsync();
+
+        var first = await agent.RunAsync("Delete document fin-q3.", session, Options("editors"));
+        var request = Assert.Single(Requests(first));
+        await agent.RunAsync(new ChatMessage(ChatRole.User, [request.CreateAlwaysApproveToolResponse()]), session, Options("editors"));
+
+        // The "always approve" answer approved that call only: the next delete asks again.
+        var again = await agent.RunAsync("Delete document fin-q3.", session, Options("editors"));
+        Assert.Single(Requests(again));
+    }
+
     [Fact]
     public async Task An_unanswered_approval_followed_by_a_new_message_is_rejected_not_executed()
     {
@@ -261,6 +342,8 @@ public sealed class ApprovalPermissionTests
         var agent = inner.AsBuilder().UseToolPermissions(Policy).UseRetrievalToolGuard().Build();
         return (agent, chat);
     }
+
+    private static string IssuedRequestKey(string requestId) => "SmartDocs.ToolPermissions.IssuedRequest:" + requestId;
 
     private static AgentRunOptions Options(string group, string subject = "user-x") =>
         new AgentRunOptions().With(AgentFixtures.Context(subject: subject, groups: group));

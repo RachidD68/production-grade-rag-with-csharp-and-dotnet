@@ -66,7 +66,9 @@ public sealed record ToolPermission(string ToolName, ToolRisk Risk, IReadOnlySet
 /// <see cref="ToolApprovalRequestContent"/> (request id and tool name) in the session's
 /// <see cref="AgentSession.StateBag"/>, and an "always approve" answer whose request id the
 /// session did not issue, or issued for a tool that is not <see cref="ToolRisk.Write"/>, is
-/// downgraded.
+/// downgraded. Once an answer for a request id has been judged, the pipeline forgets that
+/// request, so the session state does not grow with every approval and a replayed "always
+/// approve" answer for the same id is downgraded.
 /// </para>
 /// </remarks>
 public sealed class ToolPermissionPolicy
@@ -168,6 +170,33 @@ public sealed class ToolPermissionPolicy
         }
     }
 
+    /// <summary>
+    /// Removes from <paramref name="session"/>'s state every issued request that a
+    /// <see cref="ToolApprovalResponseContent"/> in <paramref name="messages"/> answers (approved,
+    /// denied or "always approve"), once <see cref="DowngradeStandingApprovals"/> has judged it.
+    /// A later answer for the same request id is then treated as one the session never issued.
+    /// </summary>
+    internal static void ForgetAnsweredRequests(IEnumerable<ChatMessage> messages, AgentSession? session)
+    {
+        if (session is null)
+        {
+            return;
+        }
+        foreach (var content in messages.SelectMany(m => m.Contents))
+        {
+            var answer = content switch
+            {
+                AlwaysApproveToolApprovalResponseContent always => always.InnerResponse,
+                ToolApprovalResponseContent response => response,
+                _ => null,
+            };
+            if (answer is not null)
+            {
+                session.StateBag.TryRemoveValue(IssuedRequestKey(answer.RequestId));
+            }
+        }
+    }
+
     private static string IssuedRequestKey(string requestId) => "SmartDocs.ToolPermissions.IssuedRequest:" + requestId;
 
     private bool MustDowngrade(AIContent content, AgentSession? session) =>
@@ -198,7 +227,7 @@ public static class ToolPermissionAgentBuilderExtensions
     /// approval requests the agent issues (<see cref="ToolPermissionPolicy.RecordIssuedRequests"/>)
     /// and downgrades "always approve" answers that do not answer an issued request for a
     /// <see cref="ToolRisk.Write"/> tool (<see cref="ToolPermissionPolicy.DowngradeStandingApprovals"/>),
-    /// then <c>UseToolApproval(policy.CreateApprovalOptions())</c>.
+    /// forgetting each request once its answer is judged, then <c>UseToolApproval(policy.CreateApprovalOptions())</c>.
     /// </summary>
     /// <param name="builder">The agent builder.</param>
     /// <param name="policy">The tool permission table.</param>
@@ -210,18 +239,27 @@ public static class ToolPermissionAgentBuilderExtensions
             .Use(
                 async (messages, session, options, agent, cancellationToken) =>
                 {
+                    var judged = Judge(policy, messages, session);
                     var response = await agent
-                        .RunAsync(policy.DowngradeStandingApprovals(messages, session), session, options, cancellationToken)
+                        .RunAsync(judged, session, options, cancellationToken)
                         .ConfigureAwait(false);
                     ToolPermissionPolicy.RecordIssuedRequests(response.Messages.SelectMany(m => m.Contents), session);
                     return response;
                 },
                 (messages, session, options, agent, cancellationToken) =>
                     RecordStreamingAsync(
-                        agent.RunStreamingAsync(policy.DowngradeStandingApprovals(messages, session), session, options, cancellationToken),
+                        agent.RunStreamingAsync(Judge(policy, messages, session), session, options, cancellationToken),
                         session,
                         cancellationToken))
             .UseToolApproval(policy.CreateApprovalOptions());
+    }
+
+    /// <summary>Downgrades the inbound answers, then forgets the requests they answer.</summary>
+    private static List<ChatMessage> Judge(ToolPermissionPolicy policy, IEnumerable<ChatMessage> messages, AgentSession? session)
+    {
+        List<ChatMessage> judged = [.. policy.DowngradeStandingApprovals(messages, session)];
+        ToolPermissionPolicy.ForgetAnsweredRequests(judged, session);
+        return judged;
     }
 
     private static async IAsyncEnumerable<AgentResponseUpdate> RecordStreamingAsync(
