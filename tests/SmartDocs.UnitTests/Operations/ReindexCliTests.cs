@@ -217,4 +217,39 @@ public sealed class ReindexCliTests
         Assert.Equal(["vacation"], markdownOnly);
         Assert.Contains("'pdf'", ex.Message, StringComparison.Ordinal);
     }
+
+    private static async IAsyncEnumerable<BackfillDocument> NewerThenOlder()
+    {
+        await Task.Yield();
+        yield return ReindexFixtures.Document("default", "doc-00", "Employees accrue twenty paid vacation days per fiscal year.", sequence: 2);
+        yield return ReindexFixtures.Document("default", "doc-00", "Employees accrue ten paid vacation days per fiscal year.", sequence: 1);
+        var good = ReindexFixtures.Document("default", "doc-01", "Remote work is allowed up to three days per week with approval.");
+        yield return good with { Chunks = [good.Chunks[0] with { DocumentId = "someone-else" }] };
+    }
+
+    [Theory]
+    [InlineData(false, 3)]
+    [InlineData(true, 0)]
+    public async Task A_build_that_rejects_or_refuses_a_stale_document_exits_3_unless_partial_is_allowed(bool allowPartial, int expectedExit)
+    {
+        var harness = new ReindexHarness();
+        var id = await DiscoverAsync(harness);
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        string[] args = allowPartial ? ["build", id, "--source", "mixed", "--allow-partial"] : ["build", id, "--source", "mixed"];
+
+        var exit = await ReindexCli.RunAsync(args, harness.Commands, output, error, _ => NewerThenOlder());
+
+        Assert.Equal(expectedExit, exit);
+        Assert.StartsWith($"built {id} into docs__{id}: 1 published, 0 unchanged, 1 rejected, 1 stale, 0 skipped (3 documents)\n", output.ToString().ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        if (allowPartial)
+        {
+            Assert.Empty(error.ToString());
+        }
+        else
+        {
+            Assert.Equal("error: 1 rejected and 1 stale document(s): the build is partial. Fix the source and run build again, or pass --allow-partial to accept it.\n",
+                error.ToString().ReplaceLineEndings("\n"));
+        }
+    }
 }

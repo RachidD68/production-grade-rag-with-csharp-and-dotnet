@@ -13,16 +13,22 @@ namespace SmartDocs.Operations.Generations;
 /// <remarks>
 /// Exit codes: <c>0</c> done; <c>1</c> refused (an invalid transition, a lost
 /// compare-and-swap, a failed validation, an unknown generation, retention not over);
-/// <c>2</c> usage error.
+/// <c>2</c> usage error; <c>3</c> partial build (a document was rejected or refused as
+/// stale), unless <c>build --allow-partial</c> accepts it.
 /// </remarks>
 public static class ReindexCli
 {
+    /// <summary>The exit code of a build that rejected a document or refused one as stale.</summary>
+    public const int PartialBuild = 3;
+
+    private static readonly string[] Flags = ["allow-partial"];
+
     /// <summary>The usage text printed on a usage error.</summary>
     public const string Usage = """
         usage: smartdocs-reindex <command> [options]
           discover --model <id> --dimensions <n> [--distance cosine|dot|euclid] [--chunker <id>]
                    [--parser <name>/<version>] [--format <index-format>] [--reason <text>]
-          build <generation-id> --source <path>
+          build <generation-id> --source <path> [--allow-partial]
           validate <generation-id>
           publish <generation-id>
           rollback [<generation-id>]
@@ -95,7 +101,7 @@ public static class ReindexCli
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(error);
 
-        if (!TryParse(args, out var command, out var positional, out var options))
+        if (!TryParse(args, out var command, out var positional, out var options, out var flags))
         {
             return await UsageAsync(error).ConfigureAwait(false);
         }
@@ -121,6 +127,12 @@ public static class ReindexCli
                     foreach (var problem in b.Problems)
                     {
                         await output.WriteLineAsync("  ! " + problem).ConfigureAwait(false);
+                    }
+                    if ((b.Rejected > 0 || b.Stale > 0) && !flags.Contains("allow-partial"))
+                    {
+                        await error.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
+                            $"error: {b.Rejected} rejected and {b.Stale} stale document(s): the build is partial. Fix the source and run build again, or pass --allow-partial to accept it.")).ConfigureAwait(false);
+                        return PartialBuild;
                     }
                     return 0;
 
@@ -218,18 +230,23 @@ public static class ReindexCli
     }
 
     private static bool TryParse(
-        IReadOnlyList<string> args, out string command, out List<string> positional, out Dictionary<string, string> options)
+        IReadOnlyList<string> args, out string command, out List<string> positional, out Dictionary<string, string> options, out HashSet<string> flags)
     {
         command = args.Count > 0 ? args[0] : string.Empty;
         positional = [];
         options = new Dictionary<string, string>(StringComparer.Ordinal);
+        flags = new HashSet<string>(StringComparer.Ordinal);
         if (command.Length == 0 || command.StartsWith('-'))
         {
             return false;
         }
         for (var i = 1; i < args.Count; i++)
         {
-            if (args[i].StartsWith("--", StringComparison.Ordinal))
+            if (args[i].StartsWith("--", StringComparison.Ordinal) && Flags.Contains(args[i][2..]))
+            {
+                flags.Add(args[i][2..]);
+            }
+            else if (args[i].StartsWith("--", StringComparison.Ordinal))
             {
                 if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal))
                 {

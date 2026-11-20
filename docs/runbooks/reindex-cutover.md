@@ -12,7 +12,7 @@ The tool is `tools/SmartDocs.Reindex` (assembly `smartdocs-reindex`). It is the 
 smartdocs-reindex <command> [options]   [--state <dir>] [--qdrant host:port] [--alias <name>] [--tenant <id>]
   discover --model <id> --dimensions <n> [--distance cosine|dot|euclid] [--chunker <id>]
            [--parser <name>/<version>] [--format <index-format>] [--reason <text>]
-  build <generation-id> --source <path>
+  build <generation-id> --source <path> [--allow-partial]
   validate <generation-id>
   publish <generation-id>
   rollback [<generation-id>]
@@ -30,7 +30,7 @@ smartdocs-reindex <command> [options]   [--state <dir>] [--qdrant host:port] [--
 
 `build`, `validate`, `publish`, `rollback` and `collect` need a vector backend. Without `--qdrant` the tool refuses them, because an in-memory index would not outlive the process. Only `discover`, `retire` and `status` run without one.
 
-Exit codes: `0` done; `1` refused (an invalid transition, a lost compare-and-swap, a failed validation, an unknown generation, retention not over); `2` usage error.
+Exit codes: `0` done; `1` refused (an invalid transition, a lost compare-and-swap, a failed validation, an unknown generation, retention not over); `2` usage error; `3` partial build (a document was rejected or refused as stale), unless `build --allow-partial` accepts it.
 
 With no arguments the tool runs every verb once, offline, over in-memory parts, and exits 0:
 
@@ -87,7 +87,7 @@ dotnet run --project tools/SmartDocs.Reindex -- build g-20261119-002 \
   --source ./data/hr-policies --state ./state --qdrant localhost:6334
 ```
 
-The result line counts the documents `published`, `unchanged`, `rejected`, `stale` and `skipped`, and each problem follows on its own `  ! ` line. A rejected document failed its document contract (Chapter 5): fix the source and run `build` again. The backfill is idempotent.
+The result line counts the documents `published`, `unchanged`, `rejected`, `stale` and `skipped`, and each problem follows on its own `  ! ` line. A rejected document failed its document contract (Chapter 5); a stale one is older than the revision the generation already holds. Either one makes `build` exit `3`: the generation is missing documents, so fix the source and run `build` again. The backfill is idempotent. Pass `--allow-partial` only when you accept a generation without those documents; `build` then exits `0`.
 
 ### 3. Validate it
 
