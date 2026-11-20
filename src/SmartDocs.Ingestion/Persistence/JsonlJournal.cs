@@ -384,9 +384,9 @@ public sealed class JsonlJournal<TOp> : IDisposable
                 return JsonSerializer.Deserialize(file, type)
                     ?? throw new InvalidDataException($"Snapshot '{path}' is empty.");
             }
-            catch (FileNotFoundException)
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
             {
-                return null;
+                return null;   // no snapshot yet, or no folder yet (a reader never creates one)
             }
             catch (IOException) when (attempt < MaxReadAttempts)
             {
@@ -405,9 +405,9 @@ public sealed class JsonlJournal<TOp> : IDisposable
             file.CopyTo(copy);
             bytes = copy.ToArray();
         }
-        catch (FileNotFoundException)
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            return [];
+            return [];   // no journal yet, or no folder yet (a reader never creates one)
         }
         return ParseLines(bytes, type, path, strict: false).Lines;
     }

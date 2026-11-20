@@ -58,4 +58,30 @@ public sealed class FileIndexGenerationRegistryReaderTests
         await Assert.ThrowsAsync<NotSupportedException>(
             () => reader.TransitionAsync("g-1", IndexGenerationState.Preparing, 0, "no"));
     }
+
+    [Fact]
+    public async Task Opening_a_missing_folder_creates_nothing_and_reads_empty()
+    {
+        using var folder = new TempFolder();
+        var missing = Path.Combine(folder.Path, "not-yet", "generations");
+
+        // A read-only host must not write: the folder appears only when the writer runs.
+        var reader = FileIndexGenerationRegistryReader.Open(missing);
+        Assert.False(Directory.Exists(missing));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(missing)));
+
+        Assert.Null(await reader.GetAsync("g-1"));
+        var all = new List<IndexGeneration>();
+        await foreach (var g in reader.ListAsync())
+        {
+            all.Add(g);
+        }
+        Assert.Empty(all);
+        Assert.False(Directory.Exists(missing));
+
+        // Once the writer creates the folder, the same reader follows it.
+        await using var writer = await FileIndexGenerationRegistry.OpenWriterAsync(missing);
+        var created = await writer.CreateAsync(GenerationFixtures.Spec);
+        Assert.Equal(created.Id, (await reader.GetAsync(created.Id))?.Id);
+    }
 }

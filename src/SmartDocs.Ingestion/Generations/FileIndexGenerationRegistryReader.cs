@@ -49,15 +49,15 @@ public sealed class FileIndexGenerationRegistryReader : IIndexGenerationRegistry
     public RegistryDurability Durability => RegistryDurability.Durable;
 
     /// <summary>
-    /// Open a reader over <paramref name="directory"/>. The folder may be empty (no writer has
-    /// run yet); the reader then sees no generation until one does.
+    /// Open a reader over <paramref name="directory"/>. The folder may be empty or missing (no
+    /// writer has run yet); the reader then sees no generation until one does. Opening never
+    /// creates the folder or any file, so a read-only host can open it.
     /// </summary>
     /// <param name="directory">The registry folder the reindex job writes.</param>
     public static FileIndexGenerationRegistryReader Open(string directory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         var full = Path.GetFullPath(directory);
-        System.IO.Directory.CreateDirectory(full);
         var reader = new FileIndexGenerationRegistryReader(full);
         lock (reader._lock)
         {
