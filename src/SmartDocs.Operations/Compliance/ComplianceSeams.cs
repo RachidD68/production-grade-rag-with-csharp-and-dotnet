@@ -46,11 +46,13 @@ public sealed class InMemoryAuditRecordStore : IAuditRecordStore
     /// <see cref="AuditEntry.SubjectId"/> (the GDPR data subject) or
     /// <see cref="AuditEntry.UserId"/> (the authenticated principal, who is the data
     /// subject of their own questions) is that id. Query, response and citation claim
-    /// text become <see cref="RedactedText"/>, both ids are cleared, and the query,
-    /// response and prompt hashes are dropped (a hash of a short query can be guessed
-    /// back). Timestamps, tenant, retrieved chunk ids, the evidence identity
-    /// (<see cref="AuditEntry.RetrievedEvidence"/>: ids, versions and chunk-text hashes),
-    /// citation targets and scores stay as the minimal record of system behaviour.
+    /// text become <see cref="RedactedText"/>, citation titles are blanked, the section
+    /// path of every <see cref="AuditEntry.RetrievedEvidence"/> locator is dropped (a
+    /// document title or a section heading can name the subject), both ids are cleared,
+    /// and the query, response and prompt hashes are dropped (a hash of a short query can
+    /// be guessed back). Timestamps, tenant, retrieved chunk ids, the evidence identity
+    /// (ids, versions, chunk-text hashes and offsets), citation targets and scores stay
+    /// as the minimal record of system behaviour.
     /// Returns the number of rows redacted; a second call returns 0.
     /// </summary>
     public int RedactSubject(string subjectId)
@@ -67,7 +69,11 @@ public sealed class InMemoryAuditRecordStore : IAuditRecordStore
             {
                 Query = RedactedText,
                 Response = RedactedText,
-                Citations = [.. entry.Citations.Select(c => c with { ClaimText = RedactedText })],
+                // A title or a section heading can name the subject: both go, the pin stays.
+                Citations = [.. entry.Citations.Select(c => c with { ClaimText = RedactedText, Title = string.Empty })],
+                RetrievedEvidence = entry.RetrievedEvidence is { } evidence
+                    ? [.. evidence.Select(e => e with { Locator = e.Locator with { SectionPath = null } })]
+                    : null,
                 UserId = null,
                 SubjectId = null,
                 QuerySha256 = null,

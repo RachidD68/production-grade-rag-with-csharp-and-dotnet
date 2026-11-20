@@ -363,6 +363,34 @@ public sealed class GdprErasurePipelineTests
     }
 
     [Fact]
+    public async Task Audit_redaction_blanks_citation_titles_and_evidence_section_paths()
+    {
+        // A document title or a section heading can name the subject ("Alice Martin - medical leave").
+        var audit = new InMemoryAuditRecordStore();
+        var chunk = Chunk("usr-alice", "usr-alice#0", "Alice requested a standing desk.") with
+        {
+            Locator = new EvidenceLocator(0, 32, PageNumber: 3, SectionPath: "Employees > Alice Martin > Requests"),
+        };
+        var evidence = chunk.ToEvidence();
+        var citation = new Citation("Alice gets a standing desk.", 1, chunk.ChunkId, chunk.DocumentId, "Alice Martin - workplace requests",
+            CitationStatus.Supported, evidence.ContentSha256, 0, 32, chunk.Metadata.DocumentVersion) { TenantId = chunk.Metadata.TenantId };
+        audit.Put("q-9", new AuditEntry(Received, "What did I request?", [chunk.ChunkId], "A standing desk.", [citation], 0.9, "usr-alice",
+            QueryId: "q-9", RetrievedEvidence: [evidence]));
+        var store = new AuditLogRedactionStore(audit);
+
+        Assert.Equal(1, await store.EraseAsync("usr-alice"));
+
+        var redacted = (await audit.GetAsync("q-9"))!;
+        var kept = Assert.Single(redacted.Citations);
+        Assert.Equal(string.Empty, kept.Title);
+        Assert.Equal(citation.ChunkId, kept.ChunkId);           // the target stays
+        Assert.Equal(citation.ContentSha256, kept.ContentSha256);
+        var pin = Assert.Single(redacted.RetrievedEvidence!);
+        Assert.Null(pin.Locator.SectionPath);
+        Assert.Equal(evidence with { Locator = evidence.Locator with { SectionPath = null } }, pin);
+    }
+
+    [Fact]
     public async Task Erasure_audit_entry_holds_no_erased_content_or_store_keys()
     {
         var store = new InMemoryVectorStore();

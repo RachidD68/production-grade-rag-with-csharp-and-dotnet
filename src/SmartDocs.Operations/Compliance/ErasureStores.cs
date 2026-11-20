@@ -298,9 +298,10 @@ public sealed class VectorStoreErasureStore : IErasureStore
 /// Redacts the subject's rows in the audit log instead of deleting them: a row is
 /// the subject's when its data subject (<c>AuditEntry.SubjectId</c>) or its
 /// principal (<c>AuditEntry.UserId</c>) is the subject. The query, response and
-/// claim text are replaced, both ids and the text hashes are cleared, while the
-/// timestamp, retrieved chunk ids, the evidence identity (ids, versions and
-/// chunk-text hashes, left unredacted), citation targets and faithfulness score
+/// claim text are replaced, citation titles and evidence section paths are blanked,
+/// both ids and the text hashes are cleared, while the timestamp, retrieved chunk
+/// ids, the evidence identity (ids, versions, chunk-text hashes and offsets, left
+/// unredacted), citation targets and faithfulness score
 /// stay as the minimal record of system behaviour. Whether a given audit row must
 /// be kept, redacted or deleted is a legal decision (retention duties, GDPR
 /// Article 17(3) exceptions); this is the engineering default.
