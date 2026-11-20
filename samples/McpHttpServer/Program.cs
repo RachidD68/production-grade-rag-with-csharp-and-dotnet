@@ -53,7 +53,7 @@ await using (var writer = await FileDocumentRegistry.OpenWriterAsync(registryDir
     builder.Services.AddSmartDocsOfflinePipeline(writer);
 }
 var registry = await FileDocumentRegistryReader.OpenAsync(registryDirectory).ConfigureAwait(false);
-builder.Services.AddSingleton(_ => registry); // created by a factory, so the host disposes it
+builder.Services.AddSingleton(registry);
 
 // Entitlements: from the token by default (revocation SLA = token lifetime), or from a
 // server-side file that is re-read on change (SLA = file reload + the guard's TTL).
@@ -64,6 +64,10 @@ IEntitlementSource entitlements = builder.Configuration["Mcp:EntitlementsFile"] 
     ? FileEntitlementSource.Open(file)
     : new ClaimsEntitlementSource(() => httpContext.HttpContext?.User, claims);
 builder.Services.AddSmartDocsDisclosureGuards(entitlements, registry);
+
+// The host owns what it opened at start-up: on shutdown it closes the registry reader,
+// disposes a file entitlement source and deletes the registry directory it created.
+builder.Services.AddHostedService(_ => new StartupResources(registry, entitlements as IDisposable, registryDirectory));
 
 // One retrieval scope per tool call, from the authenticated principal.
 builder.Services.AddSingleton<IRetrievalScopeFactory>(sp =>
@@ -98,6 +102,43 @@ app.UseAuthorization();
 app.MapMcp("/mcp").RequireAuthorization();
 
 await app.RunAsync().ConfigureAwait(false);
+
+/// <summary>
+/// The resources the host opened before it was built. Stopping the host releases them:
+/// the registry reader is closed, the entitlement source disposed (a
+/// <see cref="FileEntitlementSource"/> holds a file watcher), and the per-start registry
+/// directory deleted, so no GUID folder is left under the registry root.
+/// </summary>
+/// <remarks>
+/// The release runs in <see cref="StoppedAsync"/>, after every hosted service (the web
+/// server and the MCP transport among them) has stopped, so no call is still reading.
+/// </remarks>
+internal sealed class StartupResources(FileDocumentRegistryReader registry, IDisposable? entitlements, string registryDirectory) : IHostedLifecycleService
+{
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public async Task StoppedAsync(CancellationToken cancellationToken)
+    {
+        await registry.DisposeAsync().ConfigureAwait(false);
+        entitlements?.Dispose();
+        try
+        {
+            Directory.Delete(registryDirectory, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best effort: a file still held open elsewhere leaves the folder for the OS temp cleanup.
+        }
+    }
+}
 
 /// <summary>
 /// Exposed so the integration smoke test can host this server in-process with
