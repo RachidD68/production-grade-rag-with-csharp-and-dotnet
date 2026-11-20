@@ -23,6 +23,14 @@ namespace SmartDocs.Core.Documents;
 /// and an unstamped row behaves exactly as before. They live here, not on the chunk,
 /// because only <see cref="DocumentMetadata"/> members can be pre-filtered by the
 /// Qdrant, Azure AI Search and pgvector filter compilers.
+/// <para>
+/// A blank stamp (empty or whitespace) is stored as <see langword="null"/>. Store payloads
+/// can carry <c>tenant_id: ""</c> (an unset Qdrant payload field, an empty Azure AI Search or
+/// Postgres column), and <see cref="StorageKey"/> refuses a blank tenant or version, so
+/// <see cref="DocumentChunk.StorageKey"/> would otherwise throw on every read of such a row.
+/// A blank stamp therefore reads exactly like a missing one: an unstamped row, which a
+/// <c>RetrievalContext</c> denies as unknown ownership.
+/// </para>
 /// </remarks>
 public sealed record DocumentMetadata(
     string Id,
@@ -40,20 +48,23 @@ public sealed record DocumentMetadata(
     /// The owning tenant. <see langword="null"/> means unknown ownership, which is
     /// denied under a <c>RetrievalContext</c>.
     /// </summary>
-    public string? TenantId { get; init; }
+    public string? TenantId { get; init => field = NullIfBlank(value); }
 
     /// <summary>
     /// The single ACL grant a caller needs to see the row. <see langword="null"/>
     /// means every member of the tenant (within their clearance).
     /// </summary>
-    public string? AccessGroup { get; init; }
+    public string? AccessGroup { get; init => field = NullIfBlank(value); }
 
     /// <summary>The <see cref="DocumentRevision.Version"/> of the indexed revision.</summary>
-    public string? DocumentVersion { get; init; }
+    public string? DocumentVersion { get; init => field = NullIfBlank(value); }
 
     /// <summary>
     /// The index generation the row was written into. An evidence and audit stamp:
     /// readers are pinned to a generation's physical index, so it is never filtered on.
     /// </summary>
-    public string? IndexGeneration { get; init; }
+    public string? IndexGeneration { get; init => field = NullIfBlank(value); }
+
+    // A blank stamp would make StorageKey throw and would digest like a missing one.
+    private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 }

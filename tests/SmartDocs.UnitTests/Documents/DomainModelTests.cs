@@ -57,6 +57,31 @@ public sealed class DomainModelTests
     }
 
     [Fact]
+    public void A_blank_tenant_stamp_reads_as_unstamped_instead_of_throwing()
+    {
+        // A store payload with tenant_id "" (Qdrant, Azure AI Search, Postgres columns).
+        var meta = SampleMeta() with { TenantId = "", DocumentVersion = "  " };
+        var chunk = new DocumentChunk("hr-001#0", meta.Id, 0, "text", 0, 4, meta);
+
+        var key = chunk.StorageKey;
+
+        Assert.False(key.IsStamped);
+        Assert.Equal(StorageKey.Unstamped("hr-001#0"), key);
+        Assert.Null(meta.TenantId);
+        Assert.Null(meta.DocumentVersion);
+    }
+
+    [Fact]
+    public void Blank_access_group_and_index_generation_normalize_to_null()
+    {
+        var meta = SampleMeta() with { AccessGroup = " ", IndexGeneration = "" };
+
+        Assert.Null(meta.AccessGroup);
+        Assert.Null(meta.IndexGeneration);
+        Assert.Equal("tenant-a", (SampleMeta() with { TenantId = "tenant-a" }).TenantId);
+    }
+
+    [Fact]
     public void EmbeddedChunk_preserves_chunk_and_records_model_name()
     {
         var meta = SampleMeta();
