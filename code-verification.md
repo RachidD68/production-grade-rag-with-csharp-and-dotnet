@@ -106,9 +106,10 @@ are intentionally outside the 25-attack count. Verified by filtered run:
 
 Trust-by-design / compliance companion code (Option A): eight runnable
 `SmartDocs.Operations.Compliance/*` classes plus an `ErasureReceipt`, composed
-from the lower layers — the Ch 23 provenance signer + alert sink (Security), the
-Ch 24 audit-entry + citation shapes (Generation), the Ch 22 GDPR deletion
-pipeline (Operations), and the Ch 20 faithfulness judge (Evaluation). The
+from the lower layers — the Ch 26 provenance signer + alert sink (Security), the
+Ch 27 audit-entry + citation shapes (Generation), the Ch 25 GDPR deletion
+pipeline (Operations), and the Ch 23 faithfulness judge (Evaluation); chapter
+numbers are the second edition's (`Book/_shared/chapters.json`). The
 `TrustByDesign` sample was rewired to consume the real `src/` types instead
 of its old self-contained local definitions.
 

@@ -128,7 +128,7 @@ dotnet run --project tools/generate-dataset -- --small --output data
 | Vectors | the seeded demo corpus, in memory | Qdrant | Azure AI Search or Qdrant |
 | Document and generation registries | in memory, reseeded on start | durable file journals written by the reindex job | the same, on the App Service shared mount |
 | Callers | none: one fixed demo subject (tenant `contoso-demo`) | JWT bearer; entitlements from a revocable `entitlements.json` | Entra ID JWT; entitlements from the token's claims |
-| Revocation SLA | ≤ 30 s (entitlement cache TTL) | ≤ 2 s file reload + 30 s TTL | the token lifetime |
+| Revocation SLA | ≤ 30 s (entitlement cache TTL) | ≤ 2 s file reload + 30 s TTL | token lifetime + 30 s entitlement cache TTL |
 | Cache | in process | in process | Redis |
 
 The settings each profile needs, how to run it, and the startup checks are in [`docs/compositions.md`](docs/compositions.md). Where SmartDocs decides what a caller may see is in [`docs/authorization.md`](docs/authorization.md).

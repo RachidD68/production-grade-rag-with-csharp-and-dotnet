@@ -206,24 +206,74 @@ the book must describe the code, not the design.
 
 ## Open gaps
 
-These are known and are not fixed by this record:
+These are known and are not fixed by this record. Each one fails closed: the
+worst case is repeated work, a refusal or a row reported as gone, never a
+disclosure.
 
-- Cross-process cache invalidation (the reindex job publishes in its own
-  process), `QueryCache` outside `CachedDependencyTracker`, and
-  `IngestEventConsumer` passing only the document id.
-- SSE `citations` and `done` events carry no request id or generation.
-- `CompositionStartupCheck` sees only the outermost retriever type.
-- `CitationReauthorizer` matches by `StorageKey` only; a subject spanning
-  tenants is unsupported.
-- `ComplianceDashboard` audit replay exposes the full `EvidenceLocator` of a
-  withheld answer; redaction leaves `Citation.Title` and
-  `Locator.SectionPath`.
-- The AzureReference audience default does not match the `aud` of v2.0
-  tokens (compositions.md gives the workaround).
-- `Ch24_TrustByDesign` erases agent sessions with a local
-  `AgentSessionErasureStore` (design Q7) rather than a shared keyed store.
-- Two metric tests (`DisclosureGuardTests` and `McpBoundaryTests`) share a
-  process-wide `MeterListener` and can interfere when run in parallel.
+- **`QueryCache` is process-local, and no host composes it.** Its entries and
+  its `CachedDependencyTracker` live in one process, so a publication observed
+  in another instance does not evict them (`QueryCache`, remarks). The API
+  caches through `ResponseCache` instead.
+- **Cross-process cache invalidation (w4-6a).** The reindex job publishes in
+  its own process, so a publication there does not evict the API's
+  in-process caches. Safe because the generation is part of every cache
+  partition key (a publish makes the previous generation's entries
+  unreachable) and every hit is reauthorized under the caller's current
+  entitlements.
+- **The registry does not advance the erasure watermark (w2-10a, w3-25b).**
+  `IIndexGenerationRegistry` moves `ErasureWatermark` only with a state
+  transition, so a later publish or rollback of an erased generation
+  re-applies the same tombstones. An erasure is only re-applied, never lost.
+- **An alternative log sequence on `DocumentRevision` (w3-25c)** is still for
+  the author to choose. Until then, the erasure log's sequence and the
+  generation watermark are the only ordering, as ADR-0021 section 5 describes.
+- **Rollback against collect (w2-13).** A rollback and a collect of the same
+  retired generation are not fenced against each other. In the narrow window
+  where the pointer names a generation whose index is being dropped, readers
+  fail closed: `IGenerationIndexProvisioner.Open` or the first query fails,
+  and nothing is served from a half-dropped index.
+- **`IChunkLookup` does not know `StorageKey` (w3-8b).** `CitationAuditor`
+  looks chunks up by id only, so another tenant's row under the cited id is
+  traced as gone (a false `ChangedSinceAnswer` when the caller's own row
+  still exists). Nothing is disclosed: the row is reported gone, and the
+  tenant-mismatch disclosure itself is closed (w3-8a).
+- **The erasure probe pages without a cursor.** `IVectorStore` has no cursor
+  or offset, so `GenerationAwareErasureStore` probes a page at a time by
+  filter. Rows of whole-document targets always make progress, because each
+  pass deletes what it found. A partial-erasure document whose unlisted rows
+  fill a full probe page can still hide later unlisted rows, and
+  `CountRemainingAsync` probes one page per leg, so its "verified" covers what
+  one page shows.
+- **`IndexGenerationSpec` does not record the Qdrant hybrid layout**, and the
+  reindex job (`tools/SmartDocs.Reindex`, through `ReindexBackend.Select`)
+  provisions single-vector Qdrant collections. A hybrid retriever over such a
+  collection fails loudly on the missing named vectors; it does not degrade
+  silently to dense-only results.
+- **`samples/TrustByDesign` erases agent sessions with a local
+  `AgentSessionErasureStore`** (design Q7) rather than a shared keyed store.
+
+Closed since this record was first written, checked against the code:
+
+- SSE `citations` and `done` events carry `RequestId` and `IndexGeneration`
+  (`src/SmartDocs.Api/Program.cs`, `StreamCitations` and `StreamDone`).
+- `CompositionStartupCheck` follows `IDecoratingRetriever.Inner` through the
+  decorators it composes (`RerankingMiddleware`, `RetrievalCache`) to the
+  retriever underneath.
+- `CitationReauthorizer` keys on the full `StorageKey` (tenant, chunk,
+  version). A `RetrievalContext` has one tenant, so a citation stamped with
+  another tenant finds no permitted row and is withheld; a subject working
+  in several tenants replays each answer under that answer's tenant.
+- `ComplianceDashboard` audit replay conceals the document id and the
+  section path of a source the reviewer may not see, and redaction blanks
+  citation titles and drops the section path of every retrieved-evidence
+  locator.
+- The AzureReference audience: `SmartDocs:Authentication:ValidAudiences`
+  accepts the client id that v2.0 tokens carry as `aud`.
+- `IngestEventConsumer` passes the tenant with the document id; the
+  document-only overload is `[Obsolete]`.
+- `DisclosureGuardTests` and `McpBoundaryTests` run in one non-parallel
+  collection (`AuthorizationMeterGroup`), so their meter listeners no longer
+  interfere.
 
 ## Threat notes
 

@@ -106,29 +106,34 @@ table in [compositions.md](compositions.md#revocation-sla); the
 
 ## Known gaps
 
-Recorded so the book does not promise more than the code does:
+Recorded so the book does not promise more than the code does. Each one
+fails closed; ADR-0020 ("Open gaps") keeps the full list.
 
 - **Cross-process invalidation.** Publishing a document version evicts the
   cached answers that cited the old one through `CacheInvalidator` and
   `CachedDependencyTracker`, but only in the process that published. In
   LocalReference and AzureReference the reindex job publishes in its own
-  process, so the API's in-process caches are not evicted; they rely on the
-  generation in the partition key and on reauthorization at the hit.
-  `IngestEventConsumer` passes only the document id. `QueryCache` is not
-  tracked by `CachedDependencyTracker`, and the API does not compose it.
-- **Citation replay matches by `StorageKey` only.** `CitationReauthorizer`
-  supports a subject in one tenant; a subject whose history spans several
-  tenants is not supported.
-- **Audit replay shows too much.** `ComplianceDashboard`'s
-  `AuditReplay.AnsweredFrom` exposes the full `EvidenceLocator` (including
-  `SectionPath`) even when the answer is withheld, and redaction leaves
-  `Citation.Title` and `Locator.SectionPath`.
-- **The startup check sees the outermost type.** `CompositionStartupCheck`
-  refuses an unwrapped hybrid, graph or self-query retriever, but a decorator
-  that a host adds around one hides it. Register such retrievers with
-  `AddSmartDocsAuthorizingRetriever`.
-- **SSE events.** `/api/ask/stream` sends its `citations` and `done` events
-  without the request id or the index generation that `RagResponse` carries.
-- **AzureReference revocation is the token lifetime.** The claims source has
-  no server-side revocation; an Entra group lookup with a cache is the
-  exercise Chapter 13 gives.
+  process, so the API's in-process caches are not evicted. They stay safe
+  because the generation is in every cache partition key and every hit is
+  reauthorized under the caller's current entitlements.
+- **`QueryCache` is process-local, and no host composes it.** The API caches
+  through `ResponseCache`; a `QueryCache` in another instance is not evicted
+  by a publication observed here.
+- **The citation auditor looks chunks up by id.** `IChunkLookup` does not
+  know `StorageKey`, so another tenant's row under a cited id is traced as
+  gone: the row is reported gone and nothing is disclosed. The
+  tenant-mismatch disclosure itself is closed.
+- **AzureReference revocation is the token lifetime plus the entitlement
+  cache TTL.** The claims source has no server-side revocation, and the guard
+  caches entitlements by subject, so a new token with fewer claims takes
+  effect once the cached entitlements expire (30 s by default). An Entra
+  group lookup with a cache is the exercise Chapter 13 gives.
+
+Closed, checked against the code: SSE `citations` and `done` events carry
+`RequestId` and `IndexGeneration`; `CompositionStartupCheck` follows
+`IDecoratingRetriever.Inner` through `RerankingMiddleware` and
+`RetrievalCache`; `CitationReauthorizer` keys on the full `StorageKey`
+(tenant, chunk, version), so a citation from another tenant is withheld;
+audit replay conceals the document id and section path of a source the
+reviewer may not see; `IngestEventConsumer` passes the tenant with the
+document id.

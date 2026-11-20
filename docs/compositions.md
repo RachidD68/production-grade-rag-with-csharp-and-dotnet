@@ -148,7 +148,7 @@ export SmartDocs__Llm__Provider=Ollama
 export SmartDocs__Retrieval__Backend=qdrant
 export SmartDocs__Retrieval__Qdrant__Host=localhost
 export SmartDocs__Retrieval__Qdrant__Collection=smartdocs
-export SmartDocs__Registry__Directory=./.smartdocs-reindex/documents
+export SmartDocs__Registry__Directory=./.smartdocs-reindex/registry
 export SmartDocs__Generations__Directory=./.smartdocs-reindex/generations
 export SmartDocs__Generations__Pointer=qdrant-alias
 export SmartDocs__Authorization__EntitlementsFile=./entitlements.json
@@ -165,14 +165,20 @@ export SmartDocs__Authentication__Issuer=smartdocs-local
 
 Three things must line up with the reindex job (`tools/SmartDocs.Reindex`):
 
-- the job writes `{state}/documents`, `{state}/generations` and
-  `{state}/erasures` (`--state`, default `./.smartdocs-reindex`); the API
-  reads the first two;
-- with `--qdrant` the job publishes by moving the Qdrant alias (`--alias`,
-  default `smartdocs`), so the API needs `Pointer = qdrant-alias` and an alias
-  equal to the job's (`SmartDocs:Generations:Alias`, or the Qdrant collection
-  name when that is unset). The `file` pointer default is only useful for a
-  pointer some other writer moves;
+- the job writes `{state}/registry`, `{state}/generations` and
+  `{state}/erasures` (`--state`, default `./.smartdocs-reindex`;
+  `ReindexStateLayout`); the API reads the first two, so
+  `SmartDocs:Registry:Directory` names `{state}/registry` and
+  `SmartDocs:Generations:Directory` names `{state}/generations`;
+- the job writes the index the API reads: here `--qdrant host:port` (a
+  collection `{alias}__{id}` per generation; `--azure-search
+  https://<service>.search.windows.net` is the AzureReference backend). By
+  default it publishes by moving the Qdrant alias (`--alias`, default
+  `smartdocs`), so the API needs `Pointer = qdrant-alias` and an alias equal
+  to the job's (`SmartDocs:Generations:Alias`, or the Qdrant collection name
+  when that is unset), as in the settings above. With `--pointer file` the job moves the
+  `file` pointer in `{state}/generations` instead, which the LocalReference
+  `file` default reads; pick one pointer and use it on both sides;
 - tokens must carry `tid` and `sub` claims (inbound claim mapping is off).
   With a signing key, `SmartDocs:Authentication:Issuer` is required and every
   token's `iss` must equal it. The key is accepted in Staging as well as
@@ -204,7 +210,10 @@ issuer (the default `apiAuthority` is the v2.0 endpoint, whose issuer is
 `readEnvironmentVariable('SMARTDOCS_API_CLIENT_ID')` and no default, and the
 Provision step of `deploy-prod.yml` sets that variable from the repository
 variable of the same name and stops when it is empty. A missing value fails
-the deployment instead of shipping an API that refuses every caller. Clients
+the deployment instead of shipping an API that refuses every caller.
+`dev.bicepparam` reads the same variable with an empty default
+(`readEnvironmentVariable('SMARTDOCS_API_CLIENT_ID', '')`), so a dev
+deployment without it still runs and rejects every Entra token. Clients
 request `api://<client-id>/.default`.
 
 **One writer.** The document and generation registries are written by one
@@ -233,5 +242,7 @@ tool's `ReindexStateLayout` folders (`{state}/registry`,
   caches: invalidation is in process only (`CachedDependencyTracker`). The
   generation in the cache partition and reauthorization at every hit keep
   this safe; see [authorization.md](authorization.md#known-gaps).
-- `FileIndexGenerationRegistryReader` creates its directory when it opens
-  it, so the read-only host needs write access to the parent folder.
+- The registry readers (`FileDocumentRegistryReader`,
+  `FileIndexGenerationRegistryReader`) never create their folders: a missing
+  folder reads as an empty registry until the job writes one, and the
+  read-only host needs no write access.

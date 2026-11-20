@@ -30,3 +30,10 @@ param storageSku = 'Standard_LRS'
 
 // Key Vault stays publicly reachable in dev to keep the loop fast.
 param keyVaultPrivateEndpoint = false
+
+// Entra application (client) id of the API: v2.0 access tokens carry it as `aud`
+// (ValidAudiences__1). Read from the environment like staging and prod, but with an
+// empty default so a dev deployment still runs without it. Left empty, the dev API
+// rejects every Entra token (v2.0 tokens fail the audience, v1.0 tokens the issuer):
+// export SMARTDOCS_API_CLIENT_ID before deploying dev to call it with real tokens.
+param apiClientId = readEnvironmentVariable('SMARTDOCS_API_CLIENT_ID', '')

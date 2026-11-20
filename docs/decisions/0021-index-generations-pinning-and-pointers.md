@@ -139,6 +139,16 @@ erased document, with a sequence number. Each generation carries an
   deletes the subject's rows of every revision through the provisioner, and
   tombstones the documents in the document registry. The receipt lists the
   rows erased per generation (`GenerationErasureCount`).
+- A `Failed` generation whose physical index does not exist (its preparation
+  failed before the index was created, or it was dropped) holds no rows: the
+  erasure skips it, still tombstones its registry records, and its receipt
+  line carries `indexAbsent: true` (`GenerationErasureCount.IndexAbsent`,
+  omitted from the JSON when false). The primary check is
+  `IGenerationIndexProvisioner.ExistsAsync`. Where a provisioner opens a
+  handle without a service call, the absence is also recognized on the first
+  probe: the in-memory `Open` throws `InvalidOperationException`, Qdrant
+  answers gRPC `NotFound` and Azure AI Search answers HTTP 404. Any other
+  failure, and a missing index in any other state, fails the erasure.
 
 ### 6. One writer
 
@@ -151,52 +161,69 @@ line, `ReindexSources.FromDirectory` for `build --source`, and
 the Ch23 retrieval metrics; a build is a generation backfill
 (`GenerationBackfillOptions`, `BackfillDocument`, `GenerationBackfillReport` in
 `SmartDocs.Operations`). It takes the
-single-writer lock of each journal under `--state`:
-`{state}/documents`, `{state}/generations` and `{state}/erasures`. The API
-and the MCP hosts read the first two lock-free (`FileDocumentRegistryReader`,
-`FileIndexGenerationRegistryReader`), so `SmartDocs:Registry:Directory` must
-name `{state}/documents` and `SmartDocs:Generations:Directory` must name
-`{state}/generations`. On Azure the writer and the readers share the App
-Service `/home` mount. A Cosmos DB or Table storage registry for more than
+single-writer lock of each journal under `--state`, laid out by
+`ReindexStateLayout`: `{state}/registry` (the document registry),
+`{state}/generations` (the generation registry and the `file` pointer) and
+`{state}/erasures`. The API and the MCP hosts read the first two lock-free
+(`FileDocumentRegistryReader`, `FileIndexGenerationRegistryReader`), so
+`SmartDocs:Registry:Directory` must name `{state}/registry` and
+`SmartDocs:Generations:Directory` must name `{state}/generations`. A state
+directory that still holds the first layout's `documents` folder is refused
+with a message that says where to move it. On Azure the writer and the
+readers share the App Service `/home` mount. A Cosmos DB or Table storage
+registry for more than
 one writer is left as an exercise (design Q6).
 
 ## Known gaps, recorded here so the book can state them
 
-- **The watermark is not advanced by erasure.** `IIndexGenerationRegistry`
-  moves `ErasureWatermark` only with a state transition, and no transition
-  keeps the state. A later publish or rollback of an erased generation
-  therefore re-applies the same tombstones. That is safe (a delete of a gone
-  row is a no-op, and a document re-created under an erased id is erased
-  again), but it is repeated work until a watermark-advance operation exists
-  in the registry.
-- **A `Failed` generation without a physical index** is visited by erasure
-  until it is collected. Collect failed generations promptly.
+- **The watermark is not advanced by erasure (w2-10a, w3-25b).**
+  `IIndexGenerationRegistry` moves `ErasureWatermark` only with a state
+  transition, and no transition keeps the state. A later publish or rollback
+  of an erased generation therefore re-applies the same tombstones. That is
+  safe: an erasure is only re-applied, never lost (a delete of a gone row is
+  a no-op, and a document re-created under an erased id is erased again). It
+  is repeated work until a watermark-advance operation exists in the
+  registry.
 - **Unstamped legacy rows.** Erasure deletes unstamped rows of the named
   document across tenants, because an unstamped row has no tenant. Stamp
   every row (build a first generation with the reindex tool) before enabling
   multi-tenant erasure. There is no in-place migration (design Q2).
-- **`GenerationAwareErasureStore` verification** probes by document id. It
-  should also page while the hit count equals the page size, or filter by
-  tenant, to rule out a false "verified" on a large index.
-- **`FileIndexGenerationRegistryReader`** creates its directory when it
-  opens it, which is a side effect on a host that should only read.
-- **The writer is not deployed, and its layout differs from the Bicep
-  settings.** Nothing in `deploy/` runs the reindex job. The Bicep app
-  settings point the API at `/home/smartdocs/registry` and
-  `/home/smartdocs/generations`, while the job writes `{state}/documents`
-  and `{state}/generations`: run it with `--state /home/smartdocs` and set
-  the registry directory to `/home/smartdocs/documents`, or change one side.
-  `docs/runbooks/reindex-cutover.md` describes the generation commands
-  (`discover`, `build`, `validate`, `publish`, `rollback`, `retire`, `collect`,
-  `status`) and repeats this gap under its Known gaps.
-- **The reindex job writes Qdrant only.** With `--qdrant` the pointer is the
-  Qdrant alias and each generation a collection; without it only `discover`,
-  `retire` and `status` run. There is no Azure AI Search writer yet, so an
-  AzureReference deployment on `azure-search` has no generation to read until
-  one is built by other means. For the same reason a LocalReference host that
-  reads generations built by the job must use `SmartDocs:Generations:Pointer
-  = qdrant-alias`, not the `file` default: the job never moves a file pointer
-  for a generation it built.
+- **`GenerationAwareErasureStore` verification pages without a cursor.**
+  The probe filters by tenant and document id, but `IVectorStore` has no
+  cursor or offset. Whole-document targets always make progress; a
+  partial-erasure document whose unlisted rows fill a full probe page can
+  still hide later unlisted rows, and `CountRemainingAsync` probes one page
+  per leg.
+- **The writer runs, but only through Kudu.** `deploy-prod.yml` publishes the
+  reindex tool to the App Service and runs one command (default `status`)
+  with `--state /home/smartdocs --azure-search <endpoint>`; building and
+  publishing a generation are operator decisions
+  (`docs/runbooks/reindex-cutover.md`). The Bicep app settings give the API
+  `/home/smartdocs/registry` and `/home/smartdocs/generations`, the folders
+  `ReindexStateLayout` writes under that state root.
+- **Backends of the reindex job.** `--qdrant host:port` provisions a
+  collection `{alias}__{id}` per generation and publishes by moving the
+  Qdrant alias; `--azure-search https://<service>.search.windows.net`
+  provisions an index `{alias}-{id}` per generation and moves the Azure AI
+  Search alias; with neither, only `discover`, `retire` and `status` run.
+  `--pointer file` keeps the `file` pointer in `{state}/generations` beside
+  a Qdrant or Azure AI Search index, which is what a LocalReference host on
+  its `file` default reads.
+- **Qdrant hybrid provisioning.** `QdrantGenerationIndexProvisioner` has a
+  hybrid mode: given a `QdrantHybridVectors`, every generation declares the
+  named dense vector and the named IDF-modified sparse vector that
+  `QdrantHybridRetriever` queries. `AddSmartDocsQdrantGenerations` turns it
+  on when a `QdrantHybridVectors` is registered, which
+  `AddSmartDocsHybridRetriever("qdrant", ...)` does; the API composition is
+  hybrid-aware through that registration. The reindex job's
+  `ReindexBackend.Select` provisions single-vector collections, and
+  `IndexGenerationSpec` does not record the layout, so a hybrid retriever
+  over a collection the job built fails loudly on the missing named vectors
+  instead of degrading silently.
+- **Readers never create their folders.** `FileDocumentRegistryReader` and
+  `FileIndexGenerationRegistryReader` open their directory without creating
+  it; a missing folder reads as an empty registry, so a read-only host needs
+  no write access.
 - **pgvector has a pointer and no provisioner.** `PostgresHybridRetriever`
   reads the pinned `PhysicalIndexName` as its table name; creating and
   dropping one table per generation is an exercise (design Q12).
