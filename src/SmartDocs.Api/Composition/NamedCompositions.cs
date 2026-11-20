@@ -315,9 +315,17 @@ public static class CompositionValidator
         {
             missing.Add($"{CompositionKeys.Authority} is required (LocalReference may use {CompositionKeys.SigningKey} instead).");
         }
-        else if (hasKey && System.Text.Encoding.UTF8.GetByteCount(choices.SigningKey!) < 32)
+        else if (hasKey)
         {
-            missing.Add($"{CompositionKeys.SigningKey} must be at least 32 bytes (HS256).");
+            if (System.Text.Encoding.UTF8.GetByteCount(choices.SigningKey!) < 32)
+            {
+                missing.Add($"{CompositionKeys.SigningKey} must be at least 32 bytes (HS256).");
+            }
+            if (string.IsNullOrWhiteSpace(choices.Issuer))
+            {
+                // Without it issuer validation is off: any holder of the key could mint tokens for any issuer.
+                missing.Add($"{CompositionKeys.Issuer} is required with {CompositionKeys.SigningKey}, so the issuer is validated.");
+            }
         }
         return missing.Count == 0
             ? new("authentication", true, $"{JwtBearerDefaults.AuthenticationScheme} ({(hasKey ? "symmetric signing key" : choices.Authority)}).")

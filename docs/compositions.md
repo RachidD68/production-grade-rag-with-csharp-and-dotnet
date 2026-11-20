@@ -80,7 +80,7 @@ The names are what `/health/composition` and the startup exception print:
 | `generation-pointer` | The pointer kind is allowed and matches the backend (a Qdrant alias needs `qdrant`, an Azure alias needs `azure-search`, `postgres-row` needs `SmartDocs:Generations:Postgres:ConnectionString`). |
 | `entitlement-source` | The source is allowed; the `file` source needs an existing `SmartDocs:Authorization:EntitlementsFile`. |
 | `entitlement-cache-ttl` | The TTL is a non-negative `TimeSpan`. |
-| `authentication` | Audience set; an authority, or (LocalReference only) a signing key of at least 32 bytes. |
+| `authentication` | Audience set; an authority, or (LocalReference only) a signing key of at least 32 bytes together with an issuer. |
 | `distributed-cache` | Redis is configured when the profile scales out. |
 | `ownership-index` | The disclosure guard can check every row's owner in the document registry. |
 | `vector-store` (service) | The registered reader `IVectorStore` is still the `AuthorizedVectorStore` over the pinned generation. |
@@ -135,6 +135,7 @@ export SmartDocs__Generations__Pointer=qdrant-alias
 export SmartDocs__Authorization__EntitlementsFile=./entitlements.json
 export SmartDocs__Authentication__Audience=smartdocs-local
 export SmartDocs__Authentication__SigningKey=<at least 32 bytes, from user-secrets>
+export SmartDocs__Authentication__Issuer=smartdocs-local
 ```
 
 `entitlements.json` maps tenant → subject → entitlements:
@@ -154,8 +155,8 @@ Three things must line up with the reindex job (`tools/SmartDocs.Reindex`):
   name when that is unset). The `file` pointer default is only useful for a
   pointer some other writer moves;
 - tokens must carry `tid` and `sub` claims (inbound claim mapping is off).
-  With a signing key, the issuer is validated only when
-  `SmartDocs:Authentication:Issuer` is set.
+  With a signing key, `SmartDocs:Authentication:Issuer` is required and every
+  token's `iss` must equal it.
 
 ### AzureReference
 

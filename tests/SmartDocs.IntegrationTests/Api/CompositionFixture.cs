@@ -28,6 +28,7 @@ internal sealed class CompositionFixture : IDisposable
     public const string Tenant = "contoso";
     public const string Alice = "alice";
     public const string Audience = "smartdocs-api";
+    public const string Issuer = "smartdocs-local-reference-tests";
     public const string SigningKey = "local-reference-test-signing-key-0123456789";
 
     /// <summary>The client id (a GUID) an Entra ID v2.0 token carries as its <c>aud</c>.</summary>
@@ -71,6 +72,7 @@ internal sealed class CompositionFixture : IDisposable
         ["SmartDocs:Authorization:EntitlementsFile"] = EntitlementsFile,
         ["SmartDocs:Authentication:Audience"] = Audience,
         ["SmartDocs:Authentication:SigningKey"] = SigningKey,
+        ["SmartDocs:Authentication:Issuer"] = Issuer,
     };
 
     /// <summary>A complete AzureReference configuration (Azure OpenAI, Azure AI Search, Redis, Entra ID JWT).</summary>
@@ -98,6 +100,7 @@ internal sealed class CompositionFixture : IDisposable
         new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Audience = audience,
+            Issuer = Issuer,
             Subject = new ClaimsIdentity([new Claim("tid", tenant), new Claim("sub", subject)]),
             Expires = DateTime.UtcNow.AddMinutes(10),
             SigningCredentials = new SigningCredentials(

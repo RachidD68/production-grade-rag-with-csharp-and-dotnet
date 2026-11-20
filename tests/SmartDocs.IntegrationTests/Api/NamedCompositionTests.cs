@@ -125,6 +125,7 @@ public sealed class NamedCompositionTests : IDisposable
     [InlineData("SmartDocs:Generations:Directory")]
     [InlineData("SmartDocs:Authorization:EntitlementsFile")]
     [InlineData("SmartDocs:Authentication:Audience")]
+    [InlineData("SmartDocs:Authentication:Issuer")]
     [InlineData("SmartDocs:Retrieval:Qdrant:Host")]
     public void Each_missing_LocalReference_requirement_fails_with_a_message_naming_it(string key)
     {

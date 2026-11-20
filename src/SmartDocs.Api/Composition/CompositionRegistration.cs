@@ -174,7 +174,8 @@ internal static class CompositionRegistration
                     // for a developer box or a staging smoke test without an identity provider.
                     o.TokenValidationParameters = new TokenValidationParameters
                     {
-                        ValidateIssuer = choices.Issuer is not null,
+                        // The validator requires an issuer with a signing key.
+                        ValidateIssuer = true,
                         ValidIssuer = choices.Issuer,
                         ValidateLifetime = true,
                         IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)),
