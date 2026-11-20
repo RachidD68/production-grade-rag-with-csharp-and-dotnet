@@ -188,7 +188,7 @@ public sealed class FileDocumentRegistry : IDocumentRegistry, IAsyncDisposable
         RevisionEntry prepared,
         long expectedRevision,
         CancellationToken cancellationToken = default) =>
-        Write("prepared", key, expectedRevision, allowCreate: true, DocumentRegistryState.Prepared(key, prepared));
+        Write("prepared", key, expectedRevision, allowCreate: true, DocumentRegistryRules.Prepared(key, prepared));
 
     /// <inheritdoc />
     public Task<RegistryWriteResult> RecordRechunkedAsync(
@@ -196,7 +196,7 @@ public sealed class FileDocumentRegistry : IDocumentRegistry, IAsyncDisposable
         RevisionEntry prepared,
         long expectedRevision,
         CancellationToken cancellationToken = default) =>
-        Write("rechunked", key, expectedRevision, allowCreate: false, DocumentRegistryState.Rechunked(key, prepared));
+        Write("rechunked", key, expectedRevision, allowCreate: false, DocumentRegistryRules.Rechunked(key, prepared));
 
     /// <inheritdoc />
     public Task<RegistryWriteResult> AcknowledgeSequenceAsync(
@@ -204,7 +204,7 @@ public sealed class FileDocumentRegistry : IDocumentRegistry, IAsyncDisposable
         long sourceSequence,
         long expectedRevision,
         CancellationToken cancellationToken = default) =>
-        Write("acknowledged", key, expectedRevision, allowCreate: true, DocumentRegistryState.Acknowledged(sourceSequence));
+        Write("acknowledged", key, expectedRevision, allowCreate: true, DocumentRegistryRules.Acknowledged(sourceSequence));
 
     /// <inheritdoc />
     public Task<RegistryWriteResult> SetStateAsync(
@@ -214,7 +214,7 @@ public sealed class FileDocumentRegistry : IDocumentRegistry, IAsyncDisposable
         long expectedRevision,
         string? reason = null,
         CancellationToken cancellationToken = default) =>
-        Write("state", key, expectedRevision, allowCreate: false, DocumentRegistryState.StateSet(version, state, reason));
+        Write("state", key, expectedRevision, allowCreate: false, DocumentRegistryRules.StateSet(version, state, reason));
 
     /// <inheritdoc />
     public Task<RegistryWriteResult> PublishAsync(
@@ -222,14 +222,14 @@ public sealed class FileDocumentRegistry : IDocumentRegistry, IAsyncDisposable
         string version,
         long expectedRevision,
         CancellationToken cancellationToken = default) =>
-        Write("published", key, expectedRevision, allowCreate: false, DocumentRegistryState.Published(version));
+        Write("published", key, expectedRevision, allowCreate: false, DocumentRegistryRules.Published(version));
 
     /// <inheritdoc />
     public Task<RegistryWriteResult> TombstoneAsync(
         DocumentKey key,
         long expectedRevision,
         CancellationToken cancellationToken = default) =>
-        Write("tombstoned", key, expectedRevision, allowCreate: false, DocumentRegistryState.Tombstoned);
+        Write("tombstoned", key, expectedRevision, allowCreate: false, DocumentRegistryRules.Tombstoned);
 
     /// <summary>Release the writer lock. Every completed write is already on disk.</summary>
     public ValueTask DisposeAsync()
@@ -251,7 +251,7 @@ public sealed class FileDocumentRegistry : IDocumentRegistry, IAsyncDisposable
         DocumentKey key,
         long expectedRevision,
         bool allowCreate,
-        Func<DocumentRecord, DateTimeOffset, (DocumentRecord?, string?)> apply)
+        DocumentRegistryRules.Apply apply)
     {
         lock (_lock)
         {
