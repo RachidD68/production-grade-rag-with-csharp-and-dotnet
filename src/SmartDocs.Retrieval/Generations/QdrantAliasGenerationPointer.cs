@@ -1,3 +1,4 @@
+using Grpc.Core;
 using Qdrant.Client;
 using Qdrant.Client.Grpc;
 using SmartDocs.Core.Generations;
@@ -25,7 +26,10 @@ namespace SmartDocs.Retrieval.Generations;
 /// never sees the alias missing. A second writer that moves the alias between the
 /// re-read and the update is <em>not</em> excluded here: it is excluded only by the
 /// registry revision CAS that <c>IndexGenerationLifecycle</c> takes before it moves
-/// the pointer. The reconcile itself is idempotent.
+/// the pointer. The reconcile itself is idempotent. When that writer wins the race
+/// anyway, Qdrant rejects the request with <c>NotFound</c> (the alias to delete is
+/// gone) or <c>AlreadyExists</c> (the alias to create is back), and the swap returns
+/// <see langword="false"/> instead of throwing.
 /// </para>
 /// </remarks>
 public sealed class QdrantAliasGenerationPointer : IActiveGenerationPointer
@@ -96,7 +100,16 @@ public sealed class QdrantAliasGenerationPointer : IActiveGenerationPointer
         {
             CreateAlias = new CreateAlias { AliasName = AliasName, CollectionName = next.PhysicalIndexName },
         });
-        await _client.UpdateAliasesAsync(operations, cancellationToken: cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _client.UpdateAliasesAsync(operations, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (RpcException ex) when (ex.StatusCode is StatusCode.NotFound or StatusCode.AlreadyExists)
+        {
+            // Another writer moved the alias after the re-read: the delete found no alias,
+            // or the create found one already there. Either way this swap lost.
+            return false;
+        }
         return true;
     }
 }

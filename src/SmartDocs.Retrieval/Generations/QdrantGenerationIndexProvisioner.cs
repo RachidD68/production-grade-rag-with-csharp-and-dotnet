@@ -21,7 +21,8 @@ namespace SmartDocs.Retrieval.Generations;
 /// </para>
 /// <para>
 /// <see cref="Open"/> never calls the server and never creates anything; it is the
-/// reader path. <see cref="DropAsync"/> refuses a collection an alias still points at.
+/// reader path. <see cref="DropAsync"/> refuses a collection an alias still points at,
+/// and returns quietly when the collection is already gone.
 /// </para>
 /// </remarks>
 public sealed class QdrantGenerationIndexProvisioner : IGenerationIndexProvisioner
@@ -85,10 +86,19 @@ public sealed class QdrantGenerationIndexProvisioner : IGenerationIndexProvision
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// A collection that is already gone is not an error: a retried collect returns
+    /// without a call beyond the existence check, as the Azure provisioner ignores a
+    /// missing index.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">An alias still points at the physical index.</exception>
     public async Task DropAsync(IndexGeneration generation, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(generation);
+        if (!await _client.CollectionExistsAsync(generation.PhysicalIndexName, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
         var aliases = await _client.ListCollectionAliasesAsync(generation.PhysicalIndexName, cancellationToken).ConfigureAwait(false);
         if (aliases.Count > 0)
         {

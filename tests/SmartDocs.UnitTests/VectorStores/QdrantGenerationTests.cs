@@ -1,3 +1,4 @@
+using Grpc.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Qdrant.Client;
 using Qdrant.Client.Grpc;
@@ -112,6 +113,32 @@ public sealed class QdrantGenerationTests
         Assert.Empty(fake.Calls);
     }
 
+    [Theory]
+    [InlineData(StatusCode.NotFound)]
+    [InlineData(StatusCode.AlreadyExists)]
+    public async Task Cas_that_loses_a_race_on_the_alias_update_returns_false(StatusCode code)
+    {
+        var fake = new QdrantFakeGrpc()
+            .WithAliases((Alias, "smartdocs__g-20261119-001"))
+            .On("Collections/UpdateAliases", _ => throw new RpcException(new Status(code, "moved by another writer")));
+        var pointer = new QdrantAliasGenerationPointer(fake.Client, Alias);
+        var expected = await pointer.ReadAsync();
+
+        Assert.False(await pointer.TryCompareAndSwapAsync(expected, Generation("g-20261119-002")));
+    }
+
+    [Fact]
+    public async Task Cas_still_throws_on_a_transport_failure()
+    {
+        var fake = new QdrantFakeGrpc()
+            .WithAliases()
+            .On("Collections/UpdateAliases", _ => throw new RpcException(new Status(StatusCode.Unavailable, "down")));
+
+        var ex = await Assert.ThrowsAsync<RpcException>(
+            () => new QdrantAliasGenerationPointer(fake.Client, Alias).TryCompareAndSwapAsync(null, Generation("g-20261119-001")).AsTask());
+        Assert.Equal(StatusCode.Unavailable, ex.StatusCode);
+    }
+
     // ----- provisioner -------------------------------------------------------
 
     [Fact]
@@ -189,7 +216,7 @@ public sealed class QdrantGenerationTests
     [Fact]
     public async Task Drop_refuses_a_collection_an_alias_still_points_at()
     {
-        var fake = new QdrantFakeGrpc().On("Collections/ListCollectionAliases", _ =>
+        var fake = new QdrantFakeGrpc().WithCollectionExists(_ => true).On("Collections/ListCollectionAliases", _ =>
         {
             var response = new ListAliasesResponse();
             response.Aliases.Add(new AliasDescription { AliasName = Alias, CollectionName = "smartdocs__g-20261119-001" });
@@ -206,12 +233,24 @@ public sealed class QdrantGenerationTests
     public async Task Drop_deletes_an_unaliased_collection()
     {
         var fake = new QdrantFakeGrpc()
+            .WithCollectionExists(_ => true)
             .On("Collections/ListCollectionAliases", _ => new ListAliasesResponse())
             .On("Collections/Delete", _ => QdrantFakeGrpc.Ok());
 
         await new QdrantGenerationIndexProvisioner(fake.Client).DropAsync(Generation("g-20261119-001"));
 
         Assert.Equal("smartdocs__g-20261119-001", fake.Requests<DeleteCollection>("Collections/Delete").Single().CollectionName);
+    }
+
+    [Fact]
+    public async Task Drop_of_a_collection_that_is_already_gone_returns_without_throwing()
+    {
+        // Only CollectionExists is scripted: any alias lookup or delete would fail the test.
+        var fake = new QdrantFakeGrpc().WithCollectionExists(_ => false);
+
+        await new QdrantGenerationIndexProvisioner(fake.Client).DropAsync(Generation("g-20261119-001"));
+
+        Assert.Equal(["Collections/CollectionExists"], fake.Methods);
     }
 
     // ----- DI ----------------------------------------------------------------
