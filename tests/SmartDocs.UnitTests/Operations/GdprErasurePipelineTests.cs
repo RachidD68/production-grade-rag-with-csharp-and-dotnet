@@ -373,7 +373,10 @@ public sealed class GdprErasurePipelineTests
         };
         var evidence = chunk.ToEvidence();
         var citation = new Citation("Alice gets a standing desk.", 1, chunk.ChunkId, chunk.DocumentId, "Alice Martin - workplace requests",
-            CitationStatus.Supported, evidence.ContentSha256, 0, 32, chunk.Metadata.DocumentVersion) { TenantId = chunk.Metadata.TenantId };
+            CitationStatus.Supported, evidence.ContentSha256, 0, 32, chunk.Metadata.DocumentVersion)
+        {
+            TenantId = chunk.Metadata.TenantId,
+        };
         audit.Put("q-9", new AuditEntry(Received, "What did I request?", [chunk.ChunkId], "A standing desk.", [citation], 0.9, "usr-alice",
             QueryId: "q-9", RetrievedEvidence: [evidence]));
         var store = new AuditLogRedactionStore(audit);
