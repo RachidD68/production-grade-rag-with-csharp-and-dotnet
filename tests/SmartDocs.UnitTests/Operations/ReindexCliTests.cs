@@ -1,9 +1,9 @@
-using SmartDocs.Core.Abstractions;
-using SmartDocs.Core.Documents;
 using Azure;
 using Azure.Search.Documents.Indexes;
 using Microsoft.Extensions.AI;
 using Qdrant.Client;
+using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Documents;
 using SmartDocs.Core.Generations;
 using SmartDocs.Core.Offline;
 using SmartDocs.Ingestion.Chunking;
