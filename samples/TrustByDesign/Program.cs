@@ -5,7 +5,7 @@
 //
 //   1. Ingest a small corpus (one tenant) that includes one user's content into two
 //      index generations: g1 is published first and then retired by g2, which stays
-//      queryable for rollback. Each chunk's provenance is signed with the Ch 23 HMAC
+//      queryable for rollback. Each chunk's provenance is signed with the Ch 26 HMAC
 //      signer, and every row is stamped with tenant, document version and generation.
 //   2. Run grounded queries and log them to the EU AI Act audit log with the full
 //      audit fields: tenant, data subject, request id, ACL digest, pinned generation,
@@ -532,7 +532,7 @@ sealed class StubModelRegistry : IModelRegistry
     public Task<IReadOnlyList<ModelEntry>> GetModelsAsync(CancellationToken cancellationToken = default)
     {
         // Offline stub: a fixed, DATED record — which is the whole point of a model
-        // card (Chapter 24: pin the dated version, never the alias). The id is a
+        // card (Chapter 27: pin the dated version, never the alias). The id is a
         // now-retired one on purpose; a real IModelRegistry reads name + version
         // from the live deployment (deploy/modules/openai.bicep now targets
         // gpt-5.6-terra on the platform-default version), and a card must keep

@@ -5,7 +5,7 @@
     <RootNamespace>RagInDotNet.Samples.AotMcpServer</RootNamespace>
     <AssemblyName>AotMcpServer</AssemblyName>
 
-    <!-- Ch 21 §2.9 — Native AOT. This is the publish-profile toggle the chapter
+    <!-- Ch 24 §2.9 — Native AOT. This is the publish-profile toggle the chapter
          shows. PublishAot is honoured by `dotnet publish`; a normal `dotnet
          build` ignores it, so the project always builds in the solution. We also
          turn on the AOT/trim analyzers so the same warnings AOT would surface

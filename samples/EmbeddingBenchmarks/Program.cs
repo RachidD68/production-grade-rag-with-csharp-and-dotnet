@@ -202,6 +202,6 @@ static ((string, string)[] Similar, (string, string)[] Dissimilar) LoadPairs() =
 
 namespace RagInDotNet.Samples.EmbeddingBenchmarks
 {
-    /// <summary>Marker for the Ch03 sample assembly.</summary>
+    /// <summary>Marker for the Ch 4 sample assembly.</summary>
     internal static class Marker { public const string Project = nameof(EmbeddingBenchmarks); }
 }

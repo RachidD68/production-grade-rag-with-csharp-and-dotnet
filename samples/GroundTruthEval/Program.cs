@@ -83,7 +83,7 @@ var nonEmpty = EvalChecks.NonEmpty();
 
 // ── Step 3: run the LocalEvaluator — offline, no LLM in the loop. ────────────
 var evaluator = new LocalEvaluator(expectedSubstring, nonEmpty);
-var results = await evaluator.EvaluateAsync(items, evalName: "Ch20 Ground-Truth Eval");
+var results = await evaluator.EvaluateAsync(items, evalName: "Ch23 Ground-Truth Eval");
 
 Console.WriteLine("=== Ground-truth eval via MAF LocalEvaluator (offline) ===");
 Console.WriteLine();

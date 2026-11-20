@@ -4,7 +4,7 @@
 // Azure-hosted hybrid store fronted by a ChatClientAgent. We use a stand-in
 // IRetriever that returns canned chunks so the sample runs offline; the
 // production retriever is SmartDocs.Retrieval.Hybrid.AzureAiSearchHybridRetriever
-// (single-store vector + keyword hybrid, RRF fused server-side) — see Chapter 14.
+// (single-store vector + keyword hybrid, RRF fused server-side) — see Chapter 17.
 //
 // What this sample demonstrates:
 //   1. A ChatClientAgent wired to a single hybrid-search tool.

@@ -9,7 +9,7 @@ namespace RagInDotNet.Samples.VectorlessRetrieval;
 /// hash (never <c>string.GetHashCode</c>, which is randomized per process) and
 /// unit-normalizes, so the recall numbers this sample prints reproduce run to run
 /// with no model or API key. Copied — deliberately, not referenced — from the
-/// Chapter 8 sample so the two harnesses stay independent.
+/// Chapter 10 sample (RetrieverEval) so the two harnesses stay independent.
 /// </summary>
 internal sealed partial class BagOfWordsEmbeddingGenerator : IEmbeddingGenerator<string, Embedding<float>>
 {

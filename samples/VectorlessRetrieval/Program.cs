@@ -7,7 +7,7 @@
 //   * vector     — dense search over the same articles chunked one-per-article
 //     (DenseRetriever + InMemoryVectorStore, FNV bag-of-words embedder),
 //   * hybrid     — HybridRouter routes by query kind: identifier -> structural,
-//     topic -> vector, mixed -> RRF fusion of both (Ch 8).
+//     topic -> vector, mixed -> RRF fusion of both (Ch 10).
 //
 // A ~16-query eval set is pre-tagged identifier / topic / both. The printed
 // table shows structural winning outright on identifier queries (exact lookup),

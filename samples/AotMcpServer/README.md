@@ -1,6 +1,6 @@
-# Ch21 — Native AOT MCP server (minimal variant)
+# Ch24 — Native AOT MCP server (minimal variant)
 
-This is the Chapter 21 §2.9 demonstration of publishing an MCP server as a
+This is the Chapter 24 §2.9 demonstration of publishing an MCP server as a
 **Native AOT** binary: no JIT, no reflection-based serialization, a small
 self-contained startup, and a single stdio tool.
 
@@ -26,7 +26,7 @@ carries no tenant or ownership stamps. It is not a multi-tenant host and must no
 be deployed as one. The second edition's MCP boundary — one `RetrievalContext`
 scope per tool call, tenant-qualified `get_chunk`, the guard on every tool output,
 `ingest` stamping the caller's tenant — lives in `SmartDocs.Mcp` and is composed by
-the two Chapter 18 hosts (`samples/McpServer` over stdio,
+the two Chapter 21 hosts (`samples/McpServer` over stdio,
 `samples/McpHttpServer` over Streamable HTTP). This sample shows only the AOT
 publishing path.
 
