@@ -38,7 +38,29 @@ internal sealed class DocumentRegistryState
 
     public int Count => _records.Count;
 
-    public void Put(DocumentRecord record) => _records[record.Key] = record;
+    /// <summary>Store <paramref name="record"/>, pruned (a record replayed from an older journal or snapshot is pruned on load).</summary>
+    public void Put(DocumentRecord record) => _records[record.Key] = PruneCollected(record);
+
+    /// <summary>
+    /// Forget all but the newest <see cref="InMemoryDocumentRegistry.CollectedRevisionsKept"/>
+    /// collected revisions: their rows are gone and nothing reads them, but each one would
+    /// otherwise stay in every later journal line and snapshot. The order of the rest is kept.
+    /// </summary>
+    public static DocumentRecord PruneCollected(DocumentRecord record)
+    {
+        var collected = record.Revisions.Count(r => r.State == PublicationState.Collected);
+        if (collected <= InMemoryDocumentRegistry.CollectedRevisionsKept)
+        {
+            return record;
+        }
+        var forgotten = record.Revisions
+            .Where(r => r.State == PublicationState.Collected)
+            .OrderBy(r => r.StateChangedUtc)
+            .ThenBy(r => r.Revision.SourceSequence)
+            .Take(collected - InMemoryDocumentRegistry.CollectedRevisionsKept)
+            .ToHashSet(ReferenceEqualityComparer.Instance);
+        return record with { Revisions = [.. record.Revisions.Where(r => !forgotten.Contains(r))] };
+    }
 
     public RegistrySnapshotState ToSnapshot() =>
         new([.. _records.Values
@@ -136,7 +158,7 @@ internal sealed class DocumentRegistryState
             return (new RegistryWriteResult(false, actual, conflict), null);
         }
 
-        next = next with { Revision = actual + 1, UpdatedUtc = now };
+        next = PruneCollected(next) with { Revision = actual + 1, UpdatedUtc = now };
         return (new RegistryWriteResult(true, next.Revision), next);
     }
 

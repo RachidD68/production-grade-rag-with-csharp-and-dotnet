@@ -12,10 +12,18 @@ namespace SmartDocs.Core.Registry;
 /// Document-state moves allowed through <see cref="SetStateAsync"/>: Prepared to
 /// Validated or Rejected; Validated to Rejected; Prepared, Validated, Rejected or
 /// Superseded to Collected. Publishing goes through <see cref="PublishAsync"/> (from
-/// Validated only), and Superseded is reached only through a publish or a tombstone.
+/// Validated only), and Superseded is reached only through a publish or a tombstone. A
+/// record keeps only the newest <see cref="CollectedRevisionsKept"/> collected revisions.
 /// </remarks>
 public sealed class InMemoryDocumentRegistry : IDocumentRegistry
 {
+    /// <summary>
+    /// How many <see cref="PublicationState.Collected"/> revisions a record keeps (the newest
+    /// ones, by state time); older ones are forgotten so a record, its journal line and the
+    /// snapshot stay bounded. The durable file registry applies the same limit.
+    /// </summary>
+    public const int CollectedRevisionsKept = 8;
+
     private const string RevisionConflict = "revision";
     private const string TombstonedReason = "The document was deleted or erased before this revision was published.";
 
@@ -313,10 +321,27 @@ public sealed class InMemoryDocumentRegistry : IDocumentRegistry
                 return Task.FromResult(new RegistryWriteResult(false, actual, conflict));
             }
 
-            next = next with { Revision = actual + 1, UpdatedUtc = now };
+            next = PruneCollected(next) with { Revision = actual + 1, UpdatedUtc = now };
             _records[key] = next;
             return Task.FromResult(new RegistryWriteResult(true, next.Revision));
         }
+    }
+
+    // Keep the newest CollectedRevisionsKept collected revisions; the order of the rest is kept.
+    private static DocumentRecord PruneCollected(DocumentRecord record)
+    {
+        var collected = record.Revisions.Count(r => r.State == PublicationState.Collected);
+        if (collected <= CollectedRevisionsKept)
+        {
+            return record;
+        }
+        var forgotten = record.Revisions
+            .Where(r => r.State == PublicationState.Collected)
+            .OrderBy(r => r.StateChangedUtc)
+            .ThenBy(r => r.Revision.SourceSequence)
+            .Take(collected - CollectedRevisionsKept)
+            .ToHashSet(ReferenceEqualityComparer.Instance);
+        return record with { Revisions = [.. record.Revisions.Where(r => !forgotten.Contains(r))] };
     }
 
     private static int IndexOf(DocumentRecord record, string version)

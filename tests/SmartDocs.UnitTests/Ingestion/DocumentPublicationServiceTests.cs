@@ -552,6 +552,76 @@ public sealed class DocumentPublicationServiceTests
     }
 
     [Fact]
+    public async Task Fifty_publish_and_collect_cycles_keep_the_record_and_the_journal_line_bounded()
+    {
+        using var dir = new TempDirectory();
+        var clock = new MutableTimeProvider(Start);
+        var store = new InMemoryVectorStore();
+        var key = Key();
+        var journal = Path.Combine(dir.Path, FileDocumentRegistry.JournalFileName);
+        var lineAtCycle20 = 0;
+        await using (var registry = await FileDocumentRegistry.OpenWriterAsync(dir.Path, clock))
+        {
+            var service = new DocumentPublicationService(new ControllableEmbedder(), store, registry, Generation, Options, time: clock);
+            for (var cycle = 1; cycle <= 50; cycle++)
+            {
+                await PublishAsync(service, Revision(key, cycle, $"v{cycle}"), Chunks("doc-1", $"v{cycle}", 2));
+                clock.Advance(TimeSpan.FromMinutes(5));
+                await service.CollectAsync(key);
+                if (cycle == 20)
+                {
+                    lineAtCycle20 = LastLineLength(journal);
+                }
+            }
+
+            var record = (await registry.GetAsync(key))!;
+            Assert.InRange(record.Revisions.Count, 1, InMemoryDocumentRegistry.CollectedRevisionsKept + 1);
+            Assert.Equal(InMemoryDocumentRegistry.CollectedRevisionsKept, record.Revisions.Count(r => r.State == PublicationState.Collected));
+            Assert.Equal(Revision(key, 50, "v50").Version, record.PublishedVersion);
+            Assert.InRange(LastLineLength(journal), 1, lineAtCycle20 + 64);
+        }
+
+        // The snapshot written on reopen carries the pruned record, not fifty revisions.
+        await using var reopened = await FileDocumentRegistry.OpenWriterAsync(dir.Path, clock);
+        Assert.InRange((await reopened.GetAsync(key))!.Revisions.Count, 1, InMemoryDocumentRegistry.CollectedRevisionsKept + 1);
+        Assert.Equal(2, (await RowsAsync(store)).Count);
+
+        // The writer holds the journal open; read it with shared access.
+        static int LastLineLength(string path)
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            var last = 0;
+            while (reader.ReadLine() is { } line)
+            {
+                last = line.Length > 0 ? line.Length : last;
+            }
+            return last;
+        }
+    }
+
+    [Fact]
+    public async Task The_in_memory_registry_prunes_collected_revisions_the_same_way()
+    {
+        var clock = new MutableTimeProvider(Start);
+        var registry = new InMemoryDocumentRegistry(clock);
+        var service = new DocumentPublicationService(new ControllableEmbedder(), new InMemoryVectorStore(), registry, Generation, Options, time: clock);
+        var key = Key();
+        for (var cycle = 1; cycle <= 50; cycle++)
+        {
+            await PublishAsync(service, Revision(key, cycle, $"v{cycle}"), Chunks("doc-1", $"v{cycle}", 1));
+            clock.Advance(TimeSpan.FromMinutes(5));
+            await service.CollectAsync(key);
+        }
+
+        var record = (await registry.GetAsync(key))!;
+        Assert.Equal(InMemoryDocumentRegistry.CollectedRevisionsKept, record.Revisions.Count(r => r.State == PublicationState.Collected));
+        // The kept ones are the newest: the oldest collected revision left is cycle 50 - kept.
+        Assert.Equal(50 - InMemoryDocumentRegistry.CollectedRevisionsKept,
+            record.Revisions.Where(r => r.State == PublicationState.Collected).Min(r => r.Revision.SourceSequence));
+    }
+
+    [Fact]
     public async Task The_same_sequence_as_a_published_revision_stays_stale_even_with_another_version()
     {
         var service = new DocumentPublicationService(new ControllableEmbedder(), new InMemoryVectorStore(), new InMemoryDocumentRegistry(), Generation, Options);
