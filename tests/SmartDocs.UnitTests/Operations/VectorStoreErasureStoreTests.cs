@@ -47,6 +47,31 @@ public sealed class VectorStoreErasureStoreTests
     }
 
     [Fact]
+    public async Task A_tenant_footprint_also_erases_the_unstamped_legacy_rows_of_its_documents()
+    {
+        var store = new InMemoryVectorStore();
+        await store.UpsertAsync(
+        [
+            Row("doc-7", null, "Alice requested a standing desk (first-edition row)."),
+            Row("doc-7", "tenant-a", "Alice requested a standing desk.", index: 1),
+            Row("doc-7", "tenant-b", "Bob's unrelated document that reuses the id."),
+        ]);
+        var inventory = new InMemorySubjectDataInventory();
+        inventory.SetTenant(Subject, "tenant-a");
+        inventory.AddSourceDocument(Subject, "doc-7");
+        var erasure = new VectorStoreErasureStore(store, inventory, Probe);
+
+        var erased = await erasure.EraseAsync(Subject);
+
+        // Matching only the stamped tenant would leave the unstamped row stored while the
+        // receipt verifies zero remaining.
+        Assert.Equal(2, erased);
+        Assert.Equal(0, await erasure.CountRemainingAsync(Subject));
+        var left = Assert.Single(await AllAsync(store));
+        Assert.Equal("tenant-b", left.Metadata.TenantId);
+    }
+
+    [Fact]
     public async Task A_footprint_without_tenant_erases_unstamped_rows()
     {
         var store = new InMemoryVectorStore();

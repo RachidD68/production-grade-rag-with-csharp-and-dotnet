@@ -163,9 +163,10 @@ public sealed class KeyedErasureStore : IErasureStore
 /// </para>
 /// <para>
 /// <b>Tenants.</b> A document id is unique only within a tenant, so every match is
-/// also restricted to <see cref="SubjectDataFootprint.TenantId"/>: on a shared
-/// multi-tenant store, erasing one tenant's subject leaves another tenant's document
-/// that reuses the id. When the footprint carries no tenant, only unstamped rows
+/// also restricted to <see cref="SubjectDataFootprint.TenantId"/>: only rows of that
+/// tenant, plus unstamped legacy rows (no <c>TenantId</c>) of the named documents,
+/// match, so on a shared multi-tenant store erasing one tenant's subject leaves another
+/// tenant's document that reuses the id. When the footprint carries no tenant, only unstamped rows
 /// (no <c>TenantId</c>) match, and the store fails closed: if any tenant-stamped row
 /// of the named documents exists, <see cref="EraseAsync"/> and
 /// <see cref="CountRemainingAsync"/> throw <see cref="InvalidOperationException"/>
@@ -282,18 +283,22 @@ public sealed class VectorStoreErasureStore : IErasureStore
         }
 
         // A document id is unique only within a tenant: the tenant clause keeps another
-        // tenant's document with the same id out of the match. A footprint with no
-        // tenant matches only unstamped rows (TenantId == null compiles to is_empty).
+        // tenant's document with the same id out of the match. Unstamped legacy rows
+        // (TenantId == null compiles to is_empty) of the named documents match too, so
+        // a first-edition row of the subject's document is never left behind while the
+        // receipt verifies zero. A footprint with no tenant matches only unstamped rows.
         var tenant = footprint.TenantId;
         if (tenant is null)
         {
             await ThrowIfStampedRowsAsync(docIds, cancellationToken).ConfigureAwait(false);
         }
-        var filter = MetadataFilter.Where(m => docIds.Contains(m.Id) && m.TenantId == tenant);
+        var filter = tenant is null
+            ? MetadataFilter.Where(m => docIds.Contains(m.Id) && m.TenantId == null)
+            : MetadataFilter.Where(m => docIds.Contains(m.Id) && (m.TenantId == tenant || m.TenantId == null));
         var hits = await _vector.SearchAsync(_probeVector, _pageSize, filter, cancellationToken).ConfigureAwait(false);
         return [.. hits
             .Select(h => h.Chunk)
-            .Where(c => string.Equals(c.Metadata.TenantId, tenant, StringComparison.Ordinal))
+            .Where(c => c.Metadata.TenantId is null || string.Equals(c.Metadata.TenantId, tenant, StringComparison.Ordinal))
             .Where(c => ownedDocs.Contains(c.DocumentId) || listedChunks.Contains(c.ChunkId))
             .Select(c => c.StorageKey)
             .Distinct()];
