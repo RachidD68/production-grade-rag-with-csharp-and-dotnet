@@ -6,9 +6,9 @@ Date: 2026-11-19
 
 Accepted. Records the code contracts of the second edition ("Lot 3"),
 integrated on `edition-2` over waves 1 to 4. Index generations, request
-pinning and pointers have their own record, ADR-0021. ADR-0019 is reserved
-for the cohort bump at the manuscript freeze (MAF 1.28, decision D-A); ADR-0018
-stays the current dependency baseline.
+pinning and pointers have their own record, ADR-0021. ADR-0019 records the
+cohort bump at the manuscript freeze (MAF 1.28, decision D-A, accepted
+2026-11-20) and supersedes ADR-0018 as the dependency baseline.
 
 ## Context
 
