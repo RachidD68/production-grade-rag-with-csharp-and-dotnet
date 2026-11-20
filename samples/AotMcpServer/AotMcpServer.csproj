@@ -16,8 +16,8 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <RuntimeIdentifier Condition="'$(PublishAot)' == 'true' and '$(_IsPublishing)' == 'true'">win-x64</RuntimeIdentifier>
 
-    <!-- Trim analysis (PublishTrimmed) is clean on ModelContextProtocol 2.2.0 +
-         Microsoft.Extensions.AI 10.9.0 (zero ILxxxx warnings, September 2026),
+    <!-- Trim analysis (PublishTrimmed) is clean on ModelContextProtocol 2.4.0 +
+         Microsoft.Extensions.AI 10.11.1 (zero ILxxxx warnings, November 2026),
          but neither package promises full trim/AOT annotation, so a future
          `dotnet publish /p:PublishAot=true` may surface IL2104 / IL3053 from
          those assemblies. Treating them as errors here would make an honest

@@ -62,8 +62,8 @@ On the authoring machine (June 2026, .NET SDK 10.0.301):
 
 - `dotnet build` — **clean, 0 warnings**.
 - `dotnet publish -r win-x64 -p:PublishTrimmed=true` — ILLink runs over the
-  full closure and **emits zero `ILxxxx` warnings** (re-checked September 2026
-  on `ModelContextProtocol` 2.2.0 + `Microsoft.Extensions.AI` 10.9.0): neither
+  full closure and **emits zero `ILxxxx` warnings** (re-checked November 2026
+  on `ModelContextProtocol` 2.4.0 + `Microsoft.Extensions.AI` 10.11.1): neither
   the MCP SDK nor MEAI contributed a trim warning for this minimal surface.
 - `dotnet publish -r win-x64 -p:PublishAot=true` — without the C++ workload the
   publish stops at the **linker prerequisite check**, before ILC starts, with:
