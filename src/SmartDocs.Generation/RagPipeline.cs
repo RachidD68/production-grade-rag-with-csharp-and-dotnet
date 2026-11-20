@@ -128,6 +128,18 @@ public sealed record RagStreamEvent(
 
     /// <summary>On <see cref="RagStreamEventKind.Done"/>: the audit-log key, set by <see cref="CitationGroundingPipeline"/>.</summary>
     public string? QueryId { get; init; }
+
+    /// <summary>
+    /// On <see cref="RagStreamEventKind.Citations"/> and <see cref="RagStreamEventKind.Done"/>: the
+    /// request the answer was retrieved under (see <see cref="RagResponse.RequestId"/>).
+    /// </summary>
+    public string? RequestId { get; init; }
+
+    /// <summary>
+    /// On <see cref="RagStreamEventKind.Citations"/> and <see cref="RagStreamEventKind.Done"/>: the
+    /// index generation of the answer, by the same rule as <see cref="RagResponse.IndexGeneration"/>.
+    /// </summary>
+    public string? IndexGeneration { get; init; }
 }
 
 /// <summary>
@@ -344,6 +356,8 @@ public sealed partial class RagPipeline : IRagPipeline
             GenerationOptions = optionsSummary,
             PromptSha256 = CitationEvidence.Sha256(prompt),
             Strategy = _retriever.Strategy,
+            RequestId = _contextAccessor?.Current?.RequestId,
+            IndexGeneration = AnswerStamps.GenerationOf(_contextAccessor?.Current, used),
         };
     }
 

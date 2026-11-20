@@ -165,13 +165,20 @@ public sealed class CitationGroundingPipeline : IRagPipeline
                     var text = answer.ToString();
                     var citations = await GroundAsync(text, sources, ct).ConfigureAwait(false);
                     var queryId = _options.QueryIdFactory();
+                    var requestId = context?.RequestId ?? ev.RequestId;
+                    var generation = AnswerStamps.GenerationOf(context, sources, ev.IndexGeneration);
                     await AuditAsync(new AnswerFacts(
                         queryId, question, text, sources, citations, ev.Strategy ?? strategy,
                         ev.ModelId, ev.GenerationOptions, ev.PromptSha256,
                         startedUtc, (long)clock.GetElapsedTime(started).TotalMilliseconds,
-                        context, context?.RequestId, AnswerStamps.GenerationOf(context, sources)), ct).ConfigureAwait(false);
-                    yield return new RagStreamEvent(RagStreamEventKind.Citations) { Citations = citations };
-                    yield return ev with { QueryId = queryId };
+                        context, requestId, generation), ct).ConfigureAwait(false);
+                    yield return new RagStreamEvent(RagStreamEventKind.Citations)
+                    {
+                        Citations = citations,
+                        RequestId = requestId,
+                        IndexGeneration = generation,
+                    };
+                    yield return ev with { QueryId = queryId, RequestId = requestId, IndexGeneration = generation };
                     yield break;
             }
 

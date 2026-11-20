@@ -162,6 +162,67 @@ public sealed class AskEndpointCompositionTests
     }
 
     [Fact]
+    public async Task Stream_citations_and_done_carry_the_request_id_and_the_index_generation()
+    {
+        using var host = new ApiTestHost();
+        using var client = host.CreateClient();
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/ask/stream", UriKind.Relative))
+        {
+            Content = JsonContent.Create(new { question = Question }),
+        };
+        using var response = await client.SendAsync(request);
+        var frames = SseFrames(await response.Content.ReadAsStringAsync());
+
+        // Parity with /api/ask: the same request id and pinned generation as RagResponse.
+        using var done = JsonDocument.Parse(Assert.Single(frames, f => f.Event == "done").Data);
+        var requestId = done.RootElement.GetProperty("requestId").GetString();
+        var generation = done.RootElement.GetProperty("indexGeneration").GetString();
+        Assert.False(string.IsNullOrEmpty(requestId));
+        Assert.StartsWith("g-", generation, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrEmpty(done.RootElement.GetProperty("queryId").GetString()));
+
+        using var citations = JsonDocument.Parse(Assert.Single(frames, f => f.Event == "citations").Data);
+        Assert.Equal(requestId, citations.RootElement.GetProperty("requestId").GetString());
+        Assert.Equal(generation, citations.RootElement.GetProperty("indexGeneration").GetString());
+        Assert.Single(citations.RootElement.GetProperty("citations").EnumerateArray());
+    }
+
+    /// <summary>Parse an SSE body into (event, data) frames.</summary>
+    private static List<(string Event, string Data)> SseFrames(string body)
+    {
+        var frames = new List<(string, string)>();
+        string? ev = null;
+        var data = new List<string>();
+        foreach (var raw in body.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            if (line.Length == 0)
+            {
+                if (ev is not null)
+                {
+                    frames.Add((ev, string.Join('\n', data)));
+                }
+                ev = null;
+                data.Clear();
+            }
+            else if (line.StartsWith("event:", StringComparison.Ordinal))
+            {
+                ev = line["event:".Length..].Trim();
+            }
+            else if (line.StartsWith("data:", StringComparison.Ordinal))
+            {
+                data.Add(line["data:".Length..].TrimStart());
+            }
+        }
+        if (ev is not null)
+        {
+            frames.Add((ev, string.Join('\n', data)));
+        }
+        return frames;
+    }
+
+    [Fact]
     public async Task Configured_reranker_runs_and_is_reported()
     {
         using var host = new ApiTestHost(settings: new Dictionary<string, string?>

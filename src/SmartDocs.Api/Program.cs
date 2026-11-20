@@ -171,13 +171,14 @@ var ask = app.MapPost("/api/ask", async (AskRequest req, IRagPipeline pipeline, 
 .RequireRetrievalScope();
 
 #region SseEndpoint
-var askStream = app.MapPost("/api/ask/stream", IResult (AskRequest req, IRagPipeline pipeline, CancellationToken ct) =>
+var askStream = app.MapPost("/api/ask/stream", IResult (
+    AskRequest req, IRagPipeline pipeline, SmartDocs.Core.Authorization.IRetrievalContextAccessor contexts, CancellationToken ct) =>
 {
     if (string.IsNullOrWhiteSpace(req.Question))
     {
         return Results.BadRequest(new { error = "Question is required." });
     }
-    return TypedResults.ServerSentEvents(StreamSseAsync(pipeline, req.Question, ct));
+    return TypedResults.ServerSentEvents(StreamSseAsync(pipeline, contexts, req.Question, ct));
 })
 .WithName("AskStreaming")
 .WithTags("rag")
@@ -185,6 +186,7 @@ var askStream = app.MapPost("/api/ask/stream", IResult (AskRequest req, IRagPipe
 
 static async IAsyncEnumerable<SseItem<string>> StreamSseAsync(
     IRagPipeline pipeline,
+    SmartDocs.Core.Authorization.IRetrievalContextAccessor contexts,
     string question,
     // ASP.NET Core binds this CancellationToken to HttpContext.RequestAborted, so
     // when the browser closes the SSE connection mid-stream the token trips,
@@ -200,11 +202,26 @@ static async IAsyncEnumerable<SseItem<string>> StreamSseAsync(
                 System.Text.Json.JsonSerializer.Serialize(ev.Sources?.Select(s => s.Chunk.ChunkId).ToArray() ?? []),
                 "sources"),
             RagStreamEventKind.Token => new SseItem<string>(ev.Token ?? "", "token"),
+            // citations and done carry the same RequestId and IndexGeneration as /api/ask. A
+            // replayed answer (a response-cache hit) has no stamps: the request's context fills them.
             RagStreamEventKind.Citations => new SseItem<string>(
-                System.Text.Json.JsonSerializer.Serialize(ev.Citations ?? [], System.Text.Json.JsonSerializerOptions.Web),
+                System.Text.Json.JsonSerializer.Serialize(
+                    new StreamCitations(
+                        ev.Citations ?? [],
+                        ev.RequestId ?? contexts.Current?.RequestId,
+                        ev.IndexGeneration ?? contexts.Current?.IndexGeneration),
+                    System.Text.Json.JsonSerializerOptions.Web),
                 "citations"),
             RagStreamEventKind.Error => new SseItem<string>(ev.Token ?? "", "error"),
-            RagStreamEventKind.Done => new SseItem<string>("", "done"),
+            RagStreamEventKind.Done => new SseItem<string>(
+                System.Text.Json.JsonSerializer.Serialize(
+                    new StreamDone(
+                        ev.RequestId ?? contexts.Current?.RequestId,
+                        ev.IndexGeneration ?? contexts.Current?.IndexGeneration,
+                        ev.QueryId,
+                        ev.Strategy),
+                    System.Text.Json.JsonSerializerOptions.Web),
+                "done"),
             _ => new SseItem<string>("", "unknown"),
         };
     }
@@ -249,6 +266,22 @@ namespace SmartDocs.Api
         string? QueryId,
         string? RequestId = null,
         string? IndexGeneration = null);
+
+    /// <summary>The data of the <c>citations</c> SSE event of /api/ask/stream.</summary>
+    /// <param name="Citations">The citations parsed from the answer.</param>
+    /// <param name="RequestId">The request the answer was retrieved under.</param>
+    /// <param name="IndexGeneration">The index generation the request was pinned to.</param>
+    public sealed record StreamCitations(
+        IReadOnlyList<SmartDocs.Generation.Citations.Citation> Citations,
+        string? RequestId,
+        string? IndexGeneration);
+
+    /// <summary>The data of the <c>done</c> SSE event of /api/ask/stream.</summary>
+    /// <param name="RequestId">The request the answer was retrieved under.</param>
+    /// <param name="IndexGeneration">The index generation the request was pinned to.</param>
+    /// <param name="QueryId">The audit key of this answer, when it was audited.</param>
+    /// <param name="Strategy">The strategy the composed retriever reported, when known.</param>
+    public sealed record StreamDone(string? RequestId, string? IndexGeneration, string? QueryId, string? Strategy);
 
     public partial class Program;
 }
