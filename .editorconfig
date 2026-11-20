@@ -127,7 +127,7 @@ dotnet_naming_style.underscore_camel.capitalization = camel_case
 # Severity overrides ----------------------------------------------------------
 # CA1812: avoid uninstantiated internal classes — false-positive on placeholder types.
 dotnet_diagnostic.CA1812.severity = none
-# CA1707: identifier contains underscore — fine for sample folder names like Ch01_HelloWorldRag.
+# CA1707: identifier contains underscore — test method names use underscores (Given_x_returns_y).
 dotnet_diagnostic.CA1707.severity = none
 # IDE0290: use primary constructor — leave as suggestion, not warning.
 dotnet_diagnostic.IDE0290.severity = suggestion

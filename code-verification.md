@@ -77,7 +77,7 @@ are intentionally outside the 25-attack count. Verified by filtered run:
   attack, indexed document attack, clean, plus route/method assertions and a
   non-2xx → `HttpRequestException` case). No `AnalyzeText`/`CategoriesAnalysis`/
   `ContentSafetyClient` reference remains.
-- **Prompt Shields managed-identity bearer wiring (`Ch23_SecureAzureRag` sample).**
+- **Prompt Shields managed-identity bearer wiring (`SecureAzureRag` sample).**
   Acquire an Entra token via `DefaultAzureCredential`/`ManagedIdentityCredential`
   → `GetTokenAsync(new TokenRequestContext(["https://cognitiveservices.azure.com/.default"]), ct)`,
   set `httpClient.BaseAddress` + `Authorization = new AuthenticationHeaderValue("Bearer", token.Token)`,
@@ -109,7 +109,7 @@ Trust-by-design / compliance companion code (Option A): eight runnable
 from the lower layers — the Ch 23 provenance signer + alert sink (Security), the
 Ch 24 audit-entry + citation shapes (Generation), the Ch 22 GDPR deletion
 pipeline (Operations), and the Ch 20 faithfulness judge (Evaluation). The
-`Ch24_TrustByDesign` sample was rewired to consume the real `src/` types instead
+`TrustByDesign` sample was rewired to consume the real `src/` types instead
 of its old self-contained local definitions.
 
 ### Commands and results
@@ -138,7 +138,7 @@ grep -rEn "ChatAgent\b|IVectorStoreRecordCollection|CreateCollectionIfNotExistsA
 #   => no matches (empty).
 
 # 5. Sample runs offline
-dotnet run --project samples/Ch24_TrustByDesign
+dotnet run --project samples/TrustByDesign
 #   => exit 0. Ingests a signed corpus (incl. one user's content), logs two
 #      grounded queries, erases the user via the Ch 22 GdprDeletionPipeline,
 #      prints + verifies the signed ErasureReceipt (camelCase chapter JSON
