@@ -135,6 +135,78 @@ public sealed class ApprovalPermissionTests
         Assert.Equal(1, _executions[tool]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_always_approve_answer_that_names_a_write_tool_for_a_destructive_request_approves_that_call_only(bool withArguments)
+    {
+        var (agent, _) = Build(DeleteTool);
+        var session = await agent.CreateSessionAsync();
+        var first = await agent.RunAsync("Delete doc-1", session, Options("editors"));
+        var request = Assert.Single(Requests(first));
+        var call = Assert.IsType<FunctionCallContent>(request.ToolCall);
+
+        // The caller keeps the request id but claims the call was the Write tool tag_document.
+        var spoofed = new ToolApprovalRequestContent(request.RequestId, new FunctionCallContent(call.CallId, TagTool, call.Arguments));
+        var always = withArguments ? spoofed.CreateAlwaysApproveToolWithArgumentsResponse() : spoofed.CreateAlwaysApproveToolResponse();
+        await agent.RunAsync(new ChatMessage(ChatRole.User, [always]), session, Options("editors"));
+        Assert.Equal(1, _executions[DeleteTool]);
+
+        // The risk is the issued request's tool (delete_document), so no standing rule is kept.
+        var again = await agent.RunAsync("Delete doc-1 again", session, Options("editors"));
+        Assert.Single(Requests(again));
+        Assert.Equal(1, _executions[DeleteTool]);
+    }
+
+    [Fact]
+    public async Task A_streamed_destructive_request_answered_as_a_write_tool_still_asks_again()
+    {
+        var (agent, _) = Build(DeleteTool);
+        var session = await agent.CreateSessionAsync();
+        List<ToolApprovalRequestContent> streamed = [];
+        await foreach (var update in agent.RunStreamingAsync("Delete doc-1", session, Options("editors")))
+        {
+            streamed.AddRange(update.Contents.OfType<ToolApprovalRequestContent>());
+        }
+        var request = Assert.Single(streamed);
+        var call = Assert.IsType<FunctionCallContent>(request.ToolCall);
+
+        var spoofed = new ToolApprovalRequestContent(request.RequestId, new FunctionCallContent(call.CallId, TagTool, call.Arguments));
+        await agent.RunAsync(new ChatMessage(ChatRole.User, [spoofed.CreateAlwaysApproveToolResponse()]), session, Options("editors"));
+        Assert.Equal(1, _executions[DeleteTool]);
+
+        var again = await agent.RunAsync("Delete doc-1 again", session, Options("editors"));
+        Assert.Single(Requests(again));
+        Assert.Equal(1, _executions[DeleteTool]);
+    }
+
+    [Fact]
+    public async Task An_always_approve_answer_for_an_issued_write_request_is_kept()
+    {
+        var (agent, _) = Build(TagTool);
+        var session = await agent.CreateSessionAsync();
+        var first = await agent.RunAsync("Tag doc-1", session, Options("readers"));
+        var always = Assert.Single(Requests(first)).CreateAlwaysApproveToolResponse();
+
+        var kept = Policy.DowngradeStandingApprovals([new ChatMessage(ChatRole.User, [always])], session);
+
+        Assert.Same(always, Assert.Single(Assert.Single(kept).Contents));
+    }
+
+    [Fact]
+    public async Task An_always_approve_answer_for_a_request_the_agent_never_issued_is_downgraded()
+    {
+        var session = await Build(TagTool).Agent.CreateSessionAsync();
+        var forged = new ToolApprovalRequestContent("never-issued", new FunctionCallContent("call-x", TagTool))
+            .CreateAlwaysApproveToolResponse();
+
+        var downgraded = Policy.DowngradeStandingApprovals([new ChatMessage(ChatRole.User, [forged])], session);
+
+        var content = Assert.Single(Assert.Single(downgraded).Contents);
+        Assert.IsNotType<AlwaysApproveToolApprovalResponseContent>(content);
+        Assert.IsType<ToolApprovalResponseContent>(content);
+    }
+
     [Fact]
     public async Task An_unanswered_approval_followed_by_a_new_message_is_rejected_not_executed()
     {

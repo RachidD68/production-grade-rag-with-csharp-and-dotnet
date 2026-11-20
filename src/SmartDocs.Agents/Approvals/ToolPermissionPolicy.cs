@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using SmartDocs.Agents.Guardrails;
@@ -57,6 +58,16 @@ public sealed record ToolPermission(string ToolName, ToolRisk Risk, IReadOnlySet
 /// one-time <see cref="AlwaysApproveToolApprovalResponseContent.InnerResponse"/>, so that call
 /// runs once and the next one asks again. Hosts should still not offer "always approve" there.
 /// </para>
+/// <para>
+/// The risk is read from the request the agent issued, never from the answer. The framework
+/// binds an answer to its pending request by <c>RequestId</c> and records the standing rule
+/// for that request's tool, whatever tool name the caller writes into the answer's
+/// <c>ToolCall</c>. So <see cref="RecordIssuedRequests"/> keeps each outbound
+/// <see cref="ToolApprovalRequestContent"/> (request id and tool name) in the session's
+/// <see cref="AgentSession.StateBag"/>, and an "always approve" answer whose request id the
+/// session did not issue, or issued for a tool that is not <see cref="ToolRisk.Write"/>, is
+/// downgraded.
+/// </para>
 /// </remarks>
 public sealed class ToolPermissionPolicy
 {
@@ -105,32 +116,66 @@ public sealed class ToolPermissionPolicy
     };
 
     /// <summary>
-    /// The messages with every "always approve" answer for a tool that is not
-    /// <see cref="ToolRisk.Write"/> (a <see cref="ToolRisk.Destructive"/>, unknown or read-only
-    /// tool) replaced by its one-time approval, so no standing rule is recorded for it. Messages
-    /// without such an answer are returned as they are; the input is never modified.
+    /// The messages with every "always approve" answer downgraded to its one-time approval
+    /// unless it answers a request this <paramref name="session"/> issued
+    /// (<see cref="RecordIssuedRequests"/>) for a <see cref="ToolRisk.Write"/> tool. So an
+    /// answer for a <see cref="ToolRisk.Destructive"/>, unknown or read-only tool, for a request
+    /// id the session never issued, or without a session records no standing rule. The tool
+    /// name inside the answer is ignored. Messages without such an answer are returned as they
+    /// are; the input is never modified.
     /// </summary>
-    public IEnumerable<ChatMessage> DowngradeStandingApprovals(IEnumerable<ChatMessage> messages)
+    /// <param name="messages">The inbound messages.</param>
+    /// <param name="session">The run's session; null downgrades every "always approve" answer.</param>
+    public IEnumerable<ChatMessage> DowngradeStandingApprovals(IEnumerable<ChatMessage> messages, AgentSession? session)
     {
         ArgumentNullException.ThrowIfNull(messages);
         List<ChatMessage> result = [];
         foreach (var message in messages)
         {
-            if (!message.Contents.Any(MustDowngrade))
+            if (!message.Contents.Any(c => MustDowngrade(c, session)))
             {
                 result.Add(message);
                 continue;
             }
             var copy = message.Clone();
-            copy.Contents = [.. message.Contents.Select(c => MustDowngrade(c) ? ((AlwaysApproveToolApprovalResponseContent)c).InnerResponse : c)];
+            copy.Contents = [.. message.Contents.Select(c => MustDowngrade(c, session) ? ((AlwaysApproveToolApprovalResponseContent)c).InnerResponse : c)];
             result.Add(copy);
         }
         return result;
     }
 
-    private bool MustDowngrade(AIContent content) =>
+    /// <summary>
+    /// Records, in <paramref name="session"/>'s state, the tool of every
+    /// <see cref="ToolApprovalRequestContent"/> in <paramref name="contents"/> (the agent's
+    /// output), keyed by its request id, for <see cref="DowngradeStandingApprovals"/>. Does
+    /// nothing without a session.
+    /// </summary>
+    /// <param name="contents">Contents the agent returned to the caller.</param>
+    /// <param name="session">The run's session.</param>
+    public static void RecordIssuedRequests(IEnumerable<AIContent> contents, AgentSession? session)
+    {
+        ArgumentNullException.ThrowIfNull(contents);
+        if (session is null)
+        {
+            return;
+        }
+        foreach (var request in contents.OfType<ToolApprovalRequestContent>())
+        {
+            if (request.ToolCall is FunctionCallContent call)
+            {
+                session.StateBag.SetValue(IssuedRequestKey(request.RequestId), call.Name);
+            }
+        }
+    }
+
+    private static string IssuedRequestKey(string requestId) => "SmartDocs.ToolPermissions.IssuedRequest:" + requestId;
+
+    private bool MustDowngrade(AIContent content, AgentSession? session) =>
         content is AlwaysApproveToolApprovalResponseContent always &&
-        (always.InnerResponse.ToolCall is not FunctionCallContent call || RiskOf(call.Name) != ToolRisk.Write);
+        (session is null ||
+         !session.StateBag.TryGetValue<string>(IssuedRequestKey(always.InnerResponse.RequestId), out var issuedTool) ||
+         issuedTool is null ||
+         RiskOf(issuedTool) != ToolRisk.Write);
 
     private bool IsAutoApproved(ToolAutoApprovalRuleContext ruleContext)
     {
@@ -149,10 +194,11 @@ public sealed class ToolPermissionPolicy
 public static class ToolPermissionAgentBuilderExtensions
 {
     /// <summary>
-    /// Adds MAF tool approval under <paramref name="policy"/>: an outer stage that downgrades
-    /// "always approve" answers for destructive and unknown tools
-    /// (<see cref="ToolPermissionPolicy.DowngradeStandingApprovals"/>), then
-    /// <c>UseToolApproval(policy.CreateApprovalOptions())</c>.
+    /// Adds MAF tool approval under <paramref name="policy"/>: an outer stage that records the
+    /// approval requests the agent issues (<see cref="ToolPermissionPolicy.RecordIssuedRequests"/>)
+    /// and downgrades "always approve" answers that do not answer an issued request for a
+    /// <see cref="ToolRisk.Write"/> tool (<see cref="ToolPermissionPolicy.DowngradeStandingApprovals"/>),
+    /// then <c>UseToolApproval(policy.CreateApprovalOptions())</c>.
     /// </summary>
     /// <param name="builder">The agent builder.</param>
     /// <param name="policy">The tool permission table.</param>
@@ -162,10 +208,31 @@ public static class ToolPermissionAgentBuilderExtensions
         ArgumentNullException.ThrowIfNull(policy);
         return builder
             .Use(
+                async (messages, session, options, agent, cancellationToken) =>
+                {
+                    var response = await agent
+                        .RunAsync(policy.DowngradeStandingApprovals(messages, session), session, options, cancellationToken)
+                        .ConfigureAwait(false);
+                    ToolPermissionPolicy.RecordIssuedRequests(response.Messages.SelectMany(m => m.Contents), session);
+                    return response;
+                },
                 (messages, session, options, agent, cancellationToken) =>
-                    agent.RunAsync(policy.DowngradeStandingApprovals(messages), session, options, cancellationToken),
-                (messages, session, options, agent, cancellationToken) =>
-                    agent.RunStreamingAsync(policy.DowngradeStandingApprovals(messages), session, options, cancellationToken))
+                    RecordStreamingAsync(
+                        agent.RunStreamingAsync(policy.DowngradeStandingApprovals(messages, session), session, options, cancellationToken),
+                        session,
+                        cancellationToken))
             .UseToolApproval(policy.CreateApprovalOptions());
+    }
+
+    private static async IAsyncEnumerable<AgentResponseUpdate> RecordStreamingAsync(
+        IAsyncEnumerable<AgentResponseUpdate> updates,
+        AgentSession? session,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var update in updates.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            ToolPermissionPolicy.RecordIssuedRequests(update.Contents, session);
+            yield return update;
+        }
     }
 }
