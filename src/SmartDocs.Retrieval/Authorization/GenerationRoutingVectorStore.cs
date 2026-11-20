@@ -16,9 +16,13 @@ namespace SmartDocs.Retrieval.Authorization;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The generation is looked up once in the <see cref="IIndexGenerationRegistry"/> and
-/// opened once with <see cref="IGenerationIndexProvisioner.Open"/>, which never creates an
-/// index; one store per generation id is then reused. A pinned generation stays queryable
+/// Every search looks the generation up in the <see cref="IIndexGenerationRegistry"/>
+/// with the caller's own cancellation token, so a generation that has since been
+/// <see cref="IndexGenerationState.Collected"/> or <see cref="IndexGenerationState.Failed"/>
+/// is refused on its next read, and one caller's cancellation never fails another.
+/// The physical index is opened once per generation id with
+/// <see cref="IGenerationIndexProvisioner.Open"/>, which never creates an index and never
+/// calls the server, and that store is reused. A pinned generation stays queryable
 /// through the lifecycle's retention period, so in-flight requests finish on it.
 /// </para>
 /// <para>
@@ -34,7 +38,7 @@ public sealed class GenerationRoutingVectorStore : IVectorStore
     private readonly IGenerationIndexProvisioner _provisioner;
     private readonly IRetrievalContextAccessor _accessor;
     private readonly string _logicalName;
-    private readonly ConcurrentDictionary<string, Lazy<Task<(IndexGeneration Generation, IVectorStore Store)>>> _stores = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Lazy<IVectorStore>> _stores = new(StringComparer.Ordinal);
 
     /// <summary>Create the routing store.</summary>
     /// <param name="generations">The generation registry the pinned id is resolved in.</param>
@@ -90,34 +94,23 @@ public sealed class GenerationRoutingVectorStore : IVectorStore
 
     private async Task<IVectorStore> OpenAsync(RetrievalContext ctx, CancellationToken cancellationToken)
     {
-        var lazy = _stores.GetOrAdd(ctx.IndexGeneration, id => new Lazy<Task<(IndexGeneration Generation, IVectorStore Store)>>(() => ResolveAsync(id, cancellationToken)));
-        (IndexGeneration Generation, IVectorStore Store) opened;
-        try
-        {
-            opened = await lazy.Value.ConfigureAwait(false);
-        }
-        catch
-        {
-            _stores.TryRemove(new KeyValuePair<string, Lazy<Task<(IndexGeneration Generation, IVectorStore Store)>>>(ctx.IndexGeneration, lazy));
-            throw;
-        }
-        if (!string.Equals(opened.Generation.PhysicalIndexName, ctx.PhysicalIndexName, StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException(
-                $"Request '{ctx.RequestId}' is pinned to '{ctx.PhysicalIndexName}', but generation '{ctx.IndexGeneration}' is the physical index '{opened.Generation.PhysicalIndexName}'.");
-        }
-        return opened.Store;
-    }
-
-    private async Task<(IndexGeneration Generation, IVectorStore Store)> ResolveAsync(string generationId, CancellationToken cancellationToken)
-    {
-        var generation = await _generations.GetAsync(generationId, cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidOperationException($"Generation '{generationId}' is not in the generation registry.");
+        // The registry is read on every open, with this caller's token: the state check
+        // is never served from a cache, and nothing here is shared between callers but
+        // the opened store.
+        var generation = await _generations.GetAsync(ctx.IndexGeneration, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"Generation '{ctx.IndexGeneration}' is not in the generation registry.");
         if (generation.State is IndexGenerationState.Collected or IndexGenerationState.Failed)
         {
-            throw new InvalidOperationException($"Generation '{generationId}' is {generation.State} and cannot be read.");
+            throw new InvalidOperationException($"Generation '{generation.Id}' is {generation.State} and cannot be read.");
         }
-        return (generation, _provisioner.Open(generation));
+        if (!string.Equals(generation.PhysicalIndexName, ctx.PhysicalIndexName, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Request '{ctx.RequestId}' is pinned to '{ctx.PhysicalIndexName}', but generation '{ctx.IndexGeneration}' is the physical index '{generation.PhysicalIndexName}'.");
+        }
+
+        // Open is synchronous and never calls the server, so the Lazy captures no token.
+        return _stores.GetOrAdd(generation.Id, _ => new Lazy<IVectorStore>(() => _provisioner.Open(generation))).Value;
     }
 
     private static NotSupportedException WritesRefused() =>

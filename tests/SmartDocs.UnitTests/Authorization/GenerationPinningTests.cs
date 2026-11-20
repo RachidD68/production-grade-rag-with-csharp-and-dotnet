@@ -3,6 +3,7 @@ using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Generations;
+using SmartDocs.Core.Registry;
 using SmartDocs.Retrieval.Authorization;
 using SmartDocs.Retrieval.VectorStores;
 
@@ -98,6 +99,51 @@ public sealed class GenerationPinningTests
         await routing.EnsureCollectionExistsAsync();   // never creates: a reader only opens
     }
 
+    [Fact]
+    public async Task A_first_caller_that_cancels_does_not_fail_a_concurrent_second_caller()
+    {
+        var fixture = await Fixture.CreateAsync();
+        var registry = new GatedRegistry(fixture.Generations);
+        var routing = new GenerationRoutingVectorStore(registry, fixture.Provisioner, new AmbientRetrievalContextAccessor());
+        using var first = new CancellationTokenSource();
+
+        Task<IReadOnlyList<RetrievalResult>> a, b;
+        using (AmbientRetrievalContextAccessor.Begin(Context(fixture.G1.Id, fixture.G1.PhysicalIndexName)))
+        {
+            a = routing.SearchAsync(Vector, 1, cancellationToken: first.Token);
+            b = routing.SearchAsync(Vector, 1);
+        }
+        await first.CancelAsync();
+        registry.Open();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => a);
+        Assert.Equal("g1 text", Assert.Single(await b).Chunk.Text);
+    }
+
+    [Fact]
+    public async Task Generation_state_is_rechecked_on_every_open_not_only_the_first()
+    {
+        var fixture = await Fixture.CreateAsync();
+        var counting = new CountingProvisioner(fixture.Provisioner);
+        var routing = new GenerationRoutingVectorStore(fixture.Generations, counting, new AmbientRetrievalContextAccessor());
+        var ctx = Context(fixture.G1.Id, fixture.G1.PhysicalIndexName);
+
+        using (AmbientRetrievalContextAccessor.Begin(ctx))
+        {
+            Assert.Single(await routing.SearchAsync(Vector, 1));
+        }
+
+        var g1 = await fixture.Generations.TransitionAsync(fixture.G1.Id, IndexGenerationState.Retired, fixture.G1.Revision, "superseded");
+        await fixture.Generations.TransitionAsync(g1.Id, IndexGenerationState.Collected, g1.Revision, "collected");
+
+        using (AmbientRetrievalContextAccessor.Begin(ctx))
+        {
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => routing.SearchAsync(Vector, 1));
+            Assert.Contains("Collected", ex.Message, StringComparison.Ordinal);
+        }
+        Assert.Equal(1, counting.Opens);
+    }
+
     private static readonly float[] Vector = [1f, 0f, 0f, 0f];
 
     private static RetrievalContext Context(string generation, string physical, string requestId = "req-1")
@@ -160,6 +206,37 @@ public sealed class GenerationPinningTests
             g = await Generations.TransitionAsync(g.Id, IndexGenerationState.Validating, g.Revision, "validate");
             return await Generations.TransitionAsync(g.Id, IndexGenerationState.Ready, g.Revision, "gates passed");
         }
+    }
+
+    /// <summary>A registry whose lookups wait at a gate, honoring each caller's own token.</summary>
+    private sealed class GatedRegistry(IIndexGenerationRegistry inner) : IIndexGenerationRegistry
+    {
+        private readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public RegistryDurability Durability => inner.Durability;
+
+        public void Open() => _gate.TrySetResult();
+
+        public async Task<IndexGeneration?> GetAsync(string generationId, CancellationToken cancellationToken = default)
+        {
+            await _gate.Task.WaitAsync(cancellationToken);
+            return await inner.GetAsync(generationId, cancellationToken);
+        }
+
+        public IAsyncEnumerable<IndexGeneration> ListAsync(CancellationToken cancellationToken = default) => inner.ListAsync(cancellationToken);
+
+        public Task<IndexGeneration> CreateAsync(IndexGenerationSpec spec, CancellationToken cancellationToken = default) =>
+            inner.CreateAsync(spec, cancellationToken);
+
+        public Task<IndexGeneration> TransitionAsync(
+            string generationId,
+            IndexGenerationState to,
+            long expectedRevision,
+            string reason,
+            GenerationValidationReport? validation = null,
+            long? erasureWatermark = null,
+            CancellationToken cancellationToken = default) =>
+            inner.TransitionAsync(generationId, to, expectedRevision, reason, validation, erasureWatermark, cancellationToken);
     }
 
     private sealed class CountingProvisioner(IGenerationIndexProvisioner inner) : IGenerationIndexProvisioner
