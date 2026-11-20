@@ -1,0 +1,122 @@
+using System.Globalization;
+using SmartDocs.Core.Offline;
+
+namespace SmartDocs.Operations.Generations;
+
+/// <summary>
+/// The options of <c>tools/SmartDocs.Reindex</c> that compose the tool rather than
+/// parameterize one command: where the state lives, which backend and pointer it writes,
+/// and which embedder a <c>build</c> uses. <see cref="TrySplit"/> takes them out of the
+/// command line and leaves the rest to <see cref="ReindexCli"/>.
+/// </summary>
+public sealed record ReindexHostOptions
+{
+    /// <summary>The usage lines of the host options, printed after <see cref="ReindexCli.Usage"/>.</summary>
+    public const string Usage = """
+        host options (any command):
+          --state <dir>        state folder (default ./.smartdocs-reindex)
+          --qdrant <host:port> Qdrant gRPC endpoint; --alias <name> (default smartdocs); --tenant <id> (default default)
+          --embedder offline|ollama|openai|azure-openai   (default offline: bag-of-words-256/256)
+          --model <id> --dimensions <n> --endpoint <url>  the embedder of a build (default: the generation spec's model)
+        """;
+
+    /// <summary>The <c>--state</c> folder; <see langword="null"/> for <c>./.smartdocs-reindex</c>.</summary>
+    public string? State { get; init; }
+
+    /// <summary>The Qdrant gRPC endpoint (<c>host:port</c>), when the generations live in Qdrant.</summary>
+    public string? Qdrant { get; init; }
+
+    /// <summary>The logical index name; it must equal the API's <c>SmartDocs:Generations:Alias</c>.</summary>
+    public string Alias { get; init; } = "smartdocs";
+
+    /// <summary>The tenant stamped on the documents a directory source reads.</summary>
+    public string Tenant { get; init; } = "default";
+
+    /// <summary>The embedder kind, one of <see cref="ReindexEmbedders.Kinds"/>.</summary>
+    public string Embedder { get; init; } = ReindexEmbedders.Offline;
+
+    /// <summary>The embedding model (an Azure OpenAI deployment name); the generation spec's model when <see langword="null"/>.</summary>
+    public string? Model { get; init; }
+
+    /// <summary>The model's vector width; the generation spec's dimensions when <see langword="null"/>.</summary>
+    public int? Dimensions { get; init; }
+
+    /// <summary>The embedder's endpoint (Ollama, an OpenAI-compatible base address, or the Azure OpenAI resource).</summary>
+    public string? Endpoint { get; init; }
+
+    /// <summary>
+    /// Split <paramref name="args"/> into the command line of <see cref="ReindexCli"/> and the
+    /// host options. <c>--model</c> and <c>--dimensions</c> belong to <c>discover</c> (the
+    /// spec) on a discover, and to the embedder on every other command.
+    /// </summary>
+    /// <param name="args">The process arguments.</param>
+    /// <param name="cli">The arguments left for <see cref="ReindexCli"/>.</param>
+    /// <param name="host">The host options.</param>
+    /// <param name="error">Why the host options are invalid; <see langword="null"/> when they are valid.</param>
+    /// <returns><see langword="true"/> when the host options are valid.</returns>
+    public static bool TrySplit(IReadOnlyList<string> args, out List<string> cli, out ReindexHostOptions host, out string? error)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        cli = [];
+        host = new ReindexHostOptions();
+        error = null;
+        var discover = args.Count > 0 && args[0] == "discover";
+        for (var i = 0; i < args.Count; i++)
+        {
+            var name = args[i];
+            var isHostOption = name switch
+            {
+                "--state" or "--qdrant" or "--alias" or "--tenant" or "--embedder" or "--endpoint" => true,
+                "--model" or "--dimensions" => !discover,
+                _ => false,
+            };
+            if (!isHostOption)
+            {
+                cli.Add(name);
+                continue;
+            }
+            if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+            {
+                error = $"{name} needs a value.";
+                return false;
+            }
+            var value = args[++i];
+            switch (name)
+            {
+                case "--state": host = host with { State = value }; break;
+                case "--qdrant": host = host with { Qdrant = value }; break;
+                case "--alias": host = host with { Alias = value }; break;
+                case "--tenant": host = host with { Tenant = value }; break;
+                case "--embedder": host = host with { Embedder = value }; break;
+                case "--endpoint": host = host with { Endpoint = value }; break;
+                case "--model": host = host with { Model = value }; break;
+                default:
+                    if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var dimensions) || dimensions <= 0)
+                    {
+                        error = $"--dimensions must be a positive integer, not '{value}'.";
+                        return false;
+                    }
+                    host = host with { Dimensions = dimensions };
+                    break;
+            }
+        }
+        error = host.Validate();
+        return error is null;
+    }
+
+    private string? Validate()
+    {
+        if (!ReindexEmbedders.Kinds.Contains(Embedder, StringComparer.Ordinal))
+        {
+            return $"unknown embedder '{Embedder}': use one of {string.Join(", ", ReindexEmbedders.Kinds)}.";
+        }
+        if (Embedder == ReindexEmbedders.Offline
+            && ((Model is not null && Model != HashingEmbeddingGenerator.ModelId)
+                || (Dimensions is not null && Dimensions != HashingEmbeddingGenerator.Dimensions)))
+        {
+            return string.Create(CultureInfo.InvariantCulture,
+                $"the offline embedder is {HashingEmbeddingGenerator.ModelId}/{HashingEmbeddingGenerator.Dimensions}: pass --embedder ollama, openai or azure-openai to build with another model.");
+        }
+        return null;
+    }
+}

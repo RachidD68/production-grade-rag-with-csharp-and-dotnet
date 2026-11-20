@@ -1,6 +1,8 @@
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
+using Microsoft.Extensions.AI;
 using SmartDocs.Core.Generations;
+using SmartDocs.Core.Offline;
 using SmartDocs.Ingestion.Chunking;
 using SmartDocs.Ingestion.Generations;
 using SmartDocs.Operations;
@@ -284,5 +286,112 @@ public sealed class ReindexCliTests
             ex.Message);
         Assert.False(Directory.Exists(dir.File("registry")));
         Assert.False(Directory.Exists(dir.File("generations")));
+    }
+
+    private static readonly Dictionary<string, string> Keys = new(StringComparer.Ordinal)
+    {
+        ["OPENAI_API_KEY"] = "sk-test-only",
+        ["AZURE_OPENAI_API_KEY"] = "azure-test-only",
+    };
+
+    private static string? Environment(string name) => Keys.GetValueOrDefault(name);
+
+    [Fact]
+    public void Host_options_leave_the_command_its_own_options_and_take_the_embedder_ones()
+    {
+        var ok = ReindexHostOptions.TrySplit(
+            ["build", "g-1", "--source", "./docs", "--embedder", "ollama", "--model", "nomic-embed-text", "--dimensions", "768",
+             "--endpoint", "http://ollama.internal:11434", "--state", "st", "--allow-partial"],
+            out var cli, out var host, out var error);
+
+        Assert.True(ok, error);
+        Assert.Equal(["build", "g-1", "--source", "./docs", "--allow-partial"], cli);
+        Assert.Equal(new ReindexHostOptions { State = "st", Embedder = "ollama", Model = "nomic-embed-text", Dimensions = 768, Endpoint = "http://ollama.internal:11434" }, host);
+    }
+
+    [Fact]
+    public void Discover_keeps_model_and_dimensions_for_the_spec_and_the_embedder_defaults_to_offline()
+    {
+        var ok = ReindexHostOptions.TrySplit(["discover", "--model", "text-embedding-3-large", "--dimensions", "3072"], out var cli, out var host, out var error);
+
+        Assert.True(ok, error);
+        Assert.Equal(["discover", "--model", "text-embedding-3-large", "--dimensions", "3072"], cli);
+        Assert.Equal(ReindexEmbedders.Offline, host.Embedder);
+        Assert.Null(host.Model);
+    }
+
+    [Theory]
+    [InlineData("unknown embedder 'word2vec'", "build", "g-1", "--embedder", "word2vec")]
+    [InlineData("--dimensions must be a positive integer", "build", "g-1", "--embedder", "openai", "--dimensions", "many")]
+    [InlineData("the offline embedder is bag-of-words-256/256", "build", "g-1", "--model", "text-embedding-3-large")]
+    public void Bad_embedder_options_are_a_usage_error(string expected, params string[] args)
+    {
+        Assert.False(ReindexHostOptions.TrySplit(args, out _, out _, out var error));
+        Assert.Contains(expected, error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("ollama", null, "ollama", "http://localhost:11434/")]
+    [InlineData("openai", null, "openai", "https://api.openai.com/v1")]
+    [InlineData("azure-openai", "https://my-aoai.openai.azure.com", "openai", "https://my-aoai.openai.azure.com/openai/v1/")]
+    public async Task The_embedder_kind_selects_the_provider_client_and_the_model_of_the_spec(string kind, string? endpoint, string provider, string providerUri)
+    {
+        var harness = new ReindexHarness();
+        var generation = await harness.Commands.DiscoverAsync(ReindexFixtures.Spec with { Embedding = new EmbeddingProfile("text-embedding-3-large", 3072, "cosine") });
+        var host = new ReindexHostOptions { Embedder = kind, Endpoint = endpoint };
+
+        var embedder = ReindexEmbedders.For(host, Environment)(generation);
+        using var generator = ReindexEmbedders.CreateGenerator(host, "text-embedding-3-large", Environment);
+
+        Assert.Equal(("text-embedding-3-large", 3072), (embedder.EmbeddingModel, embedder.Dimensions));
+        var metadata = generator.GetService<EmbeddingGeneratorMetadata>();
+        Assert.NotNull(metadata);
+        Assert.Equal(provider, metadata.ProviderName);
+        Assert.Equal(new Uri(providerUri), metadata.ProviderUri);
+        Assert.Equal("text-embedding-3-large", metadata.DefaultModelId);
+    }
+
+    [Fact]
+    public async Task The_offline_embedder_is_the_default_and_is_refused_for_a_spec_of_another_model()
+    {
+        var harness = new ReindexHarness();
+        var offline = new ReindexHostOptions();
+        var spec = ReindexFixtures.Spec with { Embedding = new EmbeddingProfile("text-embedding-3-large", 3072, "cosine") };
+        var generation = await harness.Commands.DiscoverAsync(spec);
+        var commands = new ReindexCommands(harness.Lifecycle, harness.Generations, harness.Pointer, harness.Provisioner, harness.Documents,
+            ReindexEmbedders.For(offline, Environment), time: harness.Time);
+
+        using var generator = ReindexEmbedders.CreateGenerator(offline, HashingEmbeddingGenerator.ModelId, Environment);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => commands.BuildAsync(generation.Id, ReindexFixtures.Source(ReindexFixtures.Corpus)));
+
+        Assert.IsType<HashingEmbeddingGenerator>(generator);
+        Assert.EndsWith("but the embedder is bag-of-words-256/256.", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_embedder_model_other_than_the_spec_is_refused_before_the_index_is_created()
+    {
+        var harness = new ReindexHarness();
+        var generation = await harness.Commands.DiscoverAsync(ReindexFixtures.Spec with { Embedding = new EmbeddingProfile("text-embedding-3-large", 3072, "cosine") });
+        var host = new ReindexHostOptions { Embedder = "openai", Model = "text-embedding-3-small", Dimensions = 1536 };
+        var commands = new ReindexCommands(harness.Lifecycle, harness.Generations, harness.Pointer, harness.Provisioner, harness.Documents,
+            ReindexEmbedders.For(host, Environment), time: harness.Time);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => commands.BuildAsync(generation.Id, ReindexFixtures.Source(ReindexFixtures.Corpus)));
+
+        Assert.Equal($"Generation '{generation.Id}' is specified for text-embedding-3-large/3072, but the embedder is text-embedding-3-small/1536.", ex.Message);
+        Assert.Throws<InvalidOperationException>(() => harness.Provisioner.Open(generation));
+    }
+
+    [Theory]
+    [InlineData("openai", "OPENAI_API_KEY")]
+    [InlineData("azure-openai", "AZURE_OPENAI_API_KEY")]
+    public void A_hosted_embedder_without_its_key_is_refused_with_the_variable_to_set(string kind, string variable)
+    {
+        var host = new ReindexHostOptions { Embedder = kind, Endpoint = "https://my-aoai.openai.azure.com" };
+
+        var ex = Assert.Throws<InvalidOperationException>(() => ReindexEmbedders.CreateGenerator(host, "text-embedding-3-large", _ => null));
+
+        Assert.Contains(variable, ex.Message, StringComparison.Ordinal);
     }
 }

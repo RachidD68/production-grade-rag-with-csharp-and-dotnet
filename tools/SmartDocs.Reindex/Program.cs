@@ -15,9 +15,12 @@
 // this tool is THE writer and the API and MCP hosts read beside it. With --qdrant, each
 // generation is a Qdrant collection "{alias}__{id}" and the active pointer is the Qdrant
 // alias; without it only discover, retire and status run (an in-memory index would not
-// outlive the process). The embedder is the offline bag-of-words model. A build chunks
-// with the chunker the generation spec names and stamps the parsers it lists.
+// outlive the process). A build chunks with the chunker the generation spec names, stamps
+// the parsers it lists, and embeds with --embedder (default offline: bag-of-words-256/256;
+// or ollama, openai, azure-openai with the spec's model). See ReindexHostOptions.Usage.
 
+using System.ClientModel;
+using Azure.Identity;
 using Microsoft.Extensions.Logging.Abstractions;
 using Qdrant.Client;
 using SmartDocs.Core.Abstractions;
@@ -35,7 +38,12 @@ using SmartDocs.Operations.Generations;
 using SmartDocs.Retrieval.Generations;
 using SmartDocs.Retrieval.VectorStores;
 
-var (cli, host) = SplitHostOptions(args);
+if (!ReindexHostOptions.TrySplit(args, out var cli, out var host, out var hostError))
+{
+    await Console.Error.WriteLineAsync("error: " + hostError);
+    await Console.Error.WriteLineAsync(ReindexCli.Usage + Environment.NewLine + ReindexHostOptions.Usage);
+    return 2;
+}
 if (cli.Count == 0 || cli[0] == "demo")
 {
     return await DemoAsync();
@@ -84,7 +92,14 @@ else
 using (qdrant)
 {
     var lifecycle = new IndexGenerationLifecycle(generations, pointer, provisioner, erasures, documents);
-    var commands = new ReindexCommands(lifecycle, generations, pointer, provisioner, documents, _ => OfflineEmbedder());
+    // The embedder of a build: offline by default, or Ollama / OpenAI / Azure OpenAI
+    // (keys from the environment; Azure OpenAI without a key signs in with Entra ID).
+    AuthenticationTokenProvider? azureCredential =
+        host.Embedder == ReindexEmbedders.AzureOpenAI && Environment.GetEnvironmentVariable(ReindexEmbedders.AzureOpenAIKeyVariable) is null
+            ? new DefaultAzureCredential()
+            : null;
+    var commands = new ReindexCommands(lifecycle, generations, pointer, provisioner, documents,
+        ReindexEmbedders.For(host, Environment.GetEnvironmentVariable, azureCredential));
     // The build reads --source with the chunker the generation's spec names and the parsers it lists.
     return await ReindexCli.RunAsync(
         cli, commands, Console.Out, Console.Error,
@@ -150,28 +165,6 @@ static async Task<int> DemoAsync()
 static IEmbeddingService OfflineEmbedder() =>
     new EmbeddingService(new HashingEmbeddingGenerator(), HashingEmbeddingGenerator.ModelId,
         HashingEmbeddingGenerator.Dimensions, NullLogger<EmbeddingService>.Instance);
-
-static (List<string> Cli, HostOptions Host) SplitHostOptions(string[] args)
-{
-    var cli = new List<string>();
-    var host = new HostOptions();
-    for (var i = 0; i < args.Length; i++)
-    {
-        var value = i + 1 < args.Length ? args[i + 1] : null;
-        switch (args[i])
-        {
-            case "--state" when value is not null: host = host with { State = value }; i++; break;
-            case "--qdrant" when value is not null: host = host with { Qdrant = value }; i++; break;
-            case "--alias" when value is not null: host = host with { Alias = value }; i++; break;
-            case "--tenant" when value is not null: host = host with { Tenant = value }; i++; break;
-            default: cli.Add(args[i]); break;
-        }
-    }
-    return (cli, host);
-}
-
-/// <summary>Where the tool keeps its state and which backend it writes.</summary>
-internal sealed record HostOptions(string? State = null, string? Qdrant = null, string Alias = "smartdocs", string Tenant = "default");
 
 /// <summary>Refuses every index operation: without --qdrant there is no index that outlives the process.</summary>
 internal sealed class NoIndexProvisioner : IGenerationIndexProvisioner

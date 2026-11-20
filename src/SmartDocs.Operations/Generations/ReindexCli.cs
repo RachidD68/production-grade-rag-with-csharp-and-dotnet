@@ -264,7 +264,7 @@ public static class ReindexCli
 
     private static async Task<int> UsageAsync(TextWriter error)
     {
-        await error.WriteLineAsync(Usage).ConfigureAwait(false);
+        await error.WriteLineAsync(Usage + Environment.NewLine + ReindexHostOptions.Usage).ConfigureAwait(false);
         return 2;
     }
 }

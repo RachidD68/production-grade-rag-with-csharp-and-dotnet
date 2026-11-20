@@ -10,6 +10,7 @@ The tool is `tools/SmartDocs.Reindex` (assembly `smartdocs-reindex`). It is the 
 
 ```text
 smartdocs-reindex <command> [options]   [--state <dir>] [--qdrant host:port] [--alias <name>] [--tenant <id>]
+                                        [--embedder offline|ollama|openai|azure-openai] [--model <id>] [--dimensions <n>] [--endpoint <url>]
   discover --model <id> --dimensions <n> [--distance cosine|dot|euclid] [--chunker <id>]
            [--parser <name>/<version>] [--format <index-format>] [--reason <text>]
   build <generation-id> --source <path> [--allow-partial]
@@ -27,6 +28,11 @@ smartdocs-reindex <command> [options]   [--state <dir>] [--qdrant host:port] [--
 | `--qdrant` | none | Qdrant gRPC endpoint. Each generation is the collection `{alias}__{id}`; the active pointer is the Qdrant alias `{alias}` |
 | `--alias` | `smartdocs` | Logical index name. It must equal the API's `SmartDocs:Generations:Alias` |
 | `--tenant` | `default` | Tenant stamped on the documents that `build --source` reads |
+| `--embedder` | `offline` | The embedder of `build`. `offline` is the deterministic bag-of-words model **`bag-of-words-256`** (256 dimensions, no network): it can only build a generation discovered with `--model bag-of-words-256 --dimensions 256`. `ollama`, `openai` and `azure-openai` embed with the generation's model through the same client factory as the API |
+| `--model`, `--dimensions` | the generation spec's | On any command but `discover` (where they define the spec), the embedder's model (the Azure OpenAI deployment name) and its native vector width. A model or width other than the spec's is refused before the index is created |
+| `--endpoint` | Ollama `http://localhost:11434` | The embedder's endpoint: the Ollama server, an OpenAI-compatible base address, or the Azure OpenAI resource (else `AZURE_OPENAI_ENDPOINT`) |
+
+Keys never go on the command line: `--embedder openai` reads `OPENAI_API_KEY`, and `--embedder azure-openai` reads `AZURE_OPENAI_API_KEY` or, when it is not set, signs in with Entra ID (`DefaultAzureCredential`).
 
 `build`, `validate`, `publish`, `rollback` and `collect` need a vector backend. Without `--qdrant` the tool refuses them, because an in-memory index would not outlive the process. Only `discover`, `retire` and `status` run without one.
 
@@ -80,14 +86,17 @@ dotnet run --project tools/SmartDocs.Reindex -- discover \
   --state ./state --qdrant localhost:6334
 ```
 
-The tool prints the id it assigned, for example `discovered g-20261119-002 (smartdocs__g-20261119-002) ...`. Use that id in the steps below.
+The tool prints the id it assigned, for example `discovered g-20261119-002 (smartdocs__g-20261119-002) ...`. Use that id in the steps below. The spec now says `text-embedding-3-large/3072`, so the build must embed with that model: the default offline embedder (`bag-of-words-256`) would be refused.
 
 ### 2. Build it
 
 ```bash
 dotnet run --project tools/SmartDocs.Reindex -- build g-20261119-002 \
-  --source ./data/hr-policies --state ./state --qdrant localhost:6334
+  --source ./data/hr-policies --state ./state --qdrant localhost:6334 \
+  --embedder azure-openai --endpoint https://my-aoai.openai.azure.com --model text-embedding-3-large
 ```
+
+`--model` names the Azure OpenAI deployment; it must equal the spec's model id, so name the deployment after the model. The build reads `--source` with the chunker the spec names (`recursive-<n>` or `sentence-<n>`; an unknown id is refused) and stamps each file with the first spec parser that reads its extension (`plain-text` reads `*.txt` and `*.md`, `markdown*` reads `*.md`).
 
 The result line counts the documents `published`, `unchanged`, `rejected`, `stale` and `skipped`, and each problem follows on its own `  ! ` line. A rejected document failed its document contract (Chapter 5); a stale one is older than the revision the generation already holds. Either one makes `build` exit `3`: the generation is missing documents, so fix the source and run `build` again. The backfill is idempotent. Pass `--allow-partial` only when you accept a generation without those documents; `build` then exits `0`.
 
