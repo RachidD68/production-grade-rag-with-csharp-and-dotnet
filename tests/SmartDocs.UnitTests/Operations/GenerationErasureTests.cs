@@ -1,3 +1,4 @@
+using SmartDocs.Core.Documents;
 using SmartDocs.Core.Generations;
 using SmartDocs.Core.Registry;
 using SmartDocs.Operations;
@@ -245,6 +246,43 @@ public sealed class GenerationErasureTests
             harness.Time.GetUtcNow(), sourceSequence: 3);
 
         Assert.True(await store.CountRemainingAsync(Subject) > 0);
+    }
+
+    // A row written straight into the index, with no registry manifest behind it.
+    private static EmbeddedChunk UnlistedRow(IndexGeneration generation, string tenantId, string documentId, int index, string text)
+    {
+        var metadata = new DocumentMetadata(documentId, "hr-policies", "HR", "Paris", "Internal", "Policy", 2026, "author",
+            new DateOnly(2026, 1, 1), "Title " + documentId)
+        {
+            TenantId = tenantId,
+            DocumentVersion = "v1",
+            IndexGeneration = generation.Id,
+        };
+        var chunk = new DocumentChunk($"{documentId}#{index}", documentId, index, text, 0, text.Length, metadata);
+        return new EmbeddedChunk(chunk, GenerationFixtures.Vector, "hashing-256");
+    }
+
+    [Fact]
+    public async Task Other_tenants_rows_that_fill_the_probe_page_do_not_hide_the_subjects_unlisted_row()
+    {
+        var harness = new LifecycleHarness();
+        var (g1, index) = await harness.PreparingAsync();
+        await index.UpsertAsync(
+        [
+            UnlistedRow(g1, "tenant-b", "doc-2", 0, Kept),
+            UnlistedRow(g1, "tenant-b", "doc-2", 1, Kept),
+            UnlistedRow(g1, "tenant-b", "doc-2", 2, Kept),
+            UnlistedRow(g1, "tenant-a", "doc-2", 0, Erased),
+        ]);
+        var store = new GenerationAwareErasureStore(
+            harness.Registry, harness.Provisioner, harness.Documents, harness.Erasures, Inventory(), GenerationFixtures.Vector,
+            pageSize: 2, time: harness.Time);
+
+        Assert.Equal(1, await store.CountRemainingAsync(Subject));
+        Assert.Equal(1, await store.EraseAsync(Subject));
+
+        Assert.Equal(0, await store.CountRemainingAsync(Subject));
+        Assert.Equal([Kept, Kept, Kept], await GenerationFixtures.TextsAsync(index));
     }
 
     private static async Task<List<T>> ToListAsync<T>(IAsyncEnumerable<T> source)

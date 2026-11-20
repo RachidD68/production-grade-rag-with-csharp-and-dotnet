@@ -65,7 +65,9 @@ public interface IReceiptAwareErasureStore : IErasureStore
 /// configured default). Without one the store refuses to run: guessing would erase
 /// another tenant's document with the same id. Rows stamped with another tenant are never
 /// touched. Unstamped legacy rows of the named document (no tenant, unreadable under a
-/// retrieval context) are erased too.
+/// retrieval context) are erased too. The tenant clause is part of the probe's store
+/// filter, so other tenants' rows that share a document id cannot fill a probe page and
+/// hide rows of the subject that no registry manifest lists.
 /// </para>
 /// <para>
 /// A document in <see cref="SubjectDataFootprint.SourceDocumentIds"/> is erased whole and
@@ -203,7 +205,7 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         foreach (var generation in await ErasableGenerationsAsync(cancellationToken).ConfigureAwait(false))
         {
             var store = _provisioner.Open(generation);
-            remaining += (await ProbeAsync(store, target, cancellationToken).ConfigureAwait(false)).Count;
+            remaining += (await ProbeAsync(store, target, cancellationToken).ConfigureAwait(false)).Keys.Count;
             foreach (var documentId in target.WholeDocuments)
             {
                 var record = await _documents.GetAsync(new DocumentKey(generation.Id, target.TenantId, documentId), cancellationToken).ConfigureAwait(false);
@@ -308,16 +310,19 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         var erased = 0;
         for (var guard = 0; guard < 10_000; guard++)
         {
-            var page = await ProbeAsync(store, target, cancellationToken).ConfigureAwait(false);
+            var (served, page) = await ProbeAsync(store, target, cancellationToken).ConfigureAwait(false);
             if (page.Count == 0)
             {
+                // Nothing of the subject on this page: deleting cannot make progress.
                 break;
             }
             await store.DeleteByStorageKeyAsync(page, cancellationToken).ConfigureAwait(false);
             erased += page.Count;
             manifestKeys.ExceptWith(page);
-            if (page.Count < _pageSize)
+            if (served < _pageSize)
             {
+                // A short page is the last one. Counted before the in-memory match: a full
+                // page of rows that do not match is not the end of the subject's rows.
                 break;
             }
         }
@@ -329,16 +334,20 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         return erased;
     }
 
-    private async Task<IReadOnlyList<StorageKey>> ProbeAsync(IVectorStore store, ErasureTarget target, CancellationToken cancellationToken)
+    // One probe page: how many rows the store served, and the keys of those that are the
+    // subject's. The tenant is in the store filter, not only in the in-memory match, so
+    // another tenant's rows with the same document id never take a place on the page.
+    private async Task<(int Served, IReadOnlyList<StorageKey> Keys)> ProbeAsync(IVectorStore store, ErasureTarget target, CancellationToken cancellationToken)
     {
         string[] documentIds = [.. target.AllDocuments];
-        var filter = MetadataFilter.Where(m => documentIds.Contains(m.Id));
+        var tenant = target.TenantId;
+        var filter = MetadataFilter.Where(m => documentIds.Contains(m.Id) && (m.TenantId == tenant || m.TenantId == null));
         var hits = await store.SearchAsync(_probeVector, _pageSize, filter, cancellationToken).ConfigureAwait(false);
-        return [.. hits
+        return (hits.Count, [.. hits
             .Select(h => h.Chunk)
             .Where(c => target.Matches(c))
             .Select(c => c.StorageKey)
-            .Distinct()];
+            .Distinct()]);
     }
 
     // Tombstone the document, then mark every revision Collected (its rows are gone).
