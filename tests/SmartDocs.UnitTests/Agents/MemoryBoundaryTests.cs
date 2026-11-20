@@ -81,6 +81,40 @@ public sealed class MemoryBoundaryTests
         Assert.Contains("4711", forA, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SmartDocsMemory_a_subject_id_containing_a_slash_cannot_collide_with_a_bound_user_id(bool storedUnderContext)
+    {
+        // Tenant "acme" / subject "x/y" has the partition marker "acme/x/y", which is also a
+        // valid user id to bind on a session that runs without a RetrievalContext. Recall must
+        // match the stamped tenant too, in both directions.
+        var store = new InMemoryVectorStore("mem-slash");
+        await store.EnsureCollectionExistsAsync();
+        var embeddings = new EmbeddingService(new HashingEmbeddingGenerator(), HashingEmbeddingGenerator.ModelId,
+            HashingEmbeddingGenerator.Dimensions, NullLogger<EmbeddingService>.Instance);
+        var summarizer = new ScriptedToolCallingChatClient { Answer = _ => "The user's locker code is 4711." };
+        var provider = new SmartDocsMemoryProvider(store, embeddings, summarizer);
+        var chat = new ScriptedToolCallingChatClient();
+        var agent = SmartDocsAgent.CreateWithMemory(chat, provider, new ContextFilteringRetriever());
+        var context = AgentFixtures.Context("acme", "x/y");
+
+        await RunAsync(agent, chat, storedUnderContext ? context : null, "Where is my locker?");
+        var forOther = await RunAsync(agent, chat, storedUnderContext ? null : context, "What is my locker code?");
+        var forOwner = await RunAsync(agent, chat, storedUnderContext ? context : null, "What is my locker code?");
+
+        Assert.DoesNotContain("4711", forOther, StringComparison.Ordinal);
+        Assert.Contains("4711", forOwner, StringComparison.Ordinal);
+
+        static async Task<string> RunAsync(AIAgent agent, ScriptedToolCallingChatClient chat, RetrievalContext? context, string question)
+        {
+            var before = chat.Requests.Count;
+            var session = SmartDocsMemoryProvider.WithUserId(await agent.CreateSessionAsync(), "acme/x/y");
+            await agent.RunAsync(question, session, context is null ? null : new AgentRunOptions().With(context));
+            return string.Join("\n", chat.Requests.Skip(before).SelectMany(r => r).Select(m => m.Text));
+        }
+    }
+
     private static async Task<string> RecallAsync(AIAgent agent, ScriptedToolCallingChatClient chat, string question)
     {
         var before = chat.Requests.Count;

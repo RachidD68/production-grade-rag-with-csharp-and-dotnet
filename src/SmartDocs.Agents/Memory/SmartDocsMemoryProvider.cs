@@ -26,15 +26,18 @@ namespace SmartDocs.Agents.Memory;
 /// <para>
 /// <b>Tenant isolation.</b> Every stored memory is keyed by <c>userId</c>: the
 /// <c>userId</c> is written into the chunk's <see cref="DocumentMetadata.Author"/>
-/// silo marker and into the chunk id, and recall filters on it. User B's similar
-/// question can never surface user A's facts.
+/// silo marker and into the chunk id, and recall filters on it and on
+/// <see cref="DocumentMetadata.TenantId"/>. User B's similar question can never surface
+/// user A's facts.
 /// </para>
 ///
 /// <para>
 /// <b>Caller context.</b> When the run carries a <c>RetrievalContext</c> (ambient, or on the
 /// run's options), the partition is <c>{tenant}/{subject}</c> from that context, not the id
-/// bound on the session, and stored memories are stamped with the tenant. The same user id
-/// in two tenants therefore never shares memories.
+/// bound on the session, and stored memories are stamped with the tenant. Recall matches
+/// that stamp (none without a context), so the same user id in two tenants never shares
+/// memories, and a bound id that spells a partition (<c>acme/x/y</c>) never reads the
+/// memories of tenant <c>acme</c>, subject <c>x/y</c>.
 /// </para>
 ///
 /// <para>
@@ -153,8 +156,12 @@ public sealed class SmartDocsMemoryProvider : AIContextProvider
             .SearchAsync(queryVector, _recallTopK * 8, filter: null, cancellationToken)
             .ConfigureAwait(false);
 
+        // Match the stamped tenant too: a session-bound user id can spell a context partition
+        // ("acme/x/y" is tenant "acme", subject "x/y"), so the marker alone is not enough.
+        var tenantId = AgentRetrievalContext.Current()?.TenantId;
         var facts = candidates
-            .Where(r => string.Equals(UserIdOf(r.Chunk), userId, StringComparison.Ordinal))
+            .Where(r => string.Equals(UserIdOf(r.Chunk), userId, StringComparison.Ordinal) &&
+                        string.Equals(r.Chunk.Metadata.TenantId, tenantId, StringComparison.Ordinal))
             .Take(_recallTopK)
             .Select(r => r.Chunk.Text)
             .ToList();
@@ -264,8 +271,9 @@ public sealed class SmartDocsMemoryProvider : AIContextProvider
     private async Task<EmbeddedChunk> EmbedFactAsync(string userId, string fact, CancellationToken cancellationToken)
     {
         // Carry the userId on the chunk in two places: the chunk id (uniqueness +
-        // scoping) and the Author marker (the field recall filters on).
-        var chunkId = $"{MemoryDocumentId}#{userId}#{StableHash(fact).ToString(CultureInfo.InvariantCulture)}";
+        // scoping) and the Author marker (the field recall filters on, with the tenant stamp).
+        var tenantId = AgentRetrievalContext.Current()?.TenantId;
+        var chunkId = $"{MemoryDocumentId}#{tenantId ?? "-"}#{userId}#{StableHash(fact).ToString(CultureInfo.InvariantCulture)}";
         var metadata = new DocumentMetadata(
             Id: MemoryDocumentId,
             Silo: "smartdocs-memory",
@@ -279,7 +287,7 @@ public sealed class SmartDocsMemoryProvider : AIContextProvider
             Title: "User memory")
         {
             // Stamp the owning tenant when the partition came from a RetrievalContext.
-            TenantId = AgentRetrievalContext.Current()?.TenantId,
+            TenantId = tenantId,
         };
 
         var chunk = new DocumentChunk(
