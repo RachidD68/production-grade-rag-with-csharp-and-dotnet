@@ -42,7 +42,15 @@ jobs:
         run: dotnet build RAG-in-DotNet.slnx --configuration Release --no-restore -warnAsError
 
       - name: Test
-        run: dotnet test RAG-in-DotNet.slnx --configuration Release --no-build --logger "trx;LogFileName=test-results.trx" --results-directory ./TestResults
+        run: dotnet test RAG-in-DotNet.slnx --configuration Release --no-build --filter "Category!=SampleRun" --logger "trx;LogFileName=test-results.trx" --results-directory ./TestResults
+
+      # The sample run gate: every sample that runs without a live service is started
+      # from its build output (console samples to the end, the two web hosts probed
+      # over HTTP, the two stdio MCP servers through initialize + tools/list) and
+      # checked for its exit code and output. EmbeddingBenchmarks needs Ollama and
+      # FailureLabs.VersionPair has its own step below, so neither is in the sweep.
+      - name: Sample runs (offline)
+        run: dotnet test tests/SmartDocs.UnitTests --configuration Release --no-build --filter "Category=SampleRun" --logger "trx;LogFileName=sample-runs.trx" --results-directory ./TestResults
 
       # The version-pair failure lab (Chapter 28) lives outside the solution: one of
       # its two pin sets builds but throws TypeLoadException when it runs. The gated

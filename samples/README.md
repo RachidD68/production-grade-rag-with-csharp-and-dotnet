@@ -53,3 +53,20 @@ Notes:
   MCP hosts serve the same offline pipeline.
 - Samples that need a live service (Ollama, Qdrant, Azure, Cohere, Foundry) say so in
   their `Program.cs` header and skip that leg, or the whole run, when it is not configured.
+- **Sample run gate.** `tests/SmartDocs.UnitTests/Samples/SampleRunSmokeTests.cs`
+  (`Category=SampleRun`, its own CI step) runs every sample in the table except two, with
+  Ollama pointed at a closed port and no cloud settings: console samples run to the
+  end and must exit 0, `McpHttpServer` and `VerticalSliceVariant` are started on a
+  free port and probed over HTTP, and `McpServer` and `AotMcpServer` answer an MCP
+  `initialize` and `tools/list` over stdio. Build the solution first, then
+  `dotnet test tests/SmartDocs.UnitTests --filter Category=SampleRun`.
+- **Need a live service, so not in the gate:** `EmbeddingBenchmarks` (Ollama with
+  `nomic-embed-text`; it stops with a connection error without one) and
+  `FailureLabs.VersionPair` (outside the solution; run by its own CI step).
+- **Optional live legs, offline path in the gate:** `HelloWorldRag`,
+  `SkToMafMigration` and `ChunkingPlayground` (Ollama), `IndexingStrategies` and
+  `RetrieverEval` (Ollama with `CH07_USE_OLLAMA=1` / `CH08_USE_OLLAMA=1`),
+  `ContextualRetrievalDemo --contextualizer configured` (Ollama chat model),
+  `VectorDbComparison` (Qdrant with `RUN_QDRANT_INTEGRATION=1`, Azure AI Search),
+  `RerankingEval` (Cohere), `SafetyEval` (Azure AI Foundry) and `SecureAzureRag`
+  (Azure OpenAI, Azure AI Search, Content Safety).
