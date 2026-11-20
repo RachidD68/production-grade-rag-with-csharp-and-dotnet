@@ -49,7 +49,8 @@ public sealed class GenerationEvaluator
     /// When <see langword="true"/>, a verdict that is none of SUPPORTED,
     /// PARTIALLY_SUPPORTED or NOT_SUPPORTED throws <see cref="FormatException"/>
     /// instead of counting as partial support, so a caller can record the case
-    /// as a judge error rather than as a score. Default <see langword="false"/>.
+    /// as a judge error rather than as a score. A response with no text at all is
+    /// unparsable too. Default <see langword="false"/>.
     /// </summary>
     public bool RejectUnparsableVerdicts { get; init; }
 
@@ -93,23 +94,17 @@ public sealed class GenerationEvaluator
                 $"SUPPORTED, PARTIALLY_SUPPORTED, or NOT_SUPPORTED.\n\n" +
                 $"Context:\n{contextBlock}\n\nClaim: {sentence}";
             var response = await _judge.GetResponseAsync(prompt, cancellationToken: cancellationToken).ConfigureAwait(false);
-            var verdict = (response.Text ?? "PARTIALLY_SUPPORTED").Trim().ToUpperInvariant();
-            if (verdict.StartsWith("SUPPORTED", StringComparison.Ordinal))
+            switch (ParseVerdict(response.Text, RejectUnparsableVerdicts))
             {
-                supported++;
-            }
-            else if (verdict.StartsWith("NOT_SUPPORTED", StringComparison.Ordinal))
-            {
-                notSupported++;
-            }
-            else if (!RejectUnparsableVerdicts || verdict.StartsWith("PARTIALLY_SUPPORTED", StringComparison.Ordinal))
-            {
-                partial++;
-            }
-            else
-            {
-                throw new FormatException(
-                    $"The judge returned '{Shorten(verdict)}', which is not SUPPORTED, PARTIALLY_SUPPORTED or NOT_SUPPORTED.");
+                case ClaimVerdict.Supported:
+                    supported++;
+                    break;
+                case ClaimVerdict.NotSupported:
+                    notSupported++;
+                    break;
+                default:
+                    partial++;
+                    break;
             }
         }
         var total = sentences.Count;
@@ -131,10 +126,43 @@ public sealed class GenerationEvaluator
             : (double)assessments.Count(a => a.IsAnswered) / assessments.Count;
     }
 
+    /// <summary>
+    /// Read one judge reply. A reply that is none of the three labels, including a
+    /// <see langword="null"/> or empty one, counts as partial support, or throws
+    /// <see cref="FormatException"/> when <paramref name="rejectUnparsable"/> is set.
+    /// </summary>
+    internal static ClaimVerdict ParseVerdict(string? judgeText, bool rejectUnparsable)
+    {
+        var verdict = (judgeText ?? string.Empty).Trim().ToUpperInvariant();
+        if (verdict.StartsWith("SUPPORTED", StringComparison.Ordinal))
+        {
+            return ClaimVerdict.Supported;
+        }
+        if (verdict.StartsWith("NOT_SUPPORTED", StringComparison.Ordinal))
+        {
+            return ClaimVerdict.NotSupported;
+        }
+        if (!rejectUnparsable || verdict.StartsWith("PARTIALLY_SUPPORTED", StringComparison.Ordinal))
+        {
+            return ClaimVerdict.PartiallySupported;
+        }
+        throw new FormatException(judgeText is null
+            ? "The judge returned no text, which is not SUPPORTED, PARTIALLY_SUPPORTED or NOT_SUPPORTED."
+            : $"The judge returned '{Shorten(verdict)}', which is not SUPPORTED, PARTIALLY_SUPPORTED or NOT_SUPPORTED.");
+    }
+
     private static string Shorten(string verdict) => verdict.Length <= 40 ? verdict : verdict[..40] + "...";
 
     private static List<string> SplitSentences(string text) =>
         [.. text
             .Split(['.', '!', '?'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(s => s.Length > 3)];
+}
+
+/// <summary>The judge's grade of one claim.</summary>
+internal enum ClaimVerdict
+{
+    Supported,
+    PartiallySupported,
+    NotSupported,
 }

@@ -57,6 +57,46 @@ public sealed class JudgeVerdictTests
         await Assert.ThrowsAsync<FormatException>(() => evaluator.AssessAsync("q", "You get twenty days.", Sources()));
     }
 
+    private sealed class TextlessJudge(ChatResponse response) : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => Task.FromResult(response);
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
+        }
+    }
+
+    public static TheoryData<string> TextlessResponses => ["no message", "a message with no text"];
+
+    [Theory]
+    [MemberData(nameof(TextlessResponses))]
+    public async Task A_response_with_no_text_is_refused_when_strict_not_graded_partial(string shape)
+    {
+        var response = shape == "no message"
+            ? new ChatResponse([])
+            : new ChatResponse(new ChatMessage(ChatRole.Assistant, (string?)null));
+        var evaluator = new GenerationEvaluator(new TextlessJudge(response)) { RejectUnparsableVerdicts = true };
+
+        await Assert.ThrowsAsync<FormatException>(() => evaluator.AssessAsync("q", "You get twenty days.", Sources()));
+    }
+
+    [Fact]
+    public void A_null_verdict_text_is_a_judge_error_when_strict_not_partial_support()
+    {
+        // ChatResponse.Text is empty rather than null today, but IChatClient adapters
+        // are not bound by that: a null text must not be graded as partial support.
+        Assert.Throws<FormatException>(() => GenerationEvaluator.ParseVerdict(null, rejectUnparsable: true));
+        Assert.Equal(ClaimVerdict.PartiallySupported, GenerationEvaluator.ParseVerdict(null, rejectUnparsable: false));
+    }
+
     [Theory]
     [InlineData("SUPPORTED", 1.0)]
     [InlineData("supported.", 1.0)]
