@@ -1,3 +1,5 @@
+using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Documents;
 using SmartDocs.Core.Generations;
 using SmartDocs.Ingestion.Chunking;
 using SmartDocs.Ingestion.Generations;
@@ -150,5 +152,69 @@ public sealed class ReindexCliTests
         Assert.Equal(File.GetLastWriteTimeUtc(dir.File("remote.txt")).Ticks, remote.Revision.SourceSequence);
         Assert.StartsWith("sha-", remote.Revision.Version, StringComparison.Ordinal);
         Assert.Equal("remote#0", Assert.Single(remote.Chunks).ChunkId);
+    }
+
+    [Fact]
+    public async Task Build_hands_the_source_reader_the_chunker_and_parsers_of_the_spec()
+    {
+        var harness = new ReindexHarness();
+        var discover = await RunAsync(harness, "discover", "--model", "bag-of-words-256", "--dimensions", "256",
+            "--chunker", "recursive-400", "--parser", "markdown-frontmatter/2.0.0");
+        var id = discover.Out.Split(' ')[1];
+        IChunker? usedChunker = null;
+        IReadOnlyList<ParserIdentity>? usedParsers = null;
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+
+        var exit = await ReindexCli.RunAsync(["build", id, "--source", "corpus"], harness.Commands, output, error,
+            source => (chunker, parsers) =>
+            {
+                (usedChunker, usedParsers) = (chunker, parsers);
+                return ReindexFixtures.Source(ReindexFixtures.Corpus);
+            });
+
+        Assert.Equal(0, exit);
+        Assert.Equal(400, Assert.IsType<RecursiveCharacterChunker>(usedChunker).MaxChunkSize);
+        Assert.Equal([new ParserIdentity("markdown-frontmatter", "2.0.0")], usedParsers);
+    }
+
+    [Fact]
+    public async Task The_directory_source_stamps_each_file_with_the_first_spec_parser_that_reads_its_extension()
+    {
+        using var dir = new TempFolder();
+        await File.WriteAllTextAsync(dir.File("vacation.md"), "Employees accrue twenty paid vacation days per fiscal year.");
+        await File.WriteAllTextAsync(dir.File("remote.txt"), "Remote work is allowed up to three days per week.");
+        ParserIdentity markdown = new("markdown-frontmatter", "2.0.0"), plain = new("plain-text", "1.0");
+
+        List<BackfillDocument> documents = [];
+        await foreach (var document in ReindexSources.FromDirectory(dir.Path, "tenant-a", new RecursiveCharacterChunker(), [markdown, plain]))
+        {
+            documents.Add(document);
+        }
+
+        Assert.Equal([("remote", plain), ("vacation", markdown)], documents.Select(d => (d.Revision.DocumentId, d.Revision.Parser)));
+    }
+
+    [Fact]
+    public async Task The_directory_source_reads_only_the_extensions_its_parsers_accept_and_refuses_an_unknown_parser()
+    {
+        using var dir = new TempFolder();
+        await File.WriteAllTextAsync(dir.File("vacation.md"), "Employees accrue twenty paid vacation days per fiscal year.");
+        await File.WriteAllTextAsync(dir.File("remote.txt"), "Remote work is allowed up to three days per week.");
+
+        List<string> markdownOnly = [];
+        await foreach (var document in ReindexSources.FromDirectory(dir.Path, "t", new RecursiveCharacterChunker(), [new ParserIdentity("markdown", "1.0")]))
+        {
+            markdownOnly.Add(document.Revision.DocumentId);
+        }
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await foreach (var _ in ReindexSources.FromDirectory(dir.Path, "t", new RecursiveCharacterChunker(), [new ParserIdentity("pdf", "1.0")]))
+            {
+            }
+        });
+
+        Assert.Equal(["vacation"], markdownOnly);
+        Assert.Contains("'pdf'", ex.Message, StringComparison.Ordinal);
     }
 }

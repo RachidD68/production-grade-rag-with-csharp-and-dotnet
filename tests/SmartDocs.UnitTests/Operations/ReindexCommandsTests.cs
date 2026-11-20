@@ -1,7 +1,11 @@
+using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Documents;
 using SmartDocs.Core.Generations;
 using SmartDocs.Core.Registry;
+using SmartDocs.Ingestion.Chunking;
 using SmartDocs.Ingestion.Generations;
 using SmartDocs.Operations.Generations;
+using SmartDocs.UnitTests.Generations;
 
 namespace SmartDocs.UnitTests.Operations;
 
@@ -171,5 +175,71 @@ public sealed class ReindexCommandsTests
         Assert.Contains("erasures re-applied: 1 document(s); after erasure: 3 document(s), 3 chunk(s)", published.History[^1].Reason, StringComparison.Ordinal);
         var texts = (await harness.Provisioner.Open(published).SearchAsync(await ReindexFixtures.Embedder().EmbedQueryAsync("vacation remote parental stock"), 100)).Select(r => r.Chunk.DocumentId);
         Assert.DoesNotContain("doc-02", texts);
+    }
+
+    private static readonly IndexGenerationSpec Recursive400 = ReindexFixtures.Spec with
+    {
+        ChunkerId = "recursive-400",
+        Parsers = [new ParserIdentity("markdown-frontmatter", "2.0.0"), new ParserIdentity("plain-text", "1.0")],
+    };
+
+    [Fact]
+    public async Task Build_chunks_with_the_spec_chunker_and_reads_with_the_spec_parsers()
+    {
+        var harness = new ReindexHarness();
+        var discovered = await harness.Commands.DiscoverAsync(Recursive400);
+        using var dir = new TempFolder();
+        var sentence = "Employees accrue twenty paid vacation days per fiscal year and may carry five over. ";
+        await File.WriteAllTextAsync(dir.File("vacation.md"), string.Concat(Enumerable.Repeat(sentence, 12)));
+        await File.WriteAllTextAsync(dir.File("remote.txt"), "Remote work is allowed up to three days per week.");
+        IChunker? usedChunker = null;
+        IReadOnlyList<ParserIdentity>? usedParsers = null;
+
+        var build = await harness.Commands.BuildAsync(discovered.Id, (chunker, parsers) =>
+        {
+            (usedChunker, usedParsers) = (chunker, parsers);
+            return ReindexSources.FromDirectory(dir.Path, "default", chunker, parsers);
+        });
+
+        Assert.Equal(400, Assert.IsType<RecursiveCharacterChunker>(usedChunker).MaxChunkSize);
+        Assert.Equal(Recursive400.Parsers, usedParsers);
+        Assert.Equal(2, build.Backfill.Published);
+        var rows = await harness.Provisioner.Open(build.Generation).SearchAsync(await ReindexFixtures.Embedder().EmbedQueryAsync("vacation days remote"), 100);
+        var vacation = rows.Where(r => r.Chunk.DocumentId == "vacation").ToList();
+        Assert.True(vacation.Count >= 3, $"recursive-400 must split the 1000-character file, got {vacation.Count} chunk(s)");
+        Assert.All(vacation, r => Assert.True(r.Chunk.Text.Length <= 400));
+        var markdown = await harness.Documents.GetAsync(new DocumentKey(discovered.Id, "default", "vacation"));
+        var text = await harness.Documents.GetAsync(new DocumentKey(discovered.Id, "default", "remote"));
+        Assert.Equal(new ParserIdentity("markdown-frontmatter", "2.0.0"), markdown!.Revisions[^1].Revision.Parser);
+        Assert.Equal(new ParserIdentity("plain-text", "1.0"), text!.Revisions[^1].Revision.Parser);
+    }
+
+    [Fact]
+    public async Task Build_refuses_an_unknown_chunker_id_before_creating_the_index()
+    {
+        var harness = new ReindexHarness();
+        var discovered = await harness.Commands.DiscoverAsync(ReindexFixtures.Spec with { ChunkerId = "semantic-magic" });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => harness.Commands.BuildAsync(
+            discovered.Id, (chunker, parsers) => ReindexFixtures.Source(ReindexFixtures.Corpus)));
+
+        Assert.Contains("'semantic-magic'", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(IndexGenerationState.Discovered, (await harness.Generations.GetAsync(discovered.Id))!.State);
+        Assert.Throws<InvalidOperationException>(() => harness.Provisioner.Open(discovered));
+    }
+
+    [Fact]
+    public async Task Build_refuses_a_chunker_that_does_not_match_the_spec_before_creating_the_index()
+    {
+        var harness = new ReindexHarness();
+        var commands = new ReindexCommands(harness.Lifecycle, harness.Generations, harness.Pointer, harness.Provisioner, harness.Documents,
+            _ => ReindexFixtures.Embedder(), time: harness.Time, chunkerFor: _ => new RecursiveCharacterChunker());
+        var discovered = await commands.DiscoverAsync(Recursive400);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => commands.BuildAsync(
+            discovered.Id, (chunker, parsers) => ReindexFixtures.Source(ReindexFixtures.Corpus)));
+
+        Assert.Equal($"Generation '{discovered.Id}' is specified for chunker recursive-400, but the chunker is recursive-800.", ex.Message);
+        Assert.Equal(IndexGenerationState.Discovered, (await harness.Generations.GetAsync(discovered.Id))!.State);
     }
 }

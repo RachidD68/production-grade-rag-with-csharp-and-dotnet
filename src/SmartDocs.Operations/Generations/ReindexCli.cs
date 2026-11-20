@@ -31,16 +31,43 @@ public static class ReindexCli
           status
         """;
 
-    /// <summary>Run one command.</summary>
+    /// <summary>Run one command; <c>build</c> reads its source with the chunker and parsers of the generation's spec.</summary>
     /// <param name="args">The command line, command first.</param>
     /// <param name="commands">The reindex verbs over the composed registries.</param>
     /// <param name="output">Receives the result lines.</param>
     /// <param name="error">Receives errors and the usage text.</param>
-    /// <param name="sourceFor">Turns the <c>--source</c> value into source documents (for example <see cref="ReindexSources.FromDirectory"/>).</param>
+    /// <param name="sourceFor">
+    /// Turns the <c>--source</c> value into a reader that the build hands the spec's chunker
+    /// and parsers (for example <see cref="ReindexSources.FromDirectory(string, string, Core.Abstractions.IChunker, IReadOnlyList{ParserIdentity}, string?, string, CancellationToken)"/>).
+    /// </param>
     /// <param name="defaultIndexFormat">The <c>--format</c> value when none is given (the backend's index format).</param>
     /// <param name="cancellationToken">Cancels the command.</param>
     /// <returns>The process exit code.</returns>
-    public static async Task<int> RunAsync(
+    public static Task<int> RunAsync(
+        IReadOnlyList<string> args,
+        ReindexCommands commands,
+        TextWriter output,
+        TextWriter error,
+        Func<string, ReindexSourceReader> sourceFor,
+        string defaultIndexFormat = "in-memory/brute-force/v1",
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(commands);
+        ArgumentNullException.ThrowIfNull(sourceFor);
+        return RunCoreAsync(args, commands, output, error,
+            (id, source, ct) => commands.BuildAsync(id, sourceFor(source), ct), defaultIndexFormat, cancellationToken);
+    }
+
+    /// <summary>Run one command; <c>build</c> takes documents that are already chunked.</summary>
+    /// <param name="args">The command line, command first.</param>
+    /// <param name="commands">The reindex verbs over the composed registries.</param>
+    /// <param name="output">Receives the result lines.</param>
+    /// <param name="error">Receives errors and the usage text.</param>
+    /// <param name="sourceFor">Turns the <c>--source</c> value into chunked source documents; it answers for matching the spec's chunker and parsers.</param>
+    /// <param name="defaultIndexFormat">The <c>--format</c> value when none is given (the backend's index format).</param>
+    /// <param name="cancellationToken">Cancels the command.</param>
+    /// <returns>The process exit code.</returns>
+    public static Task<int> RunAsync(
         IReadOnlyList<string> args,
         ReindexCommands commands,
         TextWriter output,
@@ -49,11 +76,24 @@ public static class ReindexCli
         string defaultIndexFormat = "in-memory/brute-force/v1",
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(commands);
+        ArgumentNullException.ThrowIfNull(sourceFor);
+        return RunCoreAsync(args, commands, output, error,
+            (id, source, ct) => commands.BuildAsync(id, sourceFor(source), ct), defaultIndexFormat, cancellationToken);
+    }
+
+    private static async Task<int> RunCoreAsync(
+        IReadOnlyList<string> args,
+        ReindexCommands commands,
+        TextWriter output,
+        TextWriter error,
+        Func<string, string, CancellationToken, Task<ReindexBuildResult>> build,
+        string defaultIndexFormat,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(error);
-        ArgumentNullException.ThrowIfNull(sourceFor);
 
         if (!TryParse(args, out var command, out var positional, out var options))
         {
@@ -74,10 +114,10 @@ public static class ReindexCli
                     return 0;
 
                 case "build" when positional.Count == 1 && options.TryGetValue("source", out var source):
-                    var build = await commands.BuildAsync(positional[0], sourceFor(source), cancellationToken).ConfigureAwait(false);
-                    var b = build.Backfill;
+                    var built = await build(positional[0], source, cancellationToken).ConfigureAwait(false);
+                    var b = built.Backfill;
                     await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
-                        $"built {build.Generation.Id} into {build.Generation.PhysicalIndexName}: {b.Published} published, {b.Unchanged} unchanged, {b.Rejected} rejected, {b.Stale} stale, {b.Skipped} skipped ({b.Total} documents)")).ConfigureAwait(false);
+                        $"built {built.Generation.Id} into {built.Generation.PhysicalIndexName}: {b.Published} published, {b.Unchanged} unchanged, {b.Rejected} rejected, {b.Stale} stale, {b.Skipped} skipped ({b.Total} documents)")).ConfigureAwait(false);
                     foreach (var problem in b.Problems)
                     {
                         await output.WriteLineAsync("  ! " + problem).ConfigureAwait(false);

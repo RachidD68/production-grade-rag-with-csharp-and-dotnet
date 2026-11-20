@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Documents;
 using SmartDocs.Core.Generations;
 using SmartDocs.Core.Registry;
 using SmartDocs.Ingestion.Generations;
@@ -11,7 +12,7 @@ namespace SmartDocs.Operations.Generations;
 /// <summary>Options of <see cref="ReindexCommands"/>.</summary>
 public sealed record ReindexOptions
 {
-    /// <summary>Pacing, batch size and retries of <see cref="ReindexCommands.BuildAsync"/>.</summary>
+    /// <summary>Pacing, batch size and retries of a <c>build</c>.</summary>
     public GenerationBackfillOptions Backfill { get; init; } = new();
 
     /// <summary>Grace period and limits of the per-document lifecycle; the defaults when <see langword="null"/>.</summary>
@@ -21,7 +22,16 @@ public sealed record ReindexOptions
     public IReadOnlyList<IPublicationObserver> Observers { get; init; } = [];
 }
 
-/// <summary>What <see cref="ReindexCommands.BuildAsync"/> wrote.</summary>
+/// <summary>
+/// Reads the source documents of a build, chunked with <paramref name="chunker"/> and
+/// stamped with one of <paramref name="parsers"/>: both come from the generation's spec
+/// (<see cref="IndexGenerationSpec.ChunkerId"/>, <see cref="IndexGenerationSpec.Parsers"/>).
+/// </summary>
+/// <param name="chunker">The chunker the spec names.</param>
+/// <param name="parsers">The parsers the spec lists, in order.</param>
+public delegate IAsyncEnumerable<BackfillDocument> ReindexSourceReader(IChunker chunker, IReadOnlyList<ParserIdentity> parsers);
+
+/// <summary>What a <c>build</c> wrote.</summary>
 /// <param name="Generation">The generation, still Preparing: <see cref="ReindexCommands.ValidateAsync"/> is next.</param>
 /// <param name="Backfill">The per-document outcome of the build.</param>
 public sealed record ReindexBuildResult(IndexGeneration Generation, GenerationBackfillReport Backfill);
@@ -66,7 +76,7 @@ public sealed record ReindexStatus(ActiveGeneration? Active, IReadOnlyList<Index
 /// <remarks>
 /// <para>
 /// A model migration is a NEW generation: <see cref="DiscoverAsync"/> registers its spec,
-/// <see cref="BuildAsync"/> creates its physical index and writes every source document
+/// <see cref="BuildAsync(string, ReindexSourceReader, CancellationToken)"/> creates its physical index and writes every source document
 /// through prepare, validate and publish inside it (a <see cref="BackfillScheduler"/> run),
 /// <see cref="ValidateAsync"/> runs the lifecycle's size check and release gates, and
 /// <see cref="PublishAsync"/> moves the active pointer with a compare-and-swap after
@@ -87,6 +97,7 @@ public sealed class ReindexCommands
     private readonly IGenerationIndexProvisioner _provisioner;
     private readonly IDocumentRegistry _documents;
     private readonly Func<IndexGeneration, IEmbeddingService> _embedderFor;
+    private readonly Func<IndexGeneration, IChunker> _chunkerFor;
     private readonly ReindexOptions _options;
     private readonly TimeProvider _time;
 
@@ -99,6 +110,10 @@ public sealed class ReindexCommands
     /// <param name="embedderFor">The embedder of a generation; it must match the generation's spec.</param>
     /// <param name="options">Build and publication options.</param>
     /// <param name="time">The clock of the document lifecycle.</param>
+    /// <param name="chunkerFor">
+    /// The chunker of a generation; it must match the generation's spec. By default
+    /// <see cref="ReindexChunkers.Resolve"/> of <see cref="IndexGenerationSpec.ChunkerId"/>.
+    /// </param>
     [SuppressMessage("Naming", "CA1720:Identifier contains type name",
         Justification = "'pointer' is the active-generation pointer of the contracts design, not a native pointer.")]
     public ReindexCommands(
@@ -109,7 +124,8 @@ public sealed class ReindexCommands
         IDocumentRegistry documents,
         Func<IndexGeneration, IEmbeddingService> embedderFor,
         ReindexOptions? options = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        Func<IndexGeneration, IChunker>? chunkerFor = null)
     {
         ArgumentNullException.ThrowIfNull(lifecycle);
         ArgumentNullException.ThrowIfNull(generations);
@@ -123,6 +139,7 @@ public sealed class ReindexCommands
         _provisioner = provisioner;
         _documents = documents;
         _embedderFor = embedderFor;
+        _chunkerFor = chunkerFor ?? (generation => ReindexChunkers.Resolve(generation.Spec.ChunkerId));
         _options = options ?? new ReindexOptions();
         _time = time ?? TimeProvider.System;
     }
@@ -134,7 +151,39 @@ public sealed class ReindexCommands
     /// <summary>
     /// <c>build</c>: create the physical index of a Discovered generation (or reopen a
     /// Preparing one, to resume) and write every source document into it through the
-    /// document lifecycle. The generation stays Preparing.
+    /// document lifecycle, chunked with the chunker the spec names and read with the
+    /// parsers it lists. The generation stays Preparing.
+    /// </summary>
+    /// <param name="generationId">The generation to build.</param>
+    /// <param name="source">Reads the source with the spec's chunker and parsers.</param>
+    /// <param name="cancellationToken">Cancels the build.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The embedder or the chunker does not match the generation's spec, or the spec names
+    /// an unknown chunker (checked before anything is created).
+    /// </exception>
+    /// <exception cref="InvalidGenerationTransitionException">The generation is neither Discovered nor Preparing.</exception>
+    public async Task<ReindexBuildResult> BuildAsync(
+        string generationId,
+        ReindexSourceReader source,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var generation = await RequireAsync(generationId, cancellationToken).ConfigureAwait(false);
+        var embedder = RequireMatchingEmbedder(generation);
+        var chunker = _chunkerFor(generation);
+        var chunkerId = ReindexChunkers.IdOf(chunker) ?? chunker.Strategy;
+        if (!string.Equals(chunkerId, generation.Spec.ChunkerId, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Generation '{generationId}' is specified for chunker {generation.Spec.ChunkerId}, but the chunker is {chunkerId}.");
+        }
+        var documents = source(chunker, generation.Spec.Parsers);
+        return await BuildCoreAsync(generation, embedder, documents, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// <c>build</c> from documents that are already chunked: the caller answers for the
+    /// chunker and the parsers matching the spec. Only the embedder is checked.
     /// </summary>
     /// <exception cref="InvalidOperationException">The embedder does not match the generation's spec (checked before anything is created).</exception>
     /// <exception cref="InvalidGenerationTransitionException">The generation is neither Discovered nor Preparing.</exception>
@@ -145,25 +194,39 @@ public sealed class ReindexCommands
     {
         ArgumentNullException.ThrowIfNull(source);
         var generation = await RequireAsync(generationId, cancellationToken).ConfigureAwait(false);
+        var embedder = RequireMatchingEmbedder(generation);
+        return await BuildCoreAsync(generation, embedder, source, cancellationToken).ConfigureAwait(false);
+    }
+
+    private IEmbeddingService RequireMatchingEmbedder(IndexGeneration generation)
+    {
         var embedder = _embedderFor(generation);
         var profile = generation.Spec.Embedding;
         if (!string.Equals(embedder.EmbeddingModel, profile.ModelId, StringComparison.Ordinal) || embedder.Dimensions != profile.Dimensions)
         {
             throw new InvalidOperationException(
-                $"Generation '{generationId}' is specified for {profile.ModelId}/{profile.Dimensions}, but the embedder is {embedder.EmbeddingModel}/{embedder.Dimensions}.");
+                $"Generation '{generation.Id}' is specified for {profile.ModelId}/{profile.Dimensions}, but the embedder is {embedder.EmbeddingModel}/{embedder.Dimensions}.");
         }
+        return embedder;
+    }
 
+    private async Task<ReindexBuildResult> BuildCoreAsync(
+        IndexGeneration generation,
+        IEmbeddingService embedder,
+        IAsyncEnumerable<BackfillDocument> source,
+        CancellationToken cancellationToken)
+    {
         IVectorStore store;
         switch (generation.State)
         {
             case IndexGenerationState.Discovered:
-                (generation, store) = await _lifecycle.BeginPreparingAsync(generationId, cancellationToken).ConfigureAwait(false);
+                (generation, store) = await _lifecycle.BeginPreparingAsync(generation.Id, cancellationToken).ConfigureAwait(false);
                 break;
             case IndexGenerationState.Preparing:
                 store = _provisioner.Open(generation);   // resume an interrupted build
                 break;
             default:
-                throw new InvalidGenerationTransitionException(generationId, generation.State, IndexGenerationState.Preparing);
+                throw new InvalidGenerationTransitionException(generation.Id, generation.State, IndexGenerationState.Preparing);
         }
 
         var publication = new DocumentPublicationService(

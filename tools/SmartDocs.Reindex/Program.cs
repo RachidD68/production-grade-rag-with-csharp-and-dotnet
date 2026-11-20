@@ -14,7 +14,8 @@
 // this tool is THE writer and the API and MCP hosts read beside it. With --qdrant, each
 // generation is a Qdrant collection "{alias}__{id}" and the active pointer is the Qdrant
 // alias; without it only discover, retire and status run (an in-memory index would not
-// outlive the process). The embedder is the offline bag-of-words model.
+// outlive the process). The embedder is the offline bag-of-words model. A build chunks
+// with the chunker the generation spec names and stamps the parsers it lists.
 
 using Microsoft.Extensions.Logging.Abstractions;
 using Qdrant.Client;
@@ -24,7 +25,6 @@ using SmartDocs.Core.Generations;
 using SmartDocs.Core.Offline;
 using SmartDocs.Core.Registry;
 using SmartDocs.Evaluation;
-using SmartDocs.Ingestion.Chunking;
 using SmartDocs.Ingestion.Embeddings;
 using SmartDocs.Ingestion.Generations;
 using SmartDocs.Ingestion.Persistence;
@@ -76,10 +76,10 @@ using (qdrant)
 {
     var lifecycle = new IndexGenerationLifecycle(generations, pointer, provisioner, erasures, documents);
     var commands = new ReindexCommands(lifecycle, generations, pointer, provisioner, documents, _ => OfflineEmbedder());
-    var parser = new ParserIdentity("plain-text", "1.0");
+    // The build reads --source with the chunker the generation's spec names and the parsers it lists.
     return await ReindexCli.RunAsync(
         cli, commands, Console.Out, Console.Error,
-        source => ReindexSources.FromDirectory(source, host.Tenant, new RecursiveCharacterChunker(), parser),
+        source => (chunker, parsers) => ReindexSources.FromDirectory(source, host.Tenant, chunker, parsers),
         indexFormat);
 }
 
@@ -106,7 +106,8 @@ static async Task<int> DemoAsync()
     {
         Console.WriteLine();
         Console.WriteLine("$ smartdocs-reindex " + string.Join(' ', command));
-        return await ReindexCli.RunAsync(command, commands, Console.Out, Console.Error, DemoCorpus.Source);
+        return await ReindexCli.RunAsync(command, commands, Console.Out, Console.Error,
+            name => (chunker, parsers) => DemoCorpus.Source(name, chunker, parsers[0]));
     }
 
     async Task<string> NewestAsync() => (await commands.StatusAsync()).Generations[^1].Id;
@@ -178,8 +179,6 @@ internal sealed class NoIndexProvisioner : IGenerationIndexProvisioner
 /// <summary>The demo corpus (two versions) and its gold set.</summary>
 internal static class DemoCorpus
 {
-    private static readonly ParserIdentity Parser = new("plain-text", "1.0");
-
     private static readonly string[] Texts =
     [
         "Employees accrue twenty paid vacation days per fiscal year.",
@@ -199,29 +198,33 @@ internal static class DemoCorpus
         Gold("Is sick leave unlimited?", "doc-01"),
     ];
 
-    public static async IAsyncEnumerable<BackfillDocument> Source(string name)
+    public static async IAsyncEnumerable<BackfillDocument> Source(string name, IChunker chunker, ParserIdentity parser)
     {
         for (var i = 0; i < Texts.Length; i++)
         {
-            await Task.Yield();
             var text = name == "corpus-v2" && i == 2
                 ? "Remote work is allowed up to four days per week with manager approval."
                 : Texts[i];
-            yield return Document($"doc-{i:00}", text, sequence: name == "corpus-v2" ? 2 : 1);
+            yield return await DocumentAsync($"doc-{i:00}", text, sequence: name == "corpus-v2" ? 2 : 1, chunker, parser);
         }
     }
 
     private static GoldenItem Gold(string query, string documentId) =>
         new(query, new HashSet<string>(StringComparer.Ordinal) { documentId });
 
-    private static BackfillDocument Document(string id, string text, long sequence)
+    private static async Task<BackfillDocument> DocumentAsync(string id, string text, long sequence, IChunker chunker, ParserIdentity parser)
     {
         var sha = ContentHash.Sha256Hex(text);
         var revision = new DocumentRevision(
-            "default", id, sequence, RevisionFingerprint.VersionOf(sha, Parser, "default", null, "Internal"),
-            sha, $"demo:///{id}", Parser, null, "Internal", DateTimeOffset.UtcNow);
+            "default", id, sequence, RevisionFingerprint.VersionOf(sha, parser, "default", null, "Internal"),
+            sha, $"demo:///{id}", parser, null, "Internal", DateTimeOffset.UtcNow);
         var metadata = new DocumentMetadata(id, "hr-policies", "HR", "Global", "Internal", "Policy",
             2026, "Author", new DateOnly(2026, 1, 1), "HR Policy " + id);
-        return new BackfillDocument(revision, [new DocumentChunk($"{id}#0", id, 0, text, 0, text.Length, metadata)]);
+        List<DocumentChunk> chunks = [];
+        await foreach (var chunk in chunker.ChunkAsync(new Document(metadata, text, $"demo:///{id}")))
+        {
+            chunks.Add(chunk);
+        }
+        return new BackfillDocument(revision, chunks);
     }
 }
