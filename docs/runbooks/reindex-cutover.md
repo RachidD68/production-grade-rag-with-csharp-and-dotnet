@@ -35,7 +35,7 @@ smartdocs-reindex <command> [options]   [--state <dir>] [--qdrant host:port | --
 | `--model`, `--dimensions` | the generation spec's | On any command but `discover` (where they define the spec), the embedder's model (the Azure OpenAI deployment name) and its native vector width. A model or width other than the spec's is refused before the index is created |
 | `--endpoint` | Ollama `http://localhost:11434` | The embedder's endpoint: the Ollama server, an OpenAI-compatible base address, or the Azure OpenAI resource (else `AZURE_OPENAI_ENDPOINT`) |
 
-Keys never go on the command line: `--embedder openai` reads `OPENAI_API_KEY`, and `--embedder azure-openai` reads `AZURE_OPENAI_API_KEY` or, when it is not set, signs in with Entra ID (`DefaultAzureCredential`).
+Keys never go on the command line: `--embedder openai` reads `OPENAI_API_KEY`, and `--embedder azure-openai` reads `AZURE_OPENAI_API_KEY` or, when it is not set, signs in with Entra ID (`DefaultAzureCredential`). A variable that is set but empty or blank counts as not set.
 
 `build`, `validate`, `publish`, `rollback` and `collect` need a vector backend. Without `--qdrant` or `--azure-search` the tool refuses them, because an in-memory index would not outlive the process. Only `discover`, `retire` and `status` run without one.
 
@@ -79,8 +79,16 @@ Discovered -> Preparing -> Validating -> Ready -> Published -> Retired -> Collec
 | any composition with `qdrant-alias` | `--qdrant host:port` |
 | `AzureReference` over Azure AI Search (default pointer `azure-search-alias`) | `--azure-search https://<service>.search.windows.net` |
 
-  A pointer the API does not read is a silent failure: the publish succeeds and the API keeps reading the old generation.
-- Record the current state:
+  A pointer the API does not read is a silent failure: the publish succeeds and the API keeps reading the old generation. `publish` prints the pointer it moved on its second line, so check it against this table (see step 4).
+
+The examples below are labeled with the composition they target. Unless a block says otherwise, they target **LocalReference over Qdrant with the alias pointer** (`SmartDocs:Generations:Pointer` = `qdrant-alias`, alias `smartdocs`): `--qdrant localhost:6334` and the default `--alias smartdocs`. For the other two compositions, keep the command and swap the backend options:
+
+| Label | Composition | Backend options on every command |
+|---|---|---|
+| *LocalReference, Qdrant alias* | `LocalReference` with `SmartDocs:Generations:Pointer` = `qdrant-alias` | `--qdrant localhost:6334` (alias `smartdocs`) |
+| *LocalReference, file pointer* | `LocalReference` with its default pointer `file` | `--qdrant localhost:6334 --pointer file` |
+| *AzureReference* | `AzureReference` with its default pointer `azure-search-alias` | `--azure-search https://<service>.search.windows.net` (alias `smartdocs`) |
+- Record the current state (*LocalReference, Qdrant alias*):
 
 ```bash
 dotnet run --project tools/SmartDocs.Reindex -- status --state ./state
@@ -90,6 +98,8 @@ dotnet run --project tools/SmartDocs.Reindex -- status --state ./state
 
 ### 1. Discover the new generation
 
+*LocalReference, Qdrant alias:*
+
 ```bash
 dotnet run --project tools/SmartDocs.Reindex -- discover \
   --model text-embedding-3-large --dimensions 3072 --chunker recursive-800 \
@@ -97,9 +107,11 @@ dotnet run --project tools/SmartDocs.Reindex -- discover \
   --state ./state --qdrant localhost:6334
 ```
 
-The tool prints the id it assigned, for example `discovered g-20261119-002 (smartdocs__g-20261119-002) ...`. Use that id in the steps below. The spec now says `text-embedding-3-large/3072`, so the build must embed with that model: the default offline embedder (`bag-of-words-256`) would be refused.
+The tool prints the id it assigned, for example `discovered g-20261119-002 (smartdocs__g-20261119-002) ...`. Use that id in the steps below. Host options (`--state`, `--qdrant`, `--azure-search`, `--pointer`, `--alias`, `--tenant`, `--embedder`, `--endpoint`) may come before or after the command; on `discover`, `--model` and `--dimensions` always define the spec, wherever the command sits. `--chunker` is checked here: an id other than `recursive-<n>` or `sentence-<n>` is a usage error (exit `2`) and nothing is registered. The spec now says `text-embedding-3-large/3072`, so the build must embed with that model: the default offline embedder (`bag-of-words-256`) would be refused.
 
 ### 2. Build it
+
+*LocalReference, Qdrant alias:*
 
 ```bash
 dotnet run --project tools/SmartDocs.Reindex -- build g-20261119-002 \
@@ -109,15 +121,21 @@ dotnet run --project tools/SmartDocs.Reindex -- build g-20261119-002 \
 
 `--model` names the Azure OpenAI deployment; it must equal the spec's model id, so name the deployment after the model. The build reads `--source` with the chunker the spec names (`recursive-<n>` or `sentence-<n>`; an unknown id is refused) and stamps each file with the first spec parser that reads its extension (`plain-text` reads `*.txt` and `*.md`, `markdown*` reads `*.md`).
 
+The spec's parser entries (`--parser <name>/<version>`) are identity labels only: the build does not choose a parser by them. Every file is read as UTF-8 text; the name only decides which extensions are read and which identity is stamped on each revision, and so its version.
+
 The result line counts the documents `published`, `unchanged`, `rejected`, `stale` and `skipped`, and each problem follows on its own `  ! ` line. A rejected document failed its document contract (Chapter 5); a stale one is older than the revision the generation already holds. Either one makes `build` exit `3`: the generation is missing documents, so fix the source and run `build` again. The backfill is idempotent. Pass `--allow-partial` only when you accept a generation without those documents; `build` then exits `0`.
 
 ### 3. Validate it
+
+*LocalReference, Qdrant alias:*
 
 ```bash
 dotnet run --project tools/SmartDocs.Reindex -- validate g-20261119-002 --state ./state --qdrant localhost:6334
 ```
 
 Exit `0` means `Ready`. Exit `1` means `Failed`, and the problems are printed: stop, and do **not** publish. The command-line composition registers the size check only; it has no recall gate over the new generation. So also run the offline eval gate on the configuration change before you publish, and do not continue unless it passes. The gate runs the HR gold set over its own offline index and compares the result with the baseline; it does not read the generation you just built.
+
+*Any composition (the gate does not read the generation):*
 
 ```bash
 dotnet run --project tools/eval-runner -c Release -- --gate --generator offline \
@@ -126,15 +144,46 @@ dotnet run --project tools/eval-runner -c Release -- --gate --generator offline 
 
 ### 4. Publish it
 
+*LocalReference, Qdrant alias:*
+
 ```bash
 dotnet run --project tools/SmartDocs.Reindex -- publish g-20261119-002 --state ./state --qdrant localhost:6334
 ```
 
-The tool prints `published g-20261119-002: pointer -> smartdocs__g-20261119-002 (published; erasures re-applied: ...)`. Requests that start after this line read the new generation. Requests already running finish on the generation they pinned. If another writer moved the pointer first, the compare-and-swap is refused with exit `1`: run `status`, then decide.
+```text
+published g-20261119-002: pointer -> smartdocs__g-20261119-002 (published; erasures re-applied: ...)
+  pointer moved: alias smartdocs (qdrant-alias)
+```
+
+*LocalReference, file pointer:*
+
+```bash
+dotnet run --project tools/SmartDocs.Reindex -- publish g-20261119-002 --state ./state --qdrant localhost:6334 --pointer file
+```
+
+```text
+published g-20261119-002: pointer -> smartdocs__g-20261119-002 (published; erasures re-applied: ...)
+  pointer moved: file ./state/generations
+```
+
+*AzureReference:*
+
+```bash
+dotnet run --project tools/SmartDocs.Reindex -- publish g-20261119-002 --state ./state --azure-search https://<service>.search.windows.net
+```
+
+```text
+published g-20261119-002: pointer -> smartdocs__g-20261119-002 (published; erasures re-applied: ...)
+  pointer moved: alias smartdocs (azure-search-alias)
+```
+
+The second line names the pointer the tool moved: the alias and its kind, or the `{state}/generations` folder of the file pointer. It must be the pointer the API reads (the table in Pre-flight); if it is not, the API is still reading the old generation. Requests that start after this line read the new generation. Requests already running finish on the generation they pinned. If another writer moved the pointer first, the compare-and-swap is refused with exit `1`: run `status`, then decide.
 
 ### 5. Keep the previous generation for one retention period
 
 The previous generation is now `Retired` and still queryable. Leave it while you watch production (see Verification). Once the retention period is over, drop it:
+
+*LocalReference, Qdrant alias:*
 
 ```bash
 dotnet run --project tools/SmartDocs.Reindex -- collect g-20261119-001 --state ./state --qdrant localhost:6334
@@ -157,6 +206,8 @@ customMetrics
 ```
 
 ## Rollback
+
+*LocalReference, Qdrant alias* (swap the backend options for the other compositions, as in Pre-flight):
 
 ```bash
 dotnet run --project tools/SmartDocs.Reindex -- rollback --state ./state --qdrant localhost:6334
