@@ -396,6 +396,64 @@ public sealed class GraphHardeningTests
         Assert.Equal(["graph/p"], hits.Select(h => h.Chunk.DocumentId));
     }
 
+    // ------------------------------------------------- tenant id validation ---
+
+    [Theory]
+    [InlineData("a/b")]
+    [InlineData("a|b")]
+    public void EntityId_refuses_a_tenant_id_that_would_make_the_namespaced_id_ambiguous(string tenant)
+    {
+        // "a/b" + "x" and "a" + "b/x" would both read "a/b/x"; '|' splits the per-source record.
+        var ex = Assert.Throws<ArgumentException>(() => GraphProvenance.EntityId(tenant, "x"));
+
+        Assert.Equal("tenantId", ex.ParamName);
+    }
+
+    [Theory]
+    [InlineData("a/b")]
+    [InlineData("a|b")]
+    public void Stamp_refuses_a_source_whose_tenant_id_would_corrupt_the_per_source_key(string tenant)
+    {
+        var chunk = Chunk("c1", "Acme") with { Metadata = Chunk("c1", "Acme").Metadata with { TenantId = tenant } };
+
+        Assert.Throws<ArgumentException>(() => GraphProvenance.Stamp(null, [chunk]));
+    }
+
+    [Theory]
+    [InlineData("a/b")]
+    [InlineData("a|b")]
+    public async Task Ingest_refuses_a_chunk_whose_tenant_id_cannot_be_namespaced_before_extracting_it(string tenant)
+    {
+        var extractions = 0;
+        var store = new StrictInMemoryGraph();
+        var pipeline = new DocumentToGraphPipeline(
+            new EntityExtractor(new StubChatClient(_ => { extractions++; return AcmeExtraction; })), store);
+        var chunk = Chunk("c1", "Acme") with { Metadata = Chunk("c1", "Acme").Metadata with { TenantId = tenant } };
+
+        await Assert.ThrowsAsync<ArgumentException>(() => pipeline.IngestAsync([chunk]));
+
+        Assert.Equal(0, extractions);
+        Assert.Empty(store.Entities);
+    }
+
+    [Fact]
+    public void A_plain_tenant_id_is_still_namespaced()
+    {
+        Assert.Equal("tenant-a/acme", GraphProvenance.EntityId("tenant-a", "acme"));
+        Assert.Equal("acme", GraphProvenance.EntityId(null, "acme"));
+    }
+
+    [Theory]
+    [InlineData("a/b")]
+    [InlineData("a|b")]
+    public async Task Neo4j_traversal_refuses_a_tenant_id_that_no_node_can_carry(string tenant)
+    {
+        // The driver connects lazily: the argument check runs before any round trip.
+        await using var store = new Neo4jGraphStore(Neo4j.Driver.GraphDatabase.Driver("bolt://127.0.0.1:1"));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.TraverseAsync(["Acme"], 1, tenant));
+    }
+
     // --------------------------------------------------------------- doubles ---
 
     /// <summary>

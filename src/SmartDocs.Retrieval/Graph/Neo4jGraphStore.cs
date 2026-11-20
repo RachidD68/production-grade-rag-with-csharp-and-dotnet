@@ -119,8 +119,12 @@ public sealed class Neo4jGraphStore : IGraphStore, IGraphReader, IAsyncDisposabl
     /// <c>sd_src:*</c> per-source record ends with <c>|{tenantId}</c>, the same agreement
     /// <see cref="GraphProvenance.TenantOf(GraphEntity)"/> checks in process. The filter
     /// runs inside the match, on every hop, so the walk never passes through another
-    /// tenant's facts (see <see cref="TraverseCypher"/>).
+    /// tenant's facts (see <see cref="TraverseCypher"/>). A <paramref name="tenantId"/> that
+    /// contains <c>/</c> or <c>|</c> is refused before any round trip: no node can carry it
+    /// (see <see cref="GraphProvenance.EntityId"/>), and a <c>|</c> would let the
+    /// <c>|{tenantId}</c> suffix match the records of another tenant.
     /// </remarks>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is empty or contains <c>/</c> or <c>|</c>.</exception>
     public async Task<IReadOnlyList<GraphEntity>> TraverseAsync(
         IEnumerable<string> entityNames,
         int maxHops,
@@ -129,6 +133,7 @@ public sealed class Neo4jGraphStore : IGraphStore, IGraphReader, IAsyncDisposabl
     {
         ArgumentNullException.ThrowIfNull(entityNames);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxHops);
+        GraphProvenance.EnsureNamespaceSafeTenant(tenantId);
         var names = entityNames.ToList();
         if (names.Count == 0)
         {

@@ -65,6 +65,11 @@ public sealed class DocumentToGraphPipeline
     /// Extract, deduplicate and upsert the entities and relations found in
     /// <paramref name="chunks"/>.
     /// </summary>
+    /// <exception cref="ArgumentException">
+    /// A chunk's tenant id is empty or contains <c>/</c> or <c>|</c>, so its entity ids could not
+    /// be namespaced unambiguously. The chunk is refused before it is sent to the extractor,
+    /// and nothing from the call is written (writes start only after every chunk is extracted).
+    /// </exception>
     public async Task IngestAsync(IEnumerable<DocumentChunk> chunks, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(chunks);
@@ -80,8 +85,9 @@ public sealed class DocumentToGraphPipeline
         foreach (var chunk in chunks)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var extraction = await _extractor.ExtractAsync(chunk.Text, cancellationToken).ConfigureAwait(false);
             var tenant = chunk.Metadata.TenantId;
+            GraphProvenance.EnsureNamespaceSafeTenant(tenant, nameof(chunks));
+            var extraction = await _extractor.ExtractAsync(chunk.Text, cancellationToken).ConfigureAwait(false);
             var localIds = new Dictionary<string, string>(StringComparer.Ordinal);
 
             foreach (var entity in extraction.Entities)

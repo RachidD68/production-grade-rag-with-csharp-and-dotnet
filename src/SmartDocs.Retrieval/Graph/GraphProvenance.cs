@@ -114,6 +114,8 @@ public static class GraphProvenance
 
     private const char ListSeparator = '|';
 
+    private const char NamespaceSeparator = '/';
+
     /// <summary>
     /// The graph id of the entity <paramref name="entityId"/> extracted from a source of
     /// <paramref name="tenantId"/>: <c>{tenantId}/{entityId}</c>, or
@@ -123,12 +125,41 @@ public static class GraphProvenance
     /// The extracted id is always prefixed, even when it already contains a <c>/</c>,
     /// so an extraction can never name a node in another tenant's namespace
     /// (<c>tenant-b/acme</c> read from tenant A's chunk becomes
-    /// <c>tenant-a/tenant-b/acme</c>). A tenant id never contains <c>/</c>.
+    /// <c>tenant-a/tenant-b/acme</c>). That holds only because a tenant id never contains
+    /// <c>/</c> (nor <c>|</c>, which splits the per-source records): such a tenant id is
+    /// refused.
     /// </remarks>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is empty or contains <c>/</c> or <c>|</c>.</exception>
     public static string EntityId(string? tenantId, string entityId)
     {
         ArgumentNullException.ThrowIfNull(entityId);
+        EnsureNamespaceSafeTenant(tenantId);
         return tenantId is null ? entityId : tenantId + "/" + entityId;
+    }
+
+    /// <summary>
+    /// Refuses a tenant id the graph cannot namespace: an empty one, or one containing
+    /// <c>/</c> (the separator of <c>{tenantId}/{entityId}</c> and of the per-source keys
+    /// <c>sd_src:{tenantId}/{chunkId}</c>) or <c>|</c> (the separator of the per-source
+    /// values, whose last part is the tenant). With either character, two different
+    /// (tenant, id) pairs could produce the same node id (<c>a/b</c> + <c>x</c> and
+    /// <c>a</c> + <c>b/x</c>), or a record could parse to another tenant.
+    /// <see langword="null"/> (an unstamped, pre-tenancy source) is allowed.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is empty or contains <c>/</c> or <c>|</c>.</exception>
+    internal static void EnsureNamespaceSafeTenant(string? tenantId, string paramName = "tenantId")
+    {
+        if (tenantId is null)
+        {
+            return;
+        }
+        if (tenantId.Length == 0 || tenantId.AsSpan().IndexOfAny(NamespaceSeparator, ListSeparator) >= 0)
+        {
+            throw new ArgumentException(
+                $"Tenant id '{tenantId}' cannot namespace graph ids: it must be non-empty and contain neither " +
+                $"'{NamespaceSeparator}' nor '{ListSeparator}'.",
+                paramName);
+        }
     }
 
     /// <summary>Whether <paramref name="key"/> is a reserved provenance key (never trusted from the extractor).</summary>
@@ -161,11 +192,16 @@ public static class GraphProvenance
     /// </summary>
     /// <param name="properties">The extracted properties; <see langword="null"/> is treated as empty.</param>
     /// <param name="sources">The chunks the entity or relation was extracted from.</param>
+    /// <exception cref="ArgumentException">A source's tenant id is empty or contains <c>/</c> or <c>|</c>.</exception>
     public static IReadOnlyDictionary<string, string> Stamp(
         IReadOnlyDictionary<string, string>? properties,
         IReadOnlyCollection<DocumentChunk> sources)
     {
         ArgumentNullException.ThrowIfNull(sources);
+        foreach (var source in sources)
+        {
+            EnsureNamespaceSafeTenant(source.Metadata.TenantId, nameof(sources));
+        }
 
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (key, value) in OrEmpty(properties))
@@ -255,7 +291,7 @@ public static class GraphProvenance
     // The per-source key is qualified by the source's tenant ({tenant}/{chunkId}): chunk ids
     // are {DocumentId}#{ChunkIndex} and collide across tenants, so an unqualified key would let
     // one tenant's write replace another tenant's record under an additive merge (and take
-    // over the node). TenantId never contains '/', so the qualified form is unambiguous. An
+    // over the node). Stamp refuses a TenantId with '/' or '|', so the qualified form is unambiguous. An
     // unstamped source keeps the bare chunk id.
     private static string SourceRef(string? tenantId, string chunkId) =>
         tenantId is null ? chunkId : tenantId + "/" + chunkId;
