@@ -166,11 +166,14 @@ API reads each setting.
 
 **App registration.** Register the API in Entra ID and expose a scope.
 Entra issues v2.0 access tokens whose `aud` is the application (client) id,
-a GUID, not the App ID URI. The Bicep default `apiAudience =
-'api://smartdocs-api-<env>'` matches only v1.0 tokens, and the API validates a
-single audience. Until the default changes, deploy with `apiAudience` set to
-the API's client id (or set `requestedAccessTokenVersion` to 1 in the
-manifest and keep the URI). Clients request `api://<client-id>/.default`.
+a GUID, not the App ID URI; v1.0 tokens carry the URI. The API accepts every
+audience in `SmartDocs:Authentication:Audience` plus the list
+`SmartDocs:Authentication:ValidAudiences` (`ValidAudiences:0`, `:1`, ...).
+The Bicep writes both forms: `ValidAudiences__0` is `apiAudience` (default
+`api://smartdocs-api-<env>`) and `ValidAudiences__1` is `apiClientId`. Pass
+`apiClientId` (a `main.bicep` parameter, empty by default) with the API's
+client id, or only v1.0 tokens are accepted. Clients request
+`api://<client-id>/.default`.
 
 **One writer.** The document and generation registries are written by one
 process, the reindex job, and read lock-free by every API instance over the

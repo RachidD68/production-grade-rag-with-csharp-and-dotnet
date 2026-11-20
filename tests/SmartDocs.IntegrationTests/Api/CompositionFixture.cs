@@ -30,6 +30,9 @@ internal sealed class CompositionFixture : IDisposable
     public const string Audience = "smartdocs-api";
     public const string SigningKey = "local-reference-test-signing-key-0123456789";
 
+    /// <summary>The client id (a GUID) an Entra ID v2.0 token carries as its <c>aud</c>.</summary>
+    public const string ClientId = "11111111-2222-3333-4444-555555555555";
+
     public CompositionFixture()
     {
         Root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "smartdocs-compositions", Guid.NewGuid().ToString("N"))).FullName;
@@ -91,10 +94,10 @@ internal sealed class CompositionFixture : IDisposable
     };
 
     /// <summary>An HS256 token for LocalReference, signed with <see cref="SigningKey"/>.</summary>
-    public static string Token(string tenant, string subject) =>
+    public static string Token(string tenant, string subject, string audience = Audience) =>
         new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
-            Audience = Audience,
+            Audience = audience,
             Subject = new ClaimsIdentity([new Claim("tid", tenant), new Claim("sub", subject)]),
             Expires = DateTime.UtcNow.AddMinutes(10),
             SigningCredentials = new SigningCredentials(

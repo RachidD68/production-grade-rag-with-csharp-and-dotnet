@@ -17,6 +17,7 @@ internal static class CompositionKeys
     public const string EntitlementCacheTtl = "SmartDocs:Authorization:EntitlementCacheTtl";
     public const string Authority = "SmartDocs:Authentication:Authority";
     public const string Audience = "SmartDocs:Authentication:Audience";
+    public const string ValidAudiences = "SmartDocs:Authentication:ValidAudiences";
     public const string Issuer = "SmartDocs:Authentication:Issuer";
     public const string SigningKey = "SmartDocs:Authentication:SigningKey";
 }
@@ -56,6 +57,7 @@ internal sealed record CompositionChoices(
     TimeSpan EntitlementCacheTtl,
     string? Authority,
     string? Audience,
+    IReadOnlyList<string> ValidAudiences,
     string? Issuer,
     string? SigningKey)
 {
@@ -100,6 +102,7 @@ internal sealed record CompositionChoices(
             ttl,
             Value(configuration, CompositionKeys.Authority),
             Value(configuration, CompositionKeys.Audience),
+            Audiences(configuration),
             Value(configuration, CompositionKeys.Issuer),
             Value(configuration, CompositionKeys.SigningKey));
     }
@@ -115,6 +118,29 @@ internal sealed record CompositionChoices(
             _ => null,
         },
     };
+
+    /// <summary>
+    /// <c>SmartDocs:Authentication:Audience</c> followed by every entry of
+    /// <c>SmartDocs:Authentication:ValidAudiences</c> (<c>ValidAudiences:0</c>, <c>:1</c>, ...),
+    /// blanks and duplicates removed. Entra ID v2.0 tokens carry the client id as <c>aud</c>;
+    /// v1.0 tokens carry the App ID URI, so a deployment lists both.
+    /// </summary>
+    private static string[] Audiences(IConfiguration configuration)
+    {
+        var audiences = new List<string>();
+        if (Value(configuration, CompositionKeys.Audience) is { } audience)
+        {
+            audiences.Add(audience);
+        }
+        foreach (var child in configuration.GetSection(CompositionKeys.ValidAudiences).GetChildren())
+        {
+            if (!string.IsNullOrWhiteSpace(child.Value))
+            {
+                audiences.Add(child.Value.Trim());
+            }
+        }
+        return [.. audiences.Distinct(StringComparer.Ordinal)];
+    }
 
     private static string? Value(IConfiguration configuration, string key) =>
         configuration[key] is { } value && !string.IsNullOrWhiteSpace(value) ? value.Trim() : null;

@@ -72,8 +72,11 @@ param appConfigEndpoint string = ''
 @description('OAuth 2.0 authority that issues the access tokens of the API (SmartDocs:Authentication:Authority). Defaults to the Entra ID v2.0 endpoint of this tenant.')
 param apiAuthority string = '${az.environment().authentication.loginEndpoint}${tenant().tenantId}/v2.0'
 
-@description('Audience (App ID URI) every access token must carry (SmartDocs:Authentication:Audience).')
+@description('App ID URI of the API registration (SmartDocs:Authentication:Audience). Entra ID v1.0 access tokens carry it as aud.')
 param apiAudience string = 'api://smartdocs-api-${environment}'
+
+@description('Application (client) id of the API registration in Entra ID. Entra ID v2.0 access tokens carry this GUID as aud, not the App ID URI: leave it empty and only v1.0 tokens are accepted.')
+param apiClientId string = ''
 
 var tags = {
   environment: environment
@@ -130,6 +133,16 @@ var appSettings = [
   {
     name: 'SmartDocs__Authentication__Audience'
     value: apiAudience
+  }
+  // Every accepted aud (SmartDocs:Authentication:ValidAudiences): the App ID URI of v1.0
+  // tokens and the client id of v2.0 tokens. An empty entry is ignored.
+  {
+    name: 'SmartDocs__Authentication__ValidAudiences__0'
+    value: apiAudience
+  }
+  {
+    name: 'SmartDocs__Authentication__ValidAudiences__1'
+    value: apiClientId
   }
   // --- Config + feature management (Azure App Configuration) ---
   // Every SmartDocs__* name below is a structured key the API binds (__ is the ':'

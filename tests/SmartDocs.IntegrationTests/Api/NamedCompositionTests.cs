@@ -249,6 +249,27 @@ public sealed class NamedCompositionTests : IDisposable
     }
 
     [Fact]
+    public async Task A_token_whose_aud_is_the_client_id_is_accepted_when_it_is_a_valid_audience()
+    {
+        // Entra ID v2.0 access tokens carry the client id (a GUID) as 'aud', not the App ID URI.
+        await _files.PublishDemoCorpusAsync();
+        var settings = _files.Local();
+        settings["SmartDocs:Authentication:ValidAudiences:0"] = CompositionFixture.ClientId;
+        using var host = new ApiTestHost("Staging", settings, _files.UsePublishedStore, headerAuth: false);
+        using var client = host.CreateClient();
+
+        using var byClientId = await client.SendAsync(
+            Ask(CompositionFixture.Token(CompositionFixture.Tenant, CompositionFixture.Alice, CompositionFixture.ClientId)));
+        using var byUri = await client.SendAsync(Ask(CompositionFixture.Token(CompositionFixture.Tenant, CompositionFixture.Alice)));
+        using var other = await client.SendAsync(
+            Ask(CompositionFixture.Token(CompositionFixture.Tenant, CompositionFixture.Alice, "api://someone-else")));
+
+        Assert.Equal(HttpStatusCode.OK, byClientId.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, byUri.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, other.StatusCode);
+    }
+
+    [Fact]
     public async Task A_token_for_a_subject_the_entitlement_file_does_not_know_is_403()
     {
         await _files.PublishDemoCorpusAsync();

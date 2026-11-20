@@ -176,8 +176,6 @@ internal static class CompositionRegistration
                     {
                         ValidateIssuer = choices.Issuer is not null,
                         ValidIssuer = choices.Issuer,
-                        ValidateAudience = true,
-                        ValidAudience = choices.Audience,
                         ValidateLifetime = true,
                         IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)),
                     };
@@ -186,6 +184,11 @@ internal static class CompositionRegistration
                 {
                     o.Authority = choices.Authority;
                 }
+
+                // Every accepted 'aud': the App ID URI (v1.0 tokens) and the client id (v2.0 tokens).
+                o.TokenValidationParameters.ValidateAudience = true;
+                o.TokenValidationParameters.ValidAudience = choices.Audience;
+                o.TokenValidationParameters.ValidAudiences = choices.ValidAudiences;
             });
     }
 }

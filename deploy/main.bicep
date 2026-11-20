@@ -124,6 +124,9 @@ param storageSku string = 'Standard_LRS'
 @description('Enable the Key Vault private endpoint (off in dev).')
 param keyVaultPrivateEndpoint bool = false
 
+@description('Application (client) id of the SmartDocs API registration in Entra ID. Entra ID v2.0 access tokens carry it as aud; set it, or the API accepts only v1.0 tokens (aud = api://smartdocs-api-<env>).')
+param apiClientId string = ''
+
 // Built-in role definition id: Key Vault Secrets User.
 var keyVaultSecretsUserRoleId = '4633458b-17de-408a-b874-0445c86b69e6'
 // Built-in role definition id: App Configuration Data Reader (read keys + feature flags).
@@ -296,6 +299,7 @@ module appService 'modules/appService.bicep' = {
     blobEndpoint: storage.outputs.blobEndpoint
     hybridBackend: hybridBackend
     appConfigEndpoint: appConfig.outputs.endpoint
+    apiClientId: apiClientId
   }
 }
 

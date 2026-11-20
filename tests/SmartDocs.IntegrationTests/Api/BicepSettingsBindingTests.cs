@@ -27,6 +27,7 @@ public sealed partial class BicepSettingsBindingTests
 {
     private const string AzureSearchBackend = "azure-search";
     private const string QdrantBackend = "qdrant";
+    private const string ApiClientId = "11111111-2222-3333-4444-555555555555";
 
     // The App Service shared mount (/home/smartdocs/...) stands in for a temp folder here:
     // the readers create their folder when it is missing.
@@ -48,6 +49,9 @@ public sealed partial class BicepSettingsBindingTests
                 sp => ((FileIndexGenerationRegistryReader)sp.GetRequiredService<IIndexGenerationRegistry>()).Directory),
             ["SmartDocs__Authentication__Authority"] = ("https://login.microsoftonline.com/00000000-0000-0000-0000-000000000001/v2.0", sp => Jwt(sp).Authority),
             ["SmartDocs__Authentication__Audience"] = ("api://smartdocs-api-prod", sp => Jwt(sp).Audience),
+            // v1.0 tokens carry the App ID URI as 'aud', v2.0 tokens the client id: both are accepted.
+            ["SmartDocs__Authentication__ValidAudiences__0"] = ("api://smartdocs-api-prod", sp => ValidAudience(sp, "api://smartdocs-api-prod")),
+            ["SmartDocs__Authentication__ValidAudiences__1"] = (ApiClientId, sp => ValidAudience(sp, ApiClientId)),
             ["SmartDocs__AppConfig__Endpoint"] = ("https://appcs.example.azconfig.io", sp => Deps(sp).AppConfig.Endpoint),
             ["SmartDocs__Llm__Provider"] = ("AzureOpenAI", sp => Llm(sp).Provider.ToString()),
             ["SmartDocs__Llm__Endpoint"] = ("https://aoai.example.openai.azure.com/", sp => Llm(sp).Endpoint),
@@ -85,6 +89,10 @@ public sealed partial class BicepSettingsBindingTests
 
     private static JwtBearerOptions Jwt(IServiceProvider sp) =>
         sp.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>().Get(JwtBearerDefaults.AuthenticationScheme);
+
+    /// <summary><paramref name="audience"/> when the JWT bearer options accept it as an <c>aud</c>; null otherwise.</summary>
+    private static string? ValidAudience(IServiceProvider sp, string audience) =>
+        Jwt(sp).TokenValidationParameters.ValidAudiences?.Contains(audience, StringComparer.Ordinal) == true ? audience : null;
 
     [GeneratedRegex(@"name:\s*'SmartDocs__Composition'\s*value:\s*'([^']*)'", RegexOptions.CultureInvariant)]
     private static partial Regex CompositionSetting();
@@ -193,6 +201,18 @@ public sealed partial class BicepSettingsBindingTests
 
         Assert.NotNull(ex);
         Assert.Contains(key, AllMessages(ex), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Appservice_bicep_accepts_the_app_id_uri_and_the_client_id_as_audiences()
+    {
+        var bicep = ReadDeployFile("modules", "appService.bicep");
+
+        Assert.Matches(@"param apiClientId string", bicep);
+        Assert.Matches(@"name:\s*'SmartDocs__Authentication__ValidAudiences__0'\s*value:\s*apiAudience", bicep);
+        Assert.Matches(@"name:\s*'SmartDocs__Authentication__ValidAudiences__1'\s*value:\s*apiClientId", bicep);
+        Assert.Matches(@"param apiAudience string = 'api://smartdocs-api-\$\{environment\}'", bicep);
+        Assert.Matches(@"apiClientId:\s*apiClientId", ReadDeployFile("main.bicep"));
     }
 
     [Fact]
