@@ -23,12 +23,14 @@ smartdocs-reindex <command> [options]   [--state <dir>] [--qdrant host:port] [--
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--state` | `./.smartdocs-reindex` | Folder that holds `generations/`, `documents/`, `erasures/` (and `pointer/` without `--qdrant`) |
+| `--state` | `./.smartdocs-reindex` | Folder that holds `generations/` (the generation registry and the `file` pointer), `registry/` (the document registry) and `erasures/` |
 | `--qdrant` | none | Qdrant gRPC endpoint. Each generation is the collection `{alias}__{id}`; the active pointer is the Qdrant alias `{alias}` |
 | `--alias` | `smartdocs` | Logical index name. It must equal the API's `SmartDocs:Generations:Alias` |
 | `--tenant` | `default` | Tenant stamped on the documents that `build --source` reads |
 
 `build`, `validate`, `publish`, `rollback` and `collect` need a vector backend. Without `--qdrant` the tool refuses them, because an in-memory index would not outlive the process. Only `discover`, `retire` and `status` run without one.
+
+The `--state` folders are the API's own settings: `SmartDocs:Generations:Directory` must name `{state}/generations` and `SmartDocs:Registry:Directory` must name `{state}/registry`. On App Service, run the tool with `--state /home/smartdocs`: the Bicep settings are `/home/smartdocs/generations` and `/home/smartdocs/registry`. A state folder written by an earlier version of the tool holds `documents/` instead of `registry/`; the tool refuses it (exit `1`) and names the move to make (`documents/` to `registry/`).
 
 Exit codes: `0` done; `1` refused (an invalid transition, a lost compare-and-swap, a failed validation, an unknown generation, retention not over); `2` usage error; `3` partial build (a document was rejected or refused as stale), unless `build --allow-partial` accepts it.
 
@@ -148,7 +150,6 @@ rolled back to g-20261119-001: pointer -> smartdocs__g-20261119-001 (rolled back
 
 ## Known gaps
 
-- The tool writes its document registry to `{state}/documents`, but the App Service setting `SmartDocs__Registry__Directory` is `/home/smartdocs/registry`. Until they are aligned, point `--state` and both API settings (`SmartDocs__Registry__Directory`, `SmartDocs__Generations__Directory`) at the same folders by hand, or the API reads a registry the tool never wrote.
 - There is no Azure AI Search generation writer yet. The tool provisions generations on Qdrant only.
 
 ## Escalation

@@ -252,4 +252,37 @@ public sealed class ReindexCliTests
                 error.ToString().ReplaceLineEndings("\n"));
         }
     }
+
+    [Fact]
+    public async Task The_state_folder_holds_the_document_registry_in_registry_where_the_api_reads_it()
+    {
+        using var dir = new TempFolder();
+
+        await using (var state = await ReindexState.OpenAsync(dir.Path, "smartdocs"))
+        {
+            Assert.Equal(Path.Combine(dir.Path, "generations"), state.Layout.Generations);
+            Assert.Equal(Path.Combine(dir.Path, "registry"), state.Layout.Registry);
+            Assert.Equal(Path.Combine(dir.Path, "erasures"), state.Layout.Erasures);
+        }
+
+        Assert.Equal(["erasures", "generations", "registry"],
+            Directory.EnumerateDirectories(dir.Path).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        await using var reader = await SmartDocs.Ingestion.Registry.FileDocumentRegistryReader.OpenAsync(Path.Combine(dir.Path, "registry"));
+    }
+
+    [Fact]
+    public async Task A_legacy_documents_folder_is_refused_with_the_move_to_make()
+    {
+        using var dir = new TempFolder();
+        Directory.CreateDirectory(dir.File("documents"));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => ReindexState.OpenAsync(dir.Path, "smartdocs"));
+
+        Assert.Equal(
+            $"'{dir.File("documents")}' is the document registry of an earlier smartdocs-reindex. The API reads the registry from " +
+            $"'{dir.File("registry")}' (SmartDocs:Registry:Directory): move the folder there, then run the command again.",
+            ex.Message);
+        Assert.False(Directory.Exists(dir.File("registry")));
+        Assert.False(Directory.Exists(dir.File("generations")));
+    }
 }

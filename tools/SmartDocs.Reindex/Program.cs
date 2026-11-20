@@ -9,8 +9,9 @@
 //   dotnet run --project tools/SmartDocs.Reindex -- discover --model bag-of-words-256 --dimensions 256 --state ./state --qdrant localhost:6334
 //   dotnet run --project tools/SmartDocs.Reindex -- build g-20261119-001 --source ./data/hr-policies --state ./state --qdrant localhost:6334
 //
-// Durable state (--state, default ./.smartdocs-reindex): the generation registry, the
-// document registry and the erasure log are file journals with a single-writer lock, so
+// Durable state (--state, default ./.smartdocs-reindex): the generation registry
+// ({state}/generations), the document registry ({state}/registry) and the erasure log
+// ({state}/erasures) are file journals with a single-writer lock, so
 // this tool is THE writer and the API and MCP hosts read beside it. With --qdrant, each
 // generation is a Qdrant collection "{alias}__{id}" and the active pointer is the Qdrant
 // alias; without it only discover, retire and status run (an in-memory index would not
@@ -48,10 +49,18 @@ if (needsIndex && host.Qdrant is null)
     return 1;
 }
 
-var state = Path.GetFullPath(host.State ?? ".smartdocs-reindex");
-await using var generations = await FileIndexGenerationRegistry.OpenWriterAsync(Path.Combine(state, "generations"), host.Alias);
-await using var documents = await FileDocumentRegistry.OpenWriterAsync(Path.Combine(state, "documents"));
-await using var erasures = await FileErasureTombstoneLog.OpenAsync(Path.Combine(state, "erasures"));
+ReindexState opened;
+try
+{
+    opened = await ReindexState.OpenAsync(host.State ?? ".smartdocs-reindex", host.Alias);
+}
+catch (InvalidOperationException ex)
+{
+    await Console.Error.WriteLineAsync("error: " + ex.Message);
+    return 1;
+}
+await using var state = opened;
+var (generations, documents, erasures) = (state.Generations, state.Documents, state.Erasures);
 
 IActiveGenerationPointer pointer;
 IGenerationIndexProvisioner provisioner;
@@ -67,7 +76,7 @@ if (host.Qdrant is { } endpoint)
 }
 else
 {
-    pointer = new FileActiveGenerationPointer(Path.Combine(state, "pointer"));
+    pointer = new FileActiveGenerationPointer(Path.Combine(state.Layout.Root, "pointer"));
     provisioner = new NoIndexProvisioner();
     indexFormat = "none";
 }
