@@ -294,7 +294,8 @@ internal sealed class LadderDataSet
             {
                 throw new LadderDataException($"{where}: case id '{line.Id}' appears more than once.");
             }
-            // One passage per case: passage Recall@K is then a proportion, and its Wilson interval is exact.
+            // One passage per case: passage Recall@K is then a proportion, so the Wilson score interval
+            // (an approximation, better behaved than the normal one at small n) applies to it.
             if (line.RelevantPassages.Count != 1)
             {
                 throw new LadderDataException($"{where}: case '{line.Id}' must name exactly one relevant passage.");

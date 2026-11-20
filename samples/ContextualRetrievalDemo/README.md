@@ -61,6 +61,17 @@ McNemar p-value). With `--out`, each rung is also an `EvalRunRecord` JSONL file
 to `ladder-report.md`. The run records are retrieval only: a case passes when its
 section is in the top 5, and no answer is generated or judged.
 
+> **Warning: part of the rung-2 gain is built into the measurement.** Offline, rung 2
+> prepends the title *and the section path* to every chunk, and a qrel is matched on
+> that same section path: the header carries the exact label the scorer checks, and
+> the section headings repeat in every policy. Part of the offline
+> jump from 0.500 to 0.792 Recall@5 comes from this overlap between the label and the
+> qrels, not from better context. Read rung 2 as an upper bound of what a
+> title-and-heading header buys on this corpus; an LLM-written context (`configured`)
+> does not copy the label verbatim.
+
 The table is titled **"SmartDocs measurement (offline proxy), not a reproduction
-of Anthropic's 35 / 49 / 67 % result."** The numbers are what this corpus and these
-stand-ins give; the tests do not assert that any rung improves on the last.
+of Anthropic's 35 / 49 / 67 % result."** In `configured` mode the title names the
+client instead: `SmartDocs measurement (configured client: Ollama <model>), …`.
+The numbers are what this corpus and these stand-ins give; the tests do not assert
+that any rung improves on the last.
