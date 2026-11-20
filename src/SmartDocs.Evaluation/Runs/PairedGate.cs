@@ -42,7 +42,9 @@ public sealed record GateVerdict(int ExitCode, IReadOnlyList<string> Blocks, IRe
 /// <remarks>
 /// <para><b>Refusals (exit 2)</b>, checked first: an identity mismatch; any case
 /// only in the baseline or only in the candidate (a dropped case cannot
-/// silently improve a rate); any <see cref="CaseOutcome.JudgeError"/> in the candidate.</para>
+/// silently improve a rate); any <see cref="CaseOutcome.JudgeError"/> in the candidate;
+/// any <see cref="CaseOutcome.JudgeError"/> in the baseline (a case the baseline could
+/// not grade has no reference outcome to compare against; rewrite the baseline).</para>
 /// <para><b>Blocks (exit 1)</b>: the six schema 3 rules and their two bootstrap
 /// companions, unchanged, plus McNemar on pass flips:</para>
 /// <list type="bullet">
@@ -78,6 +80,15 @@ public static class PairedGate
         {
             refusals.Add(string.Create(CultureInfo.InvariantCulture,
                 $"this run has {judgeErrors.Count} judge error(s) [{string.Join(", ", judgeErrors)}]; a case the judge could not grade neither passes nor fails."));
+        }
+        var baselineJudgeErrors = comparison.Pairs
+            .Where(p => p.Baseline.Outcome == CaseOutcome.JudgeError)
+            .Select(p => p.CaseId)
+            .ToList();
+        if (baselineJudgeErrors.Count > 0)
+        {
+            refusals.Add(string.Create(CultureInfo.InvariantCulture,
+                $"the baseline has {baselineJudgeErrors.Count} judge error(s) [{string.Join(", ", baselineJudgeErrors)}]; a case the baseline could not grade has no reference outcome. Rewrite the baseline."));
         }
         if (refusals.Count > 0)
         {

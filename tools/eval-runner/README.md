@@ -122,8 +122,11 @@ baseline is refused: re-record it. The gate (`PairedComparer` plus
 `PairedGate`) **fails closed** (exit 2) when the baseline is missing (unless
 `--bootstrap-baseline` is passed), malformed, recorded under another identity,
 or lists a case twice; when a case is in only one of the two runs (a dropped
-case cannot silently improve a rate); and when this run has any judge error.
-It **blocks** (exit 1) when:
+case cannot silently improve a rate); and when this run or the baseline has any
+judge error (a case the baseline could not grade has no reference outcome).
+`--write-baseline` and `--bootstrap-baseline` refuse (exit 2, nothing written)
+a run with any judge error, so such a baseline is never recorded in the first
+place. It **blocks** (exit 1) when:
 
 - the paired bootstrap CI of the per-case faithfulness delta, or of the
   per-case reference-correctness delta, lies below zero (over the cases scored

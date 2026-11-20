@@ -86,6 +86,11 @@ internal static class EvalCommand
                         "Record one deliberately with --write-baseline (or --bootstrap-baseline) and commit it.");
                     return ExitCodes.Invalid;
                 }
+                if (JudgeErrorRefusal(report.Record) is { } bootstrapRefusal)
+                {
+                    error.WriteLine($"GATE: INVALID — no baseline written to {baselinePath}: {bootstrapRefusal}");
+                    return ExitCodes.Invalid;
+                }
                 await WriteBaselineAsync(report.Record, baselinePath, cancellationToken).ConfigureAwait(false);
                 output.WriteLine($"GATE: PASS (bootstrap) — no baseline at {baselinePath}; wrote one from this run. Commit it.");
             }
@@ -109,8 +114,16 @@ internal static class EvalCommand
 
         if (options.WriteBaselinePath is { } writePath)
         {
-            await WriteBaselineAsync(report.Record, writePath, cancellationToken).ConfigureAwait(false);
-            output.WriteLine($"Wrote baseline to {writePath}");
+            if (JudgeErrorRefusal(report.Record) is { } writeRefusal)
+            {
+                error.WriteLine($"BASELINE: INVALID — not written to {writePath}: {writeRefusal}");
+                exitCode = ExitCodes.Invalid;
+            }
+            else
+            {
+                await WriteBaselineAsync(report.Record, writePath, cancellationToken).ConfigureAwait(false);
+                output.WriteLine($"Wrote baseline to {writePath}");
+            }
         }
         if (options.ReportPath is { } reportPath)
         {
@@ -120,6 +133,16 @@ internal static class EvalCommand
         }
 
         return exitCode;
+    }
+
+    // A baseline is the reference every later run is compared against: a case the judge
+    // could not grade has no reference outcome, and PairedGate refuses such a baseline.
+    private static string? JudgeErrorRefusal(EvalRunRecord run)
+    {
+        var errors = run.Cases.Where(c => c.Outcome == CaseOutcome.JudgeError).Select(c => c.CaseId).ToList();
+        return errors.Count == 0 ? null
+            : $"this run has {errors.Count} judge error(s) [{string.Join(", ", errors)}]; " +
+              "a baseline must grade every case. Fix the judge and run again.";
     }
 
     private static Task WriteBaselineAsync(EvalRunRecord run, string path, CancellationToken cancellationToken) =>

@@ -149,15 +149,23 @@ public sealed class PairedComparerTests
     }
 
     [Fact]
-    public void A_judge_error_only_in_the_baseline_is_counted_but_not_refused()
+    public void A_baseline_with_a_judge_error_is_refused()
     {
+        // The baseline is the reference every case is compared against: a case it could
+        // not grade has no reference outcome, so the comparison cannot be trusted.
         var baseline = Run(Cases(20, i => i == 4 ? Case("c4", outcome: CaseOutcome.JudgeError) : Case($"c{i}")));
         var candidate = Run(Cases(20, i => Case($"c{i}")));
 
         var comparison = PairedComparer.Compare(baseline, candidate);
+        var verdict = PairedGate.Evaluate(comparison, Defaults);
 
         Assert.Equal(1, comparison.JudgeErrorPairs);
-        Assert.Equal(0, PairedGate.Evaluate(comparison, Defaults).ExitCode);
+        Assert.Equal(GateVerdict.Refused, verdict.ExitCode);
+        Assert.Empty(verdict.Blocks);
+        Assert.Contains(verdict.Refusals, r =>
+            r.Contains("baseline", StringComparison.Ordinal) &&
+            r.Contains("judge error", StringComparison.Ordinal) &&
+            r.Contains("c4", StringComparison.Ordinal));
     }
 
     [Fact]

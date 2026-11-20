@@ -328,6 +328,37 @@ public sealed class EvalCommandTests
     }
 
     [Fact]
+    public async Task Write_baseline_refuses_a_run_with_judge_errors_and_writes_nothing()
+    {
+        using var dir = new TempDir();
+        var baseline = dir.File("baseline.json");
+        var report = dir.File("report.json");
+
+        var (code, _, error) = await RunAsync(
+            new EvalOptions { WriteBaselinePath = baseline, ReportPath = report }, OfflineWithJudge(new ThrowingClient()));
+
+        Assert.Equal(ExitCodes.Invalid, code);
+        Assert.Contains("judge error", error, StringComparison.Ordinal);
+        Assert.False(File.Exists(baseline));
+        Assert.True(File.Exists(report));   // the per-case report still shows which cases failed to grade
+    }
+
+    [Fact]
+    public async Task Bootstrap_baseline_refuses_a_run_with_judge_errors_and_writes_nothing()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("eval-baseline.json");
+
+        var (code, output, error) = await RunAsync(
+            new EvalOptions { Gate = true, BaselinePath = path, BootstrapBaseline = true }, OfflineWithJudge(new ThrowingClient()));
+
+        Assert.Equal(ExitCodes.Invalid, code);
+        Assert.Contains("judge error", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("GATE: PASS", output, StringComparison.Ordinal);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
     public async Task An_unparsable_judge_verdict_is_a_judge_error_not_half_credit()
     {
         var report = await EvalHarness.RunAsync(OfflineWithJudge(new FixedAnswerClient("Looks fine to me")));
