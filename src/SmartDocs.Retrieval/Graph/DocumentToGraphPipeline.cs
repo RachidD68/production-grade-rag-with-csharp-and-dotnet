@@ -5,9 +5,11 @@ namespace SmartDocs.Retrieval.Graph;
 /// <summary>
 /// Document → graph ingestion pipeline. For each chunk it extracts entities and
 /// relations via <see cref="EntityExtractor"/> (one LLM call per chunk), then
-/// collapses entities whose names match case-insensitively onto one canonical
-/// id, rewrites every relation endpoint to that canonical id, stamps
-/// <see cref="GraphProvenance"/> (classification, scope and source chunk ids)
+/// collapses entities of one tenant whose names match case-insensitively onto one
+/// canonical id, namespaced by the chunk's tenant
+/// (<see cref="GraphProvenance.EntityId"/>: <c>{tenantId}/{entityId}</c>), rewrites
+/// every relation endpoint to that canonical id, stamps
+/// <see cref="GraphProvenance"/> (classification, scope, tenant and source chunk ids)
 /// onto entities and relations, and upserts the result to the graph store.
 /// </summary>
 /// <remarks>
@@ -18,8 +20,18 @@ namespace SmartDocs.Retrieval.Graph;
 /// before its endpoint (or with a non-canonical id) is silently dropped.
 /// </para>
 /// <para>
+/// Tenancy: entities and relations never span tenants. The canonical id of an entity
+/// read from a chunk of tenant <c>T</c> is <c>T/{id}</c>, the dedup by name runs per
+/// tenant, and a relation endpoint resolves inside the source chunk's tenant only, so
+/// two tenants that both mention <c>acme</c> write the two nodes <c>tenant-a/acme</c>
+/// and <c>tenant-b/acme</c>. A chunk with no tenant (pre-tenancy) keeps the bare
+/// extracted id. Community summaries built from a tenant-scoped read are keyed
+/// <c>{tenantId}/community-{n}</c> (see <see cref="GraphRagPipeline"/>).
+/// </para>
+/// <para>
 /// Incremental ingest is safe for classification: every write carries one
-/// <c>sd_src:{chunkId}</c> key per source chunk (see <see cref="GraphProvenance"/>).
+/// <c>sd_src:{tenantId}/{chunkId}</c> key per source chunk (<c>sd_src:{chunkId}</c>
+/// for a chunk with no tenant; see <see cref="GraphProvenance"/>).
 /// When a later run ingests a Public chunk about an entity first written from a
 /// Restricted chunk, the store's additive merge (<c>SET e += $props</c>) keeps
 /// the Restricted facts and the Restricted per-source key, so the derived label
@@ -30,7 +42,7 @@ namespace SmartDocs.Retrieval.Graph;
 /// </para>
 /// <para>
 /// Limits, on purpose: the dedup is lowercase-exact on the name and is scoped
-/// to a single <see cref="IngestAsync"/> call. "Ada", "Ada Lovelace" and
+/// to one tenant within a single <see cref="IngestAsync"/> call. "Ada", "Ada Lovelace" and
 /// "A. Lovelace" stay three nodes, and an entity ingested again in a later run
 /// is merged by the store on its id only.
 /// </para>
@@ -58,9 +70,9 @@ public sealed class DocumentToGraphPipeline
         ArgumentNullException.ThrowIfNull(chunks);
         await _store.EnsureSchemaExistsAsync(cancellationToken).ConfigureAwait(false);
 
-        // name (case-insensitive) -> canonical id; every extractor id ever seen -> canonical id.
-        var nameToId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var aliasToId = new Dictionary<string, string>(StringComparer.Ordinal);
+        // Per tenant: name (case-insensitive) -> canonical id; every extractor id ever seen -> canonical id.
+        var nameToId = new Dictionary<(string? Tenant, string Name), string>(TenantScopedKey.IgnoreCase);
+        var aliasToId = new Dictionary<(string? Tenant, string Id), string>(TenantScopedKey.Ordinal);
         var entities = new Dictionary<string, EntityAccumulator>(StringComparer.Ordinal);
         var pending = new List<(GraphRelation Relation, Dictionary<string, string> LocalIds, DocumentChunk Source)>();
 
@@ -69,6 +81,7 @@ public sealed class DocumentToGraphPipeline
         {
             cancellationToken.ThrowIfCancellationRequested();
             var extraction = await _extractor.ExtractAsync(chunk.Text, cancellationToken).ConfigureAwait(false);
+            var tenant = chunk.Metadata.TenantId;
             var localIds = new Dictionary<string, string>(StringComparer.Ordinal);
 
             foreach (var entity in extraction.Entities)
@@ -77,15 +90,15 @@ public sealed class DocumentToGraphPipeline
                 {
                     continue;
                 }
-                if (!nameToId.TryGetValue(entity.Name, out var canonicalId))
+                if (!nameToId.TryGetValue((tenant, entity.Name), out var canonicalId))
                 {
-                    canonicalId = string.IsNullOrEmpty(entity.Id) ? entity.Name : entity.Id;
-                    nameToId[entity.Name] = canonicalId;
+                    canonicalId = GraphProvenance.EntityId(tenant, string.IsNullOrEmpty(entity.Id) ? entity.Name : entity.Id);
+                    nameToId[(tenant, entity.Name)] = canonicalId;
                 }
                 if (!string.IsNullOrEmpty(entity.Id))
                 {
                     localIds[entity.Id] = canonicalId;
-                    aliasToId.TryAdd(entity.Id, canonicalId);
+                    aliasToId.TryAdd((tenant, entity.Id), canonicalId);
                 }
 
                 if (!entities.TryGetValue(canonicalId, out var acc))
@@ -113,8 +126,9 @@ public sealed class DocumentToGraphPipeline
         var relations = new Dictionary<(string From, string To, string Type), (GraphRelation Relation, List<DocumentChunk> Sources)>();
         foreach (var (rel, localIds, source) in pending)
         {
-            var from = Resolve(rel.FromId, localIds, aliasToId);
-            var to = Resolve(rel.ToId, localIds, aliasToId);
+            var tenant = source.Metadata.TenantId;
+            var from = Resolve(rel.FromId, tenant, localIds, aliasToId);
+            var to = Resolve(rel.ToId, tenant, localIds, aliasToId);
             if (from is null || to is null)
             {
                 continue;
@@ -136,17 +150,35 @@ public sealed class DocumentToGraphPipeline
     }
 
     // Chunk-local id first (the extractor's own slug in this chunk), then any id
-    // seen elsewhere in the run, then the id unchanged (it may already exist in
-    // the store from an earlier run). Empty endpoints are dropped.
-    private static string? Resolve(string id, Dictionary<string, string> localIds, Dictionary<string, string> aliasToId)
+    // seen elsewhere in the run for the same tenant, then the id in the tenant's
+    // namespace (it may already exist in the store from an earlier run). An endpoint
+    // never resolves into another tenant's namespace. Empty endpoints are dropped.
+    private static string? Resolve(
+        string id,
+        string? tenant,
+        Dictionary<string, string> localIds,
+        Dictionary<(string? Tenant, string Id), string> aliasToId)
     {
         if (string.IsNullOrEmpty(id))
         {
             return null;
         }
         return localIds.TryGetValue(id, out var local) ? local
-            : aliasToId.TryGetValue(id, out var global) ? global
-            : id;
+            : aliasToId.TryGetValue((tenant, id), out var global) ? global
+            : GraphProvenance.EntityId(tenant, id);
+    }
+
+    /// <summary>Compares a (tenant, key) pair: the tenant ordinally, the key as configured.</summary>
+    private sealed class TenantScopedKey(StringComparer keyComparer) : IEqualityComparer<(string? Tenant, string Key)>
+    {
+        public static readonly TenantScopedKey Ordinal = new(StringComparer.Ordinal);
+        public static readonly TenantScopedKey IgnoreCase = new(StringComparer.OrdinalIgnoreCase);
+
+        public bool Equals((string? Tenant, string Key) x, (string? Tenant, string Key) y) =>
+            string.Equals(x.Tenant, y.Tenant, StringComparison.Ordinal) && keyComparer.Equals(x.Key, y.Key);
+
+        public int GetHashCode((string? Tenant, string Key) obj) =>
+            HashCode.Combine(obj.Tenant is null ? 0 : StringComparer.Ordinal.GetHashCode(obj.Tenant), keyComparer.GetHashCode(obj.Key));
     }
 
     /// <summary>Merges every sighting of one canonical entity across chunks.</summary>

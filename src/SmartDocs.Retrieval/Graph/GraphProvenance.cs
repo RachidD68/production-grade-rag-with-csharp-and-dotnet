@@ -33,15 +33,15 @@ namespace SmartDocs.Retrieval.Graph;
 /// it is denied under every <c>RetrievalContext</c>: it is withheld, never shared.
 /// </para>
 /// <para>
-/// Known limitations. Entity ids are not namespaced by tenant: when two tenants
-/// extract the same id (say <c>acme</c>), both write to one node, which becomes
-/// mixed and is then dropped for BOTH tenants. Nothing leaks (the rule fails
-/// closed), but tenant B can make tenant A's entity disappear from A's results just
-/// by mentioning it, a cross-tenant denial of service. A deployment that shares one
-/// graph across tenants should prefix entity ids with the tenant at extraction time
-/// (or keep one graph per tenant). Also, <see cref="MixedScope"/> is a reserved
-/// value: a real tenant whose id is the literal <c>Mixed</c> is read as unknown
-/// ownership and denied.
+/// Entity ids are namespaced by tenant (<see cref="EntityId"/>:
+/// <c>{tenantId}/{entityId}</c>). When two tenants extract the same id (say
+/// <c>acme</c>), each writes its own node (<c>tenant-a/acme</c>, <c>tenant-b/acme</c>),
+/// so tenant B mentioning an entity can neither mix tenant A's node nor make it
+/// disappear from A's results. A node that is mixed anyway (one written before ids
+/// were namespaced, or by a writer that bypasses <see cref="DocumentToGraphPipeline"/>)
+/// still fails closed: it is denied to both tenants. Known limitation:
+/// <see cref="MixedScope"/> is a reserved value, so a real tenant whose id is the
+/// literal <c>Mixed</c> is read as unknown ownership and denied.
 /// </para>
 /// <para>
 /// Provenance is monotonic across ingest runs. Besides the aggregate keys of
@@ -113,6 +113,23 @@ public static class GraphProvenance
     private static readonly string[] Levels = ["Public", "Internal", "Restricted", MostRestrictiveLevel];
 
     private const char ListSeparator = '|';
+
+    /// <summary>
+    /// The graph id of the entity <paramref name="entityId"/> extracted from a source of
+    /// <paramref name="tenantId"/>: <c>{tenantId}/{entityId}</c>, or
+    /// <paramref name="entityId"/> unchanged for an unstamped (pre-tenancy) source.
+    /// </summary>
+    /// <remarks>
+    /// The extracted id is always prefixed, even when it already contains a <c>/</c>,
+    /// so an extraction can never name a node in another tenant's namespace
+    /// (<c>tenant-b/acme</c> read from tenant A's chunk becomes
+    /// <c>tenant-a/tenant-b/acme</c>). A tenant id never contains <c>/</c>.
+    /// </remarks>
+    public static string EntityId(string? tenantId, string entityId)
+    {
+        ArgumentNullException.ThrowIfNull(entityId);
+        return tenantId is null ? entityId : tenantId + "/" + entityId;
+    }
 
     /// <summary>Whether <paramref name="key"/> is a reserved provenance key (never trusted from the extractor).</summary>
     public static bool IsProvenanceKey(string key) =>

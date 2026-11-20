@@ -114,14 +114,16 @@ public sealed class GraphSearchToolTests
     }
 
     [Fact]
-    public async Task GraphSearch_withholds_an_entity_two_tenants_wrote_facts_about()
+    public async Task GraphSearch_gives_each_tenant_its_own_copy_of_an_entity_both_mention()
     {
+        // Entity ids are namespaced by tenant, so tenant B mentioning "acme" neither
+        // mixes nor hides tenant A's node.
         var tool = await ToolOverAsync(
             Chunk("tenant-a", "acme-msa", "Acme master agreement", "Public"),
             Chunk("tenant-b", "acme-nda", "Acme NDA", "Public"));
 
-        Assert.Empty(await AskAsync(tool, Caller("tenant-a", "Restricted")));
-        Assert.Empty(await AskAsync(tool, Caller("tenant-b", "Restricted")));
+        Assert.Equal("tenant-a", Assert.Single(await AskAsync(tool, Caller("tenant-a", "Restricted"))).Chunk.Metadata.TenantId);
+        Assert.Equal("tenant-b", Assert.Single(await AskAsync(tool, Caller("tenant-b", "Restricted"))).Chunk.Metadata.TenantId);
     }
 
     [Fact]

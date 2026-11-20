@@ -53,7 +53,7 @@ Console.WriteLine($"Index: {chunks.Length} chunks -> {store.Entities.Count} enti
 foreach (var e in store.Entities)
 {
     var label = GraphProvenance.DeriveMetadata([e], e.Id, "GraphNode", "graph", e.Name);
-    Console.WriteLine($"  {e.Type,-8} {e.Id,-13} tenant {label.TenantId}, label {label.ConfidentialityLevel}");
+    Console.WriteLine($"  {e.Type,-8} {e.Id,-21} tenant {label.TenantId}, label {label.ConfidentialityLevel}");
 }
 foreach (var r in store.Relations)
 {
@@ -77,9 +77,11 @@ await AskAsync("Query 1 (cold cache)", "Tell me about Acme").ConfigureAwait(fals
 await AskAsync("Query 2 (different question, same subgraph)", "What is the contract value with Acme?").ConfigureAwait(false);
 
 // An amendment changes one fact. Same entity id, new content -> new cache key.
-if (!store.TryGetEntity("msa-2026", out var msa))
+// Entity ids are namespaced by tenant: the extractor's "msa-2026" is "contoso/msa-2026".
+var msaId = GraphProvenance.EntityId("contoso", "msa-2026");
+if (!store.TryGetEntity(msaId, out var msa))
 {
-    throw new InvalidOperationException("The demo graph should contain msa-2026.");
+    throw new InvalidOperationException($"The demo graph should contain {msaId}.");
 }
 await store.UpsertEntityAsync(msa with { Properties = new Dictionary<string, string> { ["value"] = "1.5M" } }).ConfigureAwait(false);
 Console.WriteLine("(MSA 2026 amended: value 1.2M -> 1.5M)");

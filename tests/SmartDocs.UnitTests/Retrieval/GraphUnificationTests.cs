@@ -71,7 +71,7 @@ public sealed class GraphUnificationTests
 
         var community = Assert.Single(communities);
         Assert.NotNull(subgraph);
-        Assert.Equal(["acme", "msa-2026"], community.Members.Select(m => m.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["tenant-a/acme", "tenant-a/msa-2026"], community.Members.Select(m => m.Id).Order(StringComparer.Ordinal));
         Assert.Equal(community.Members.Select(m => m.Id).Order(StringComparer.Ordinal), subgraph.EntityIds);
         Assert.Equal("SIGNED_BY", Assert.Single(community.Relations).Type);
     }
@@ -140,13 +140,68 @@ public sealed class GraphUnificationTests
     }
 
     [Fact]
-    public async Task A_community_summary_of_mixed_tenants_is_withheld()
+    public async Task Another_tenant_mentioning_the_same_entity_id_neither_mixes_nor_hides_the_node()
     {
-        // Tenant A and tenant B both write facts about the same "acme" node.
+        // Both tenants' extractions name the entity "acme".
         var store = new InMemoryGraphStore();
         var ingest = new DocumentToGraphPipeline(new EntityExtractor(new StubChatClient(Extract)), store);
         await ingest.IngestAsync([Chunk("acme-profile", "Acme is a manufacturing client.", tenant: "tenant-a")]);
         await ingest.IngestAsync([Chunk("acme-msa", "Acme signed the MSA 2026.", tenant: "tenant-b")]);
+
+        // Each tenant writes its own node, so tenant A's node keeps one owner.
+        var acmeA = Assert.Single(store.Entities, e => e.Name == "Acme" && GraphProvenance.TenantOf(e) == "tenant-a");
+        Assert.Equal("tenant-a/acme", acmeA.Id);
+        Assert.DoesNotContain(store.Entities, e => GraphProvenance.TenantOf(e) is null);
+        var signed = Assert.Single(store.Relations);
+        Assert.Equal(("tenant-b/acme", "tenant-b/msa-2026"), (signed.FromId, signed.ToId));
+
+        // And tenant A still sees it (only its own facts), as tenant B sees its own.
+        var lazyChat = new PromptRecorder();
+        var lazy = new LazyGraphRagRetriever(new EntityExtractor(new StubChatClient(Extract)), store,
+            lazyChat, contextAccessor: new AmbientRetrievalContextAccessor());
+        SubgraphSummary? forA;
+        SubgraphSummary? forB;
+        using (AmbientRetrievalContextAccessor.Begin(AuthorizationFixtures.Context(tenant: "tenant-a")))
+        {
+            forA = await lazy.SummarizeAsync("Tell me about Acme");
+        }
+        using (AmbientRetrievalContextAccessor.Begin(AuthorizationFixtures.Context(tenant: "tenant-b")))
+        {
+            forB = await lazy.SummarizeAsync("Tell me about Acme");
+        }
+
+        Assert.NotNull(forA);
+        Assert.Equal(["tenant-a/acme"], forA.EntityIds);
+        Assert.Equal("tenant-a", forA.Chunk.Metadata.TenantId);
+        Assert.Contains("manufacturing", lazyChat.Prompts[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("MSA", lazyChat.Prompts[0], StringComparison.Ordinal);
+        Assert.NotNull(forB);
+        Assert.Equal(["tenant-b/acme", "tenant-b/msa-2026"], forB.EntityIds);
+        Assert.DoesNotContain("manufacturing", lazyChat.Prompts[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_extracted_id_never_names_a_node_in_another_tenants_namespace()
+    {
+        Assert.Equal("tenant-a/acme", GraphProvenance.EntityId("tenant-a", "acme"));
+        Assert.Equal("tenant-a/tenant-b/acme", GraphProvenance.EntityId("tenant-a", "tenant-b/acme"));
+        Assert.Equal("acme", GraphProvenance.EntityId(null, "acme"));   // pre-tenancy source
+    }
+
+    [Fact]
+    public async Task A_community_summary_of_mixed_tenants_is_withheld()
+    {
+        // Tenant A and tenant B both wrote facts about one "acme" node: a graph written
+        // before entity ids were namespaced by tenant, or by a writer that bypasses
+        // DocumentToGraphPipeline.
+        var store = new InMemoryGraphStore();
+        var ingest = new DocumentToGraphPipeline(new EntityExtractor(new StubChatClient(Extract)), store);
+        await store.UpsertEntityAsync(new GraphEntity("acme", "Client", "Acme",
+            GraphProvenance.Stamp(new Dictionary<string, string> { ["industry"] = "manufacturing" },
+                [Chunk("acme-profile", "Acme is a manufacturing client.", tenant: "tenant-a")])));
+        await store.UpsertEntityAsync(new GraphEntity("acme", "Client", "Acme",
+            GraphProvenance.Stamp(new Dictionary<string, string> { ["contract"] = "MSA 2026" },
+                [Chunk("acme-msa", "Acme signed the MSA 2026.", tenant: "tenant-b")])));
         var summarizer = new PromptRecorder();
         var eager = new GraphRagPipeline(ingest, store, summarizer);
 
@@ -166,7 +221,7 @@ public sealed class GraphUnificationTests
     }
 
     [Fact]
-    public async Task Index_time_summaries_withhold_a_community_that_mixes_tenants()
+    public async Task Index_time_summaries_keep_each_tenants_copy_of_a_shared_entity_apart()
     {
         var store = new InMemoryGraphStore();
         var ingest = new DocumentToGraphPipeline(new EntityExtractor(new StubChatClient(Extract)), store);
@@ -176,15 +231,15 @@ public sealed class GraphUnificationTests
         var first = await eager.IndexAsync([Chunk("acme-profile", "Acme is a manufacturing client.", tenant: "tenant-a")]);
         var second = await eager.IndexAsync([Chunk("acme-msa", "Acme signed the MSA 2026.", tenant: "tenant-b")]);
 
-        // Tenant A's own community is summarized; once tenant B writes facts about the
-        // same node, no community holding it is sent to the LLM. Tenant B still gets
-        // a summary of the node only it wrote about.
-        Assert.Equal(["acme"], Assert.Single(first).Members.Select(m => m.Id));
-        Assert.Equal(["msa-2026"], Assert.Single(second).Members.Select(m => m.Id));
+        // Both tenants mention "acme", but each writes its own node, so neither the
+        // node nor its community mixes the two tenants' facts.
+        Assert.Equal(["tenant-a/acme"], Assert.Single(first).Members.Select(m => m.Id));
+        Assert.Equal(["tenant-b/acme", "tenant-b/msa-2026"],
+            Assert.Single(second).Members.Select(m => m.Id).Order(StringComparer.Ordinal));
         Assert.Equal(2, summarizer.Prompts.Count);
         Assert.DoesNotContain(summarizer.Prompts, p =>
             p.Contains("manufacturing", StringComparison.Ordinal) && p.Contains("MSA 2026", StringComparison.Ordinal));
-        Assert.DoesNotContain("SIGNED_BY", summarizer.Prompts[1], StringComparison.Ordinal);
+        Assert.Contains("SIGNED_BY", summarizer.Prompts[1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -200,7 +255,7 @@ public sealed class GraphUnificationTests
 
         // Ingesting tenant A neither re-summarizes nor returns tenant B's community.
         var community = Assert.Single(forA);
-        Assert.Equal(["acme", "msa-2026"], community.Members.Select(m => m.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["tenant-a/acme", "tenant-a/msa-2026"], community.Members.Select(m => m.Id).Order(StringComparer.Ordinal));
         Assert.Equal("tenant-a",
             GraphProvenance.DeriveMetadata(community.Members, "community/x", "GraphSummary", "graph-rag", "t").TenantId);
         Assert.Equal(2, summarizer.Prompts.Count);
@@ -244,7 +299,7 @@ public sealed class GraphUnificationTests
         var forA = await eager.SummarizeCommunitiesAsync("tenant-a");
 
         var community = Assert.Single(forA);
-        Assert.Equal(["hr", "vacation"], community.Members.Select(m => m.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["tenant-a/hr", "tenant-a/vacation"], community.Members.Select(m => m.Id).Order(StringComparer.Ordinal));
         var meta = GraphProvenance.DeriveMetadata(community.Members, "community/x", "GraphSummary", "graph-rag", "t");
         Assert.Equal("tenant-a", meta.TenantId);
         Assert.True(AuthorizationFixtures.Context(tenant: "tenant-a").Permits(meta));
@@ -257,10 +312,10 @@ public sealed class GraphUnificationTests
         var ingest = new DocumentToGraphPipeline(new EntityExtractor(new StubChatClient(Extract)), store);
         // tenant-a's acme and tenant-b's MSA: distinct sources, so the MSA node is tenant-b only.
         await ingest.IngestAsync([Chunk("acme-profile", "Acme is a manufacturing client.", tenant: "tenant-a")]);
-        await store.UpsertEntityAsync(new GraphEntity("msa-b", "Contract", "Acme MSA (B)",
+        await store.UpsertEntityAsync(new GraphEntity("tenant-b/msa-b", "Contract", "Acme MSA (B)",
             GraphProvenance.Stamp(new Dictionary<string, string> { ["value"] = "9.9M" },
                 [Chunk("b-msa", "B contract", tenant: "tenant-b")])));
-        await store.UpsertRelationAsync(new GraphRelation("acme", "msa-b", "SIGNED_BY",
+        await store.UpsertRelationAsync(new GraphRelation("tenant-a/acme", "tenant-b/msa-b", "SIGNED_BY",
             GraphProvenance.Stamp(null, [Chunk("b-msa", "B contract", tenant: "tenant-b")])));
 
         var accessor = new AmbientRetrievalContextAccessor();
@@ -274,7 +329,7 @@ public sealed class GraphUnificationTests
         }
 
         Assert.NotNull(summary);
-        Assert.Equal(["acme"], summary.EntityIds);
+        Assert.Equal(["tenant-a/acme"], summary.EntityIds);
         Assert.Equal("tenant-a", summary.Chunk.Metadata.TenantId);
         Assert.DoesNotContain("b-msa#0", summary.SourceChunkIds);
     }
@@ -342,14 +397,16 @@ public sealed class GraphUnificationTests
         // Tenant B ingests different text under the same chunk id, mentioning the same entity.
         var indexedForB = await eager.IndexAsync([Chunk("report", "Acme signed the MSA 2026.", tenant: "tenant-b")]);
 
-        var acme = store.Entities.Single(e => e.Id == "acme");
-        Assert.Null(GraphProvenance.TenantOf(acme));   // two tenants wrote it: unknown owner
+        // Same chunk id, same entity id: still two nodes, one per tenant.
+        Assert.Equal("tenant-a", GraphProvenance.TenantOf(store.Entities.Single(e => e.Id == "tenant-a/acme")));
+        Assert.Equal("tenant-b", GraphProvenance.TenantOf(store.Entities.Single(e => e.Id == "tenant-b/acme")));
         var readForB = new List<GraphEntity>();
         await foreach (var e in store.ReadEntitiesAsync("tenant-b"))
         {
             readForB.Add(e);
         }
-        Assert.DoesNotContain(readForB, e => e.Id == "acme");
+        Assert.DoesNotContain(readForB, e => e.Id == "tenant-a/acme");
+        Assert.DoesNotContain(readForB, e => e.Properties.ContainsKey("industry"));
         Assert.DoesNotContain(indexedForB, c => c.Members.Any(m => m.Properties.ContainsKey("industry")));
         Assert.DoesNotContain(summarizer.Prompts, p => p.Contains("manufacturing", StringComparison.Ordinal));
 
