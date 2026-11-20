@@ -13,6 +13,7 @@ namespace SmartDocs.UnitTests.Authorization;
 /// classification, one batched ownership lookup through <see cref="TenantGuard"/>,
 /// and the published-version check.
 /// </summary>
+[Collection(AuthorizationMeterGroup.Name)]
 public sealed class DisclosureGuardTests
 {
     [Fact]

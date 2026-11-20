@@ -14,6 +14,7 @@ namespace SmartDocs.UnitTests.Mcp;
 /// passes its output through the full <c>DisclosureGuard</c> (entitlements, tenant,
 /// ownership index, published version) before anything leaves the server.
 /// </summary>
+[Collection(AuthorizationMeterGroup.Name)]
 public sealed class McpBoundaryTests
 {
     private static readonly TimeSpan Ttl = TimeSpan.FromSeconds(30);
