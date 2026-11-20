@@ -34,14 +34,15 @@ namespace SmartDocs.Ingestion.Events;
 /// <see cref="ChannelChangeFeed"/> does not redeliver, so the next change event for the
 /// document is what repairs it. The re-ingest and cache-invalidation entry points are
 /// injected (the in-process <see cref="DocumentReingestService"/> and a
-/// cache-invalidation callback) so the consumer runs offline in tests.
+/// cache-invalidation callback that receives the event's tenant and document, so a change
+/// for one tenant never evicts another tenant's entries) so the consumer runs offline in tests.
 /// </para>
 /// </summary>
 public sealed partial class IngestEventConsumer : BackgroundService
 {
     private readonly IChangeFeed _feed;
     private readonly IDocumentReingestService _reingest;
-    private readonly Func<string, CancellationToken, Task> _invalidateCache;
+    private readonly Func<string?, string, CancellationToken, Task> _invalidateCache;
     private readonly string? _tenantId;
     private readonly ILogger<IngestEventConsumer> _logger;
 
@@ -54,9 +55,10 @@ public sealed partial class IngestEventConsumer : BackgroundService
     /// guard: it returns <see langword="false"/> for a stale or duplicate event.
     /// </param>
     /// <param name="invalidateCache">
-    /// The cache-invalidation entry point — typically bound to
-    /// <c>CacheInvalidator.InvalidateForDocumentAsync</c> so the document's response /
-    /// retrieval cache entries are evicted.
+    /// The cache-invalidation entry point, called with the event's tenant and document id:
+    /// typically <c>(tenant, document, ct) =&gt; invalidator.InvalidateForDocumentAsync(tenant, document, ct)</c>,
+    /// the tenant-aware <c>CacheInvalidator</c> overload, so only that tenant's response /
+    /// retrieval cache entries are evicted. (Pass a lambda: the method group is overloaded.)
     /// </param>
     /// <param name="logger">Diagnostics logger.</param>
     /// <param name="tenantId">
@@ -66,7 +68,7 @@ public sealed partial class IngestEventConsumer : BackgroundService
     public IngestEventConsumer(
         IChangeFeed feed,
         IDocumentReingestService reingest,
-        Func<string, CancellationToken, Task> invalidateCache,
+        Func<string?, string, CancellationToken, Task> invalidateCache,
         ILogger<IngestEventConsumer> logger,
         string? tenantId = null)
     {
@@ -79,6 +81,27 @@ public sealed partial class IngestEventConsumer : BackgroundService
         _invalidateCache = invalidateCache;
         _logger = logger;
         _tenantId = tenantId;
+    }
+
+    /// <summary>
+    /// Create the consumer with a document-only invalidation callback. A document id names
+    /// no tenant, so the callback evicts that document's entries in every tenant: safe, but
+    /// wasteful. Use the overload whose callback also receives the tenant.
+    /// </summary>
+    /// <param name="feed">The change feed to drain.</param>
+    /// <param name="reingest">The re-ingest entry point; it owns the sequence guard.</param>
+    /// <param name="invalidateCache">Called with the changed document id only.</param>
+    /// <param name="logger">Diagnostics logger.</param>
+    /// <param name="tenantId">When set, only events for this tenant are handled.</param>
+    [Obsolete("Over-evicts across tenants. Pass a Func<string?, string, CancellationToken, Task> that receives (tenant, document) and calls the tenant-aware CacheInvalidator overload.")]
+    public IngestEventConsumer(
+        IChangeFeed feed,
+        IDocumentReingestService reingest,
+        Func<string, CancellationToken, Task> invalidateCache,
+        ILogger<IngestEventConsumer> logger,
+        string? tenantId = null)
+        : this(feed, reingest, DocumentOnly(invalidateCache), logger, tenantId)
+    {
     }
 
     /// <inheritdoc />
@@ -135,7 +158,7 @@ public sealed partial class IngestEventConsumer : BackgroundService
                 Log.SkippedStale(_logger, changed.TenantId, changed.DocumentId, changed.Version);
                 return false;
             }
-            await _invalidateCache(changed.DocumentId, cancellationToken).ConfigureAwait(false);
+            await _invalidateCache(changed.TenantId, changed.DocumentId, cancellationToken).ConfigureAwait(false);
             await _feed.AckAsync(changed, cancellationToken).ConfigureAwait(false);
             return true;
         }
@@ -147,6 +170,12 @@ public sealed partial class IngestEventConsumer : BackgroundService
             Log.ReingestFailed(_logger, changed.DocumentId, changed.Version, ex);
             throw;
         }
+    }
+
+    private static Func<string?, string, CancellationToken, Task> DocumentOnly(Func<string, CancellationToken, Task> invalidateCache)
+    {
+        ArgumentNullException.ThrowIfNull(invalidateCache);
+        return (_, documentId, ct) => invalidateCache(documentId, ct);
     }
 
     private static partial class Log

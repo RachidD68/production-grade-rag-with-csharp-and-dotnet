@@ -1,9 +1,13 @@
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Registry;
 using SmartDocs.Ingestion.Events;
 using SmartDocs.Ingestion.Registry;
+using SmartDocs.Performance;
 using SmartDocs.Retrieval.VectorStores;
 
 namespace SmartDocs.UnitTests.Ingestion;
@@ -29,7 +33,7 @@ public sealed class IngestEventConsumerTests
         var consumer = new IngestEventConsumer(
             new ChannelChangeFeed(),
             reingest,
-            (docId, _) => { invalidated.Add(docId); return Task.CompletedTask; },
+            (_, docId, _) => { invalidated.Add(docId); return Task.CompletedTask; },
             NullLogger<IngestEventConsumer>.Instance);
 
         var handled = await consumer.ProcessAsync(new DocumentChanged("doc-1", "tenant-a", 1), default);
@@ -38,6 +42,53 @@ public sealed class IngestEventConsumerTests
         Assert.Equal(["doc-1"], reingest.Reingested);
         Assert.Equal(["doc-1"], invalidated);
     }
+
+    [Fact]
+    public async Task A_change_for_tenant_a_does_not_evict_tenant_b_entries()
+    {
+        var cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
+        var tracker = new CachedDependencyTracker();
+        await cache.SetAsync("answer-a", [1]);
+        await cache.SetAsync("answer-b", [2]);
+        tracker.RegisterEntry("answer-a", [Stamped(Chunk("doc-1", 0, "a"), "tenant-a")]);
+        tracker.RegisterEntry("answer-b", [Stamped(Chunk("doc-1", 0, "b"), "tenant-b")]);
+        var invalidator = new CacheInvalidator(cache, tracker);
+        var seen = new List<(string? Tenant, string Document)>();
+        var consumer = new IngestEventConsumer(
+            new ChannelChangeFeed(),
+            new RecordingReingest(),
+            (tenant, document, ct) =>
+            {
+                seen.Add((tenant, document));
+                return invalidator.InvalidateForDocumentAsync(tenant, document, ct);
+            },
+            NullLogger<IngestEventConsumer>.Instance);
+
+        Assert.True(await consumer.ProcessAsync(new DocumentChanged("doc-1", "tenant-a", 1)));
+
+        Assert.Equal([("tenant-a", "doc-1")], seen);
+        Assert.Null(await cache.GetAsync("answer-a"));
+        Assert.NotNull(await cache.GetAsync("answer-b"));
+    }
+
+    [Fact]
+    public async Task The_obsolete_document_only_constructor_still_invalidates_by_document()
+    {
+        var invalidated = new List<string>();
+#pragma warning disable CS0618 // The document-only overload stays for hosts that have not moved yet.
+        var consumer = new IngestEventConsumer(
+            new ChannelChangeFeed(),
+            new RecordingReingest(),
+            (string docId, CancellationToken _) => { invalidated.Add(docId); return Task.CompletedTask; },
+            NullLogger<IngestEventConsumer>.Instance);
+#pragma warning restore CS0618
+
+        Assert.True(await consumer.ProcessAsync(new DocumentChanged("doc-1", "tenant-a", 1)));
+        Assert.Equal(["doc-1"], invalidated);
+    }
+
+    private static DocumentChunk Stamped(DocumentChunk chunk, string tenant) =>
+        chunk with { Metadata = chunk.Metadata with { TenantId = tenant, DocumentVersion = "v1" } };
 
     private static (IngestEventConsumer Consumer, List<string> Rechunked) RealConsumer(IDocumentRegistry registry)
     {
@@ -55,7 +106,7 @@ public sealed class IngestEventConsumerTests
             new StubEmbeddingService(), new InMemoryVectorStore(), registry,
             new DocumentReingestOptions { RechunkForTenant = (tenantId, docId, _) => Rechunk(tenantId, docId) });
         var consumer = new IngestEventConsumer(
-            new ChannelChangeFeed(), service, (_, _) => Task.CompletedTask, NullLogger<IngestEventConsumer>.Instance);
+            new ChannelChangeFeed(), service, (_, _, _) => Task.CompletedTask, NullLogger<IngestEventConsumer>.Instance);
         return (consumer, rechunked);
     }
 
@@ -125,7 +176,7 @@ public sealed class IngestEventConsumerTests
     {
         var reingest = new RecordingReingest();
         var consumer = new IngestEventConsumer(
-            new ChannelChangeFeed(), reingest, (_, _) => Task.CompletedTask,
+            new ChannelChangeFeed(), reingest, (_, _, _) => Task.CompletedTask,
             NullLogger<IngestEventConsumer>.Instance, tenantId: "tenant-a");
 
         var handled = await consumer.ProcessAsync(new DocumentChanged("doc-1", "tenant-b", 1), default);
@@ -169,7 +220,7 @@ public sealed class IngestEventConsumerTests
         var feed = new RecordingFeed();
         var reingest = new RecordingReingest { FailFor = "doc-bad" };
         using var consumer = new IngestEventConsumer(
-            feed, reingest, (_, _) => Task.CompletedTask, NullLogger<IngestEventConsumer>.Instance);
+            feed, reingest, (_, _, _) => Task.CompletedTask, NullLogger<IngestEventConsumer>.Instance);
 
         await feed.PublishAsync(new DocumentChanged("doc-bad", "t", 1));
         await feed.PublishAsync(new DocumentChanged("doc-good", "t", 1));
@@ -191,7 +242,7 @@ public sealed class IngestEventConsumerTests
         var feed = new RecordingFeed();
         var reingest = new RecordingReingest { FailFor = "doc-slow", Failure = new TaskCanceledException("timeout") };
         using var consumer = new IngestEventConsumer(
-            feed, reingest, (_, _) => Task.CompletedTask, NullLogger<IngestEventConsumer>.Instance);
+            feed, reingest, (_, _, _) => Task.CompletedTask, NullLogger<IngestEventConsumer>.Instance);
 
         await feed.PublishAsync(new DocumentChanged("doc-slow", "t", 1));
         await feed.PublishAsync(new DocumentChanged("doc-next", "t", 1));
@@ -210,7 +261,7 @@ public sealed class IngestEventConsumerTests
         var feed = new RecordingFeed();
         var reingest = new RecordingReingest { FailFor = "doc-1" };
         var consumer = new IngestEventConsumer(
-            feed, reingest, (_, _) => Task.CompletedTask, NullLogger<IngestEventConsumer>.Instance);
+            feed, reingest, (_, _, _) => Task.CompletedTask, NullLogger<IngestEventConsumer>.Instance);
 
         await Assert.ThrowsAsync<HttpRequestException>(() => consumer.ProcessAsync(new DocumentChanged("doc-1", "t", 4)));
         Assert.Empty(feed.Acked);
