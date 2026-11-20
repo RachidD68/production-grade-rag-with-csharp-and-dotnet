@@ -107,6 +107,39 @@ public sealed class CitationBoundaryTests
     }
 
     [Fact]
+    public async Task A_permitted_row_whose_text_changed_under_the_same_key_is_changed_since_answer()
+    {
+        // The storage key matches, but the content hash the citation pinned does not:
+        // the row is not the evidence the answer saw.
+        var world = new AuthorizationWorld(TimeSpan.Zero);
+        var ctx = world.Grant("tenant-a", "alice", "Internal");
+        var leave = await world.PublishAsync("tenant-a", "doc-hr", "Employees get 25 days.", Axis(1));
+        var answer = Answer("Leave is 25 days [Source 1].", leave);
+        var rewritten = leave with { Text = "Employees get 30 days." };
+
+        var replay = await new CitationReauthorizer(world.Guard).ReauthorizeAsync(ctx, answer.Citations, [Hit(rewritten)]);
+
+        var citation = Assert.Single(replay.Citations);
+        Assert.Equal(leave.StorageKey, rewritten.StorageKey);
+        Assert.Equal(CitationStatus.ChangedSinceAnswer, citation.Status);
+        Assert.Equal(answer.Citations[0].ClaimText, citation.ClaimText);
+        Assert.False(replay.AnyDenied);
+    }
+
+    [Fact]
+    public async Task A_permitted_row_with_the_pinned_text_keeps_the_citation_status()
+    {
+        var world = new AuthorizationWorld(TimeSpan.Zero);
+        var ctx = world.Grant("tenant-a", "alice", "Internal");
+        var leave = await world.PublishAsync("tenant-a", "doc-hr", "Employees get 25 days.", Axis(1));
+        var answer = Answer("Leave is 25 days [Source 1].", leave);
+
+        var replay = await new CitationReauthorizer(world.Guard).ReauthorizeAsync(ctx, answer.Citations, [Hit(leave)]);
+
+        Assert.Equal(answer.Citations, replay.Citations);
+    }
+
+    [Fact]
     public async Task A_sentence_citing_a_permitted_and_a_withheld_source_loses_its_claim_text_on_both()
     {
         var world = new AuthorizationWorld(TimeSpan.Zero);

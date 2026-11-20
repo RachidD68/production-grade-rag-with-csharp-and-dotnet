@@ -52,6 +52,14 @@ public sealed record CitationReplay(
 /// citations point at no row and keep their status.
 /// </para>
 /// <para>
+/// A permitted, pinned citation is then matched on <see cref="CitationEvidence.Pins"/>
+/// (storage key and content hash): when no permitted row under its key carries the
+/// pinned <see cref="Citation.ContentSha256"/>, the citation becomes
+/// <see cref="CitationStatus.ChangedSinceAnswer"/>. That is not a denial: the claim
+/// text stays and the answer is not withheld for it. An unpinned (first-edition)
+/// citation keeps its status.
+/// </para>
+/// <para>
 /// Replay fails closed on the answer text. When the guard denies any supplied row
 /// (cited or not) or a citation is withheld (<see cref="CitationReplay.AnyDenied"/>),
 /// every claim text is blanked, and the <see cref="RagResponse"/> overload replaces
@@ -99,14 +107,31 @@ public sealed class CitationReauthorizer
 
         var decision = await _guard.AuthorizeAsync(DisclosureBoundary.Citation, context, evidence, cancellationToken)
             .ConfigureAwait(false);
-        var permitted = new HashSet<StorageKey>(decision.Permitted.Select(r => r.Chunk.StorageKey));
+        var permitted = decision.Permitted
+            .GroupBy(r => r.Chunk.StorageKey)
+            .ToDictionary(g => g.Key, g => g.Select(r => r.Chunk.ToEvidence()).ToList());
 
         var replayed = new List<Citation>(citations.Count);
         foreach (var citation in citations)
         {
-            replayed.Add(citation.Status == CitationStatus.InvalidMarker || permitted.Contains(KeyOf(citation))
-                ? citation
-                : Withhold(citation));
+            if (citation.Status == CitationStatus.InvalidMarker)
+            {
+                replayed.Add(citation);
+            }
+            else if (!permitted.TryGetValue(KeyOf(citation), out var rows))
+            {
+                replayed.Add(Withhold(citation));
+            }
+            else if (citation.Evidence is not null && !rows.Any(row => CitationEvidence.Pins(citation, row)))
+            {
+                // The key is the one the answer cited, but no row under it carries the
+                // text the citation pinned: the row is not the evidence the answer saw.
+                replayed.Add(citation with { Status = CitationStatus.ChangedSinceAnswer });
+            }
+            else
+            {
+                replayed.Add(citation);
+            }
         }
         var replay = new CitationReplay(replayed, decision.Permitted, decision);
         if (!replay.AnyDenied)
