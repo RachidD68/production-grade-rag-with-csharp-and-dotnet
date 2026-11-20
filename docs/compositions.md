@@ -222,16 +222,10 @@ fails the deployment when it is not 0. The Bicep sets
 `SmartDocs__Generations__Alias=smartdocs`, the tool's default `--alias`
 (without it the API falls back to the index name, `smartdocs-chunks`), and
 gives the API `{state}/registry` and `{state}/generations`.
-`BicepSettingsBindingTests` pins the deployment side: the state root, the
-alias, `--azure-search` and the exit-code check.
-
-The tool side is not in place yet. The reindex tool still writes its
-document registry to `{state}/documents` and has no `--azure-search` option:
-the layout change to `{state}/registry` and the Azure AI Search backend are
-the reindex tool's own change. Until it lands, the API reads a registry the
-tool does not write, and the deployment step fails on the tool's non-zero
-exit code instead of passing silently. No test yet pins the tool's folders
-against the Bicep settings.
+`BicepSettingsBindingTests` pins both sides: the state root, the alias,
+`--azure-search` and the exit-code check on the deployment side, and the
+tool's `ReindexStateLayout` folders (`{state}/registry`,
+`{state}/generations`) and default `--alias` against the Bicep settings.
 
 ## Known limits
 

@@ -12,6 +12,7 @@ using SmartDocs.Core.Generations;
 using SmartDocs.Core.Registry;
 using SmartDocs.Ingestion.Generations;
 using SmartDocs.Ingestion.Registry;
+using SmartDocs.Operations.Generations;
 
 namespace SmartDocs.IntegrationTests.Api;
 
@@ -115,9 +116,6 @@ public sealed partial class BicepSettingsBindingTests
 
     [GeneratedRegex(@"SmartDocs\.Reindex\S*\s+[^\n]*--state\s+(?<state>\S+)[^\n]*--alias\s+(?<alias>[^\s""']+)", RegexOptions.CultureInvariant)]
     private static partial Regex ReindexJobRun();
-
-    [GeneratedRegex(@"string Alias = ""([^""]+)""", RegexOptions.CultureInvariant)]
-    private static partial Regex ReindexToolDefaultAlias();
 
     [GeneratedRegex(@"name:\s*'SmartDocs__Composition'\s*value:\s*'([^']*)'", RegexOptions.CultureInvariant)]
     private static partial Regex CompositionSetting();
@@ -293,10 +291,8 @@ public sealed partial class BicepSettingsBindingTests
     [Fact]
     public void Appservice_bicep_reads_the_alias_the_reindex_tool_publishes_by_default()
     {
-        var toolDefault = ReindexToolDefaultAlias().Match(File.ReadAllText(FindRepoFile(Path.Combine("tools", "SmartDocs.Reindex", "Program.cs"))));
-
-        Assert.True(toolDefault.Success, "tools/SmartDocs.Reindex/Program.cs no longer declares its default --alias.");
-        Assert.Equal(ReindexAlias, toolDefault.Groups[1].Value);
+        // The tool's --alias default lives on ReindexHostOptions (SmartDocs.Operations).
+        Assert.Equal(ReindexAlias, new ReindexHostOptions().Alias);
         Assert.Equal(ReindexAlias, BicepStateSettings()["SmartDocs__Generations__Alias"]);
     }
 
@@ -317,6 +313,11 @@ public sealed partial class BicepSettingsBindingTests
         Assert.Equal($"{state}/registry", settings["SmartDocs__Registry__Directory"]);
         Assert.Equal($"{state}/generations", settings["SmartDocs__Generations__Directory"]);
         Assert.Equal(settings["SmartDocs__Generations__Alias"], run.Groups["alias"].Value);
+
+        // The tool writes exactly those folders under the same --state root.
+        var layout = new ReindexStateLayout(state);
+        Assert.Equal(settings["SmartDocs__Registry__Directory"], layout.Registry.Replace('\\', '/'));
+        Assert.Equal(settings["SmartDocs__Generations__Directory"], layout.Generations.Replace('\\', '/'));
     }
 
     [Theory]
