@@ -162,6 +162,17 @@ public sealed class KeyedErasureStore : IErasureStore
 /// someone else's document).
 /// </para>
 /// <para>
+/// <b>Tenants.</b> A document id is unique only within a tenant, so every match is
+/// also restricted to <see cref="SubjectDataFootprint.TenantId"/>: on a shared
+/// multi-tenant store, erasing one tenant's subject leaves another tenant's document
+/// that reuses the id. When the footprint carries no tenant, only unstamped rows
+/// (no <c>TenantId</c>) match, so an inventory that does not record tenants erases
+/// nothing on a tenant-stamped store; record the tenant
+/// (<see cref="InMemorySubjectDataInventory.SetTenant"/>) for every subject of a
+/// multi-tenant deployment. This store sees one index generation only; for a
+/// generation-aware deployment use <see cref="GenerationAwareErasureStore"/>.
+/// </para>
+/// <para>
 /// Verification is at the query level: the store no longer returns the points.
 /// Qdrant applies a point delete logically and removes the data physically later,
 /// when its optimizer rewrites the segment, and the write-ahead log and any
@@ -268,10 +279,15 @@ public sealed class VectorStoreErasureStore : IErasureStore
             return [];
         }
 
-        var filter = MetadataFilter.Where(m => docIds.Contains(m.Id));
+        // A document id is unique only within a tenant: the tenant clause keeps another
+        // tenant's document with the same id out of the match. A footprint with no
+        // tenant matches only unstamped rows (TenantId == null compiles to is_empty).
+        var tenant = footprint.TenantId;
+        var filter = MetadataFilter.Where(m => docIds.Contains(m.Id) && m.TenantId == tenant);
         var hits = await _vector.SearchAsync(_probeVector, _pageSize, filter, cancellationToken).ConfigureAwait(false);
         return [.. hits
             .Select(h => h.Chunk)
+            .Where(c => string.Equals(c.Metadata.TenantId, tenant, StringComparison.Ordinal))
             .Where(c => ownedDocs.Contains(c.DocumentId) || listedChunks.Contains(c.ChunkId))
             .Select(c => c.StorageKey)
             .Distinct()];

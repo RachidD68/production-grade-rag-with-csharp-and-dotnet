@@ -29,6 +29,7 @@ public sealed class VectorStoreErasureStorageKeyTests
             Row("hr-001", "sha-v1", "25 vacation days per year."),
         ]);
         var inventory = new InMemorySubjectDataInventory();
+        inventory.SetTenant("usr-alice", "tenant-a");
         inventory.AddSourceDocument("usr-alice", "usr-alice");
         var erasure = new VectorStoreErasureStore(store, inventory, Probe);
 
