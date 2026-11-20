@@ -78,6 +78,20 @@ public interface IGenerationIndexProvisioner
 
     /// <summary>Drop the physical index.</summary>
     Task DropAsync(IndexGeneration generation, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Whether the physical index of <paramref name="generation"/> exists:
+    /// <see langword="true"/> or <see langword="false"/> when the provisioner can tell,
+    /// <see langword="null"/> when it cannot (the default, so a provisioner written
+    /// without this member still compiles and keeps its behavior). Never creates anything.
+    /// </summary>
+    /// <remarks>
+    /// The GDPR erasure asks before it opens a <see cref="IndexGenerationState.Failed"/>
+    /// generation: an index reported absent is skipped without a probe, and any failure
+    /// of <see cref="Open"/> on an index that exists (or may exist) fails the erasure.
+    /// </remarks>
+    ValueTask<bool?> ExistsAsync(IndexGeneration generation, CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult<bool?>(null);
 }
 
 /// <summary>An optional release gate run while a generation is <see cref="IndexGenerationState.Validating"/>.</summary>

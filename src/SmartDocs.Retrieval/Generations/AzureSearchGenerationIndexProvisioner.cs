@@ -56,6 +56,26 @@ public sealed class AzureSearchGenerationIndexProvisioner : IGenerationIndexProv
     public IVectorStore Open(IndexGeneration generation) => StoreOf(generation);
 
     /// <inheritdoc />
+    /// <returns>
+    /// Whether the generation's service index (<see cref="ServiceIndexName"/>) exists: one
+    /// <c>GetIndex</c> call, HTTP 404 is <see langword="false"/>; never <see langword="null"/>.
+    /// Any other service failure propagates.
+    /// </returns>
+    public async ValueTask<bool?> ExistsAsync(IndexGeneration generation, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(generation);
+        try
+        {
+            await _indexClient.GetIndexAsync(ServiceIndexName(generation.PhysicalIndexName), cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (RequestFailedException ex) when (ex.Status == 404)
+        {
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
     public async Task DropAsync(IndexGeneration generation, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(generation);

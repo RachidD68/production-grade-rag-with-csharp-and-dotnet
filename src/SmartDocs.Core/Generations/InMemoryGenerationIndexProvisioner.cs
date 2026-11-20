@@ -69,6 +69,17 @@ public sealed class InMemoryGenerationIndexProvisioner : IGenerationIndexProvisi
     }
 
     /// <inheritdoc />
+    /// <returns>Whether a store is provisioned under the generation's physical index name; never <see langword="null"/>.</returns>
+    public ValueTask<bool?> ExistsAsync(IndexGeneration generation, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(generation);
+        lock (_lock)
+        {
+            return ValueTask.FromResult<bool?>(_stores.ContainsKey(generation.PhysicalIndexName));
+        }
+    }
+
+    /// <inheritdoc />
     public Task DropAsync(IndexGeneration generation, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(generation);

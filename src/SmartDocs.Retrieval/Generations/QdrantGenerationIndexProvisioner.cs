@@ -105,6 +105,14 @@ public sealed class QdrantGenerationIndexProvisioner : IGenerationIndexProvision
     }
 
     /// <inheritdoc />
+    /// <returns>Whether the generation's collection exists (one <c>CollectionExists</c> call); never <see langword="null"/>.</returns>
+    public async ValueTask<bool?> ExistsAsync(IndexGeneration generation, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(generation);
+        return await _client.CollectionExistsAsync(generation.PhysicalIndexName, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     /// <remarks>
     /// A collection that is already gone is not an error: a retried collect returns
     /// without a call beyond the existence check, as the Azure provisioner ignores a

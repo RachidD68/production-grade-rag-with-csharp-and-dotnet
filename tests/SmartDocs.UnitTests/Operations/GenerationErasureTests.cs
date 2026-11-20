@@ -251,7 +251,8 @@ public sealed class GenerationErasureTests
     }
 
     // A row written straight into the index, with no registry manifest behind it.
-    private static EmbeddedChunk UnlistedRow(IndexGeneration generation, string tenantId, string documentId, int index, string text)
+    private static EmbeddedChunk UnlistedRow(
+        IndexGeneration generation, string tenantId, string documentId, int index, string text, float[]? vector = null)
     {
         var metadata = new DocumentMetadata(documentId, "hr-policies", "HR", "Paris", "Internal", "Policy", 2026, "author",
             new DateOnly(2026, 1, 1), "Title " + documentId)
@@ -261,7 +262,87 @@ public sealed class GenerationErasureTests
             IndexGeneration = generation.Id,
         };
         var chunk = new DocumentChunk($"{documentId}#{index}", documentId, index, text, 0, text.Length, metadata);
-        return new EmbeddedChunk(chunk, GenerationFixtures.Vector, "hashing-256");
+        return new EmbeddedChunk(chunk, vector ?? GenerationFixtures.Vector, "hashing-256");
+    }
+
+    [Fact]
+    public async Task Unlisted_rows_of_a_partial_document_that_fill_the_probe_page_do_not_hide_a_whole_documents_rows()
+    {
+        var harness = new LifecycleHarness();
+        var (g1, index) = await harness.PreparingAsync();
+        float[] farther = [0.5f, 0.5f, 0f];   // ranks below the probe vector's exact matches
+        await index.UpsertAsync(
+        [
+            UnlistedRow(g1, "tenant-a", "doc-5", 0, Kept),
+            UnlistedRow(g1, "tenant-a", "doc-5", 1, Kept),
+            UnlistedRow(g1, "tenant-a", "doc-5", 2, Kept),
+            UnlistedRow(g1, "tenant-a", "doc-2", 0, Erased, farther),
+            UnlistedRow(g1, "tenant-a", "doc-2", 1, Erased, farther),
+            UnlistedRow(g1, "tenant-a", "doc-2", 2, Erased, farther),
+        ]);
+        var inventory = Inventory("tenant-a", "doc-2");
+        inventory.AddChunk(Subject, "doc-5#9", "doc-5");   // a chunk of doc-5 the index does not hold
+        var store = new GenerationAwareErasureStore(
+            harness.Registry, harness.Provisioner, harness.Documents, harness.Erasures, inventory, GenerationFixtures.Vector,
+            pageSize: 2, time: harness.Time);
+
+        Assert.True(await store.CountRemainingAsync(Subject) > 0);
+        Assert.Equal(3, await store.EraseAsync(Subject));
+
+        Assert.Equal(0, await store.CountRemainingAsync(Subject));
+        Assert.Equal([Kept, Kept, Kept], await GenerationFixtures.TextsAsync(index));
+    }
+
+    [Fact]
+    public async Task A_failed_generation_whose_open_fails_for_another_reason_fails_the_erasure()
+    {
+        var harness = new LifecycleHarness();
+        await harness.PublishedAsync(Kept, Erased);
+        var failed = await GenerationFixtures.DriveAsync(
+            harness.Registry, await harness.Lifecycle.DiscoverAsync(GenerationFixtures.Spec), IndexGenerationState.Failed);
+        var provisioner = new BrokenOpenProvisioner(harness.Provisioner, failed.Id);
+        var store = new GenerationAwareErasureStore(
+            harness.Registry, provisioner, harness.Documents, harness.Erasures, Inventory(), GenerationFixtures.Vector, time: harness.Time);
+
+        var erase = await Assert.ThrowsAsync<InvalidOperationException>(() => store.EraseForReceiptAsync(Subject, "req-10"));
+        Assert.Equal(BrokenOpenProvisioner.Message, erase.Message);
+        var count = await Assert.ThrowsAsync<InvalidOperationException>(() => store.CountRemainingAsync(Subject));
+        Assert.Equal(BrokenOpenProvisioner.Message, count.Message);
+    }
+
+    [Fact]
+    public async Task A_failed_generation_reported_absent_is_skipped_without_opening_it()
+    {
+        var harness = new LifecycleHarness();
+        var g1 = await harness.PublishedAsync(Kept, Erased);
+        var failed = await GenerationFixtures.DriveAsync(
+            harness.Registry, await harness.Lifecycle.DiscoverAsync(GenerationFixtures.Spec), IndexGenerationState.Failed);
+        var provisioner = new ExistenceProvisioner(harness.Provisioner, failed.Id);
+        var store = new GenerationAwareErasureStore(
+            harness.Registry, provisioner, harness.Documents, harness.Erasures, Inventory(), GenerationFixtures.Vector, time: harness.Time);
+
+        var counts = await store.EraseForReceiptAsync(Subject, "req-11");
+
+        Assert.Equal(0, await store.CountRemainingAsync(Subject));
+        Assert.Equal([Kept], await harness.TextsAsync(g1));
+        var skipped = counts.Single(c => c.GenerationId == failed.Id);
+        Assert.Equal(new GenerationErasureCount(failed.Id, IndexGenerationState.Failed, 0) { IndexAbsent = true }, skipped);
+        Assert.Contains(failed.Id, provisioner.Asked);
+        Assert.DoesNotContain(failed.Id, provisioner.Opened);
+    }
+
+    [Fact]
+    public async Task The_in_memory_provisioner_reports_whether_a_generation_index_exists()
+    {
+        var harness = new LifecycleHarness();
+        var discovered = await harness.Lifecycle.DiscoverAsync(GenerationFixtures.Spec);
+        IGenerationIndexProvisioner provisioner = harness.Provisioner;
+
+        Assert.False(await provisioner.ExistsAsync(discovered));
+        var (preparing, _) = await harness.Lifecycle.BeginPreparingAsync(discovered.Id);
+        Assert.True(await provisioner.ExistsAsync(preparing));
+        await provisioner.DropAsync(preparing);
+        Assert.False(await provisioner.ExistsAsync(preparing));
     }
 
     [Fact]
@@ -378,6 +459,50 @@ public sealed class GenerationErasureTests
 
         public Task DropAsync(IndexGeneration generation, CancellationToken cancellationToken = default) =>
             inner.DropAsync(generation, cancellationToken);
+    }
+
+    // Open of one generation fails for a reason that has nothing to do with a missing
+    // index; it does not answer ExistsAsync, so the erasure cannot tell either way.
+    private sealed class BrokenOpenProvisioner(IGenerationIndexProvisioner inner, string brokenId) : IGenerationIndexProvisioner
+    {
+        public const string Message = "The index credentials could not be loaded.";
+
+        public Task<IVectorStore> CreateAsync(IndexGeneration generation, CancellationToken cancellationToken = default) =>
+            inner.CreateAsync(generation, cancellationToken);
+
+        public IVectorStore Open(IndexGeneration generation) =>
+            generation.Id == brokenId ? throw new InvalidOperationException(Message) : inner.Open(generation);
+
+        public Task DropAsync(IndexGeneration generation, CancellationToken cancellationToken = default) =>
+            inner.DropAsync(generation, cancellationToken);
+    }
+
+    // Reports one generation's index absent and records every question and every Open.
+    private sealed class ExistenceProvisioner(IGenerationIndexProvisioner inner, string absentId) : IGenerationIndexProvisioner
+    {
+        public List<string> Asked { get; } = [];
+
+        public List<string> Opened { get; } = [];
+
+        public Task<IVectorStore> CreateAsync(IndexGeneration generation, CancellationToken cancellationToken = default) =>
+            inner.CreateAsync(generation, cancellationToken);
+
+        public IVectorStore Open(IndexGeneration generation)
+        {
+            Opened.Add(generation.Id);
+            return generation.Id == absentId
+                ? new MissingIndexStore(generation.PhysicalIndexName, () => new InvalidOperationException("searched an absent index"))
+                : inner.Open(generation);
+        }
+
+        public Task DropAsync(IndexGeneration generation, CancellationToken cancellationToken = default) =>
+            inner.DropAsync(generation, cancellationToken);
+
+        public ValueTask<bool?> ExistsAsync(IndexGeneration generation, CancellationToken cancellationToken = default)
+        {
+            Asked.Add(generation.Id);
+            return generation.Id == absentId ? ValueTask.FromResult<bool?>(false) : inner.ExistsAsync(generation, cancellationToken);
+        }
     }
 
     private sealed class MissingIndexStore(string name, Func<Exception> missing) : IVectorStore

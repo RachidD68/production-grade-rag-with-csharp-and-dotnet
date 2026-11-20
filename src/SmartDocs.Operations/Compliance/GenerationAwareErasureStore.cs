@@ -88,11 +88,21 @@ public interface IReceiptAwareErasureStore : IErasureStore
 /// exist (its preparation failed before the index was created, or it was dropped) holds
 /// no rows either: it is skipped, its registry records are still tombstoned, and its line
 /// on the receipt carries <see cref="GenerationErasureCount.IndexAbsent"/>. The absence is
-/// recognized when the provisioner's <c>Open</c> throws
-/// <see cref="InvalidOperationException"/> (the in-memory reference) or when the first
-/// probe gets the backend's not-found (gRPC <c>NotFound</c> from Qdrant, HTTP 404 from
-/// Azure AI Search), since those provisioners open a handle without a service call. Any
-/// other failure, and a missing index in any other generation state, fails the erasure.
+/// recognized when <see cref="IGenerationIndexProvisioner.ExistsAsync"/> answers
+/// <see langword="false"/> (every provisioner in this repository answers), and then the
+/// generation is neither opened nor probed. For a provisioner that cannot tell (it answers
+/// <see langword="null"/>), the generation is opened and the first probe's backend
+/// not-found (gRPC <c>NotFound</c> from Qdrant, HTTP 404 from Azure AI Search) marks it
+/// absent. Any other failure, including any exception from <c>Open</c>, and a missing
+/// index in any other generation state, fails the erasure.
+/// </para>
+/// <para>
+/// <b>Two probes.</b> The whole documents and the partially erased documents are probed
+/// separately. Every row the whole-document probe returns is the subject's, so its full
+/// pages always make progress: rows of a partial document that the subject does not own
+/// cannot fill a page and stop the erasure before it reaches the whole documents. Inside
+/// one partial document, a full page of rows the subject does not own still ends that
+/// probe; the registry manifests delete the listed chunks it did not reach.
 /// </para>
 /// <para>
 /// Verification (<see cref="CountRemainingAsync"/>) is at the query level, as for
@@ -200,8 +210,8 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         var counts = new List<GenerationErasureCount>();
         foreach (var generation in await ErasableGenerationsAsync(cancellationToken).ConfigureAwait(false))
         {
-            var store = OpenOrSkip(generation);
-            var erased = store is null ? null : await EraseRowsAsync(generation, store, target, cancellationToken).ConfigureAwait(false);
+            var opened = await OpenOrSkipAsync(generation, cancellationToken).ConfigureAwait(false);
+            var erased = opened is { } index ? await EraseRowsAsync(index, target, cancellationToken).ConfigureAwait(false) : null;
             foreach (var documentId in target.WholeDocuments)
             {
                 await MarkErasedAsync(new DocumentKey(generation.Id, target.TenantId, documentId), cancellationToken).ConfigureAwait(false);
@@ -222,10 +232,21 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         var remaining = 0;
         foreach (var generation in await ErasableGenerationsAsync(cancellationToken).ConfigureAwait(false))
         {
-            if (OpenOrSkip(generation) is { } store
-                && await FirstProbeAsync(generation, store, target, cancellationToken).ConfigureAwait(false) is { } probe)
+            if (await OpenOrSkipAsync(generation, cancellationToken).ConfigureAwait(false) is { } index)
             {
-                remaining += probe.Keys.Count;
+                var first = true;
+                foreach (var documentIds in target.ProbeLegs)
+                {
+                    var probe = first
+                        ? await FirstProbeAsync(index, target, documentIds, cancellationToken).ConfigureAwait(false)
+                        : await ProbeAsync(index.Store, target, documentIds, cancellationToken).ConfigureAwait(false);
+                    if (probe is not { } found)
+                    {
+                        break;   // the index turned out to be absent
+                    }
+                    first = false;
+                    remaining += found.Keys.Count;
+                }
             }
             foreach (var documentId in target.WholeDocuments)
             {
@@ -278,44 +299,49 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         return list;
     }
 
-    // The generation's index, or null for a Failed generation whose index was never
-    // created (or already dropped): it holds no rows, so there is nothing to erase or count.
-    // Any other generation without an index is an error the erasure must not hide. Only a
-    // provisioner that checks for the index on Open (the in-memory reference) fails here;
-    // the Qdrant and Azure AI Search provisioners return a handle without a service call,
-    // so FirstProbeAsync catches their not-found on the first search instead.
-    private IVectorStore? OpenOrSkip(IndexGeneration generation)
+    // The generation's index, or null for a Failed generation whose index the provisioner
+    // reports absent (its preparation failed before the index was created, or it was
+    // dropped): it holds no rows, so there is nothing to erase or count. Open is called
+    // only when the index exists or the provisioner cannot tell, and any exception it
+    // throws propagates. When the provisioner cannot tell, the first probe of a Failed
+    // generation may still find the index missing (FirstProbeAsync).
+    private async Task<OpenedIndex?> OpenOrSkipAsync(IndexGeneration generation, CancellationToken cancellationToken)
     {
-        try
+        bool? exists = null;
+        if (generation.State == IndexGenerationState.Failed)
         {
-            return _provisioner.Open(generation);
+            exists = await _provisioner.ExistsAsync(generation, cancellationToken).ConfigureAwait(false);
+            if (exists == false)
+            {
+                return null;
+            }
         }
-        catch (InvalidOperationException) when (generation.State == IndexGenerationState.Failed)
-        {
-            return null;
-        }
+        var mayBeMissing = generation.State == IndexGenerationState.Failed && exists is null;
+        return new OpenedIndex(generation, _provisioner.Open(generation), mayBeMissing);
     }
 
-    // The first probe of a generation, or null when the generation is Failed and the
-    // backend reports its physical index missing. Any other failure propagates.
+    // The first probe of a generation, or null when the provisioner could not tell whether
+    // the Failed generation's index exists and the backend now reports it missing. Any
+    // other failure propagates.
     private async Task<(int Served, IReadOnlyList<StorageKey> Keys)?> FirstProbeAsync(
-        IndexGeneration generation,
-        IVectorStore store,
+        OpenedIndex index,
         ErasureTarget target,
+        IReadOnlyCollection<string> documentIds,
         CancellationToken cancellationToken)
     {
         try
         {
-            return await ProbeAsync(store, target, cancellationToken).ConfigureAwait(false);
+            return await ProbeAsync(index.Store, target, documentIds, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (generation.State == IndexGenerationState.Failed && IsIndexNotFound(ex))
+        catch (Exception ex) when (index.MayBeMissing && IsIndexNotFound(ex))
         {
             return null;
         }
     }
 
-    // A backend's "this index does not exist": gRPC NotFound from Qdrant (a missing
-    // collection) or HTTP 404 from Azure AI Search (a missing index), possibly wrapped.
+    // A backend's "this index does not exist", for a provisioner that cannot answer
+    // ExistsAsync: gRPC NotFound from Qdrant (a missing collection) or HTTP 404 from
+    // Azure AI Search (a missing index), possibly wrapped.
     private static bool IsIndexNotFound(Exception ex) => ex switch
     {
         Grpc.Core.RpcException rpc when rpc.StatusCode == Grpc.Core.StatusCode.NotFound => true,
@@ -357,8 +383,9 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
     // Deletes the manifest keys of every revision plus every row the probe finds, and
     // returns how many rows were present (the probe's count): deleting a gone key is a no-op.
     // Returns null when the generation is Failed and its physical index does not exist.
-    private async Task<int?> EraseRowsAsync(IndexGeneration generation, IVectorStore store, ErasureTarget target, CancellationToken cancellationToken)
+    private async Task<int?> EraseRowsAsync(OpenedIndex index, ErasureTarget target, CancellationToken cancellationToken)
     {
+        var (generation, store, _) = index;
         var manifestKeys = new HashSet<StorageKey>();
         foreach (var documentId in target.AllDocuments)
         {
@@ -375,29 +402,36 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         }
 
         var erased = 0;
-        for (var guard = 0; guard < 10_000; guard++)
+        var first = true;
+        // The whole documents first, then the partial ones: a page of rows the subject does
+        // not own (possible only in the partial leg) cannot end the whole-document probe.
+        foreach (var documentIds in target.ProbeLegs)
         {
-            var probe = guard == 0
-                ? await FirstProbeAsync(generation, store, target, cancellationToken).ConfigureAwait(false)
-                : await ProbeAsync(store, target, cancellationToken).ConfigureAwait(false);
-            if (probe is not { } found)
+            for (var guard = 0; guard < 10_000; guard++)
             {
-                return null;
-            }
-            var (served, page) = found;
-            if (page.Count == 0)
-            {
-                // Nothing of the subject on this page: deleting cannot make progress.
-                break;
-            }
-            await store.DeleteByStorageKeyAsync(page, cancellationToken).ConfigureAwait(false);
-            erased += page.Count;
-            manifestKeys.ExceptWith(page);
-            if (served < _pageSize)
-            {
-                // A short page is the last one. Counted before the in-memory match: a full
-                // page of rows that do not match is not the end of the subject's rows.
-                break;
+                var probe = first
+                    ? await FirstProbeAsync(index, target, documentIds, cancellationToken).ConfigureAwait(false)
+                    : await ProbeAsync(store, target, documentIds, cancellationToken).ConfigureAwait(false);
+                if (probe is not { } found)
+                {
+                    return null;
+                }
+                first = false;
+                var (served, page) = found;
+                if (page.Count == 0)
+                {
+                    // Nothing of the subject on this page: deleting cannot make progress.
+                    break;
+                }
+                await store.DeleteByStorageKeyAsync(page, cancellationToken).ConfigureAwait(false);
+                erased += page.Count;
+                manifestKeys.ExceptWith(page);
+                if (served < _pageSize)
+                {
+                    // A short page is the last one. Counted before the in-memory match: a full
+                    // page of rows that do not match is not the end of the subject's rows.
+                    break;
+                }
             }
         }
         if (manifestKeys.Count > 0)
@@ -408,14 +442,19 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         return erased;
     }
 
-    // One probe page: how many rows the store served, and the keys of those that are the
-    // subject's. The tenant is in the store filter, not only in the in-memory match, so
-    // another tenant's rows with the same document id never take a place on the page.
-    private async Task<(int Served, IReadOnlyList<StorageKey> Keys)> ProbeAsync(IVectorStore store, ErasureTarget target, CancellationToken cancellationToken)
+    // One probe page over one leg (the whole documents, or the partial ones): how many rows
+    // the store served, and the keys of those that are the subject's. The tenant is in the
+    // store filter, not only in the in-memory match, so another tenant's rows with the same
+    // document id never take a place on the page.
+    private async Task<(int Served, IReadOnlyList<StorageKey> Keys)> ProbeAsync(
+        IVectorStore store,
+        ErasureTarget target,
+        IReadOnlyCollection<string> documentIds,
+        CancellationToken cancellationToken)
     {
-        string[] documentIds = [.. target.AllDocuments];
+        string[] ids = [.. documentIds];
         var tenant = target.TenantId;
-        var filter = MetadataFilter.Where(m => documentIds.Contains(m.Id) && (m.TenantId == tenant || m.TenantId == null));
+        var filter = MetadataFilter.Where(m => ids.Contains(m.Id) && (m.TenantId == tenant || m.TenantId == null));
         var hits = await store.SearchAsync(_probeVector, _pageSize, filter, cancellationToken).ConfigureAwait(false);
         return (hits.Count, [.. hits
             .Select(h => h.Chunk)
@@ -474,6 +513,10 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         return true;
     }
 
+    // A generation's opened index. MayBeMissing: the generation is Failed and the
+    // provisioner could not tell whether its index exists.
+    private sealed record OpenedIndex(IndexGeneration Generation, IVectorStore Store, bool MayBeMissing);
+
     private sealed record ErasureTarget(
         string TenantId,
         IReadOnlySet<string> WholeDocuments,
@@ -482,6 +525,22 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         public bool IsEmpty => WholeDocuments.Count == 0 && PartialDocuments.Count == 0;
 
         public IEnumerable<string> AllDocuments => WholeDocuments.Concat(PartialDocuments.Keys);
+
+        // The document ids of each probe, whole documents first; an empty leg is left out.
+        public IEnumerable<IReadOnlyCollection<string>> ProbeLegs
+        {
+            get
+            {
+                if (WholeDocuments.Count > 0)
+                {
+                    yield return [.. WholeDocuments.Order(StringComparer.Ordinal)];
+                }
+                if (PartialDocuments.Count > 0)
+                {
+                    yield return [.. PartialDocuments.Keys.Order(StringComparer.Ordinal)];
+                }
+            }
+        }
 
         // Rows of the subject: of the right document (and listed chunk), never stamped with
         // another tenant. An unstamped legacy row of the document is matched (fail closed).
