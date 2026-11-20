@@ -24,6 +24,24 @@ namespace SmartDocs.Performance;
 /// cited source with <see cref="ICacheScope.Permits"/>.
 /// </para>
 /// </summary>
+/// <remarks>
+/// <para>
+/// <b>Publication.</b> A publish or unpublish evicts an entry only when the cache is built
+/// with a <see cref="CachedDependencyTracker"/> and the publication observer is a
+/// <see cref="CacheInvalidator"/> over the same tracker and the same
+/// <see cref="IMemoryCache"/> (<see cref="CacheInvalidator(Microsoft.Extensions.Caching.Distributed.IDistributedCache, CachedDependencyTracker?, IMemoryCache?)"/>):
+/// each stored entry registers the rows it cited, and the invalidator drains and removes
+/// it. Without a tracker, a publication does not evict anything: with a guard the hit is
+/// still refused once the cited version is no longer the published one, but without a
+/// guard <see cref="ICacheScope.Permits"/> checks tenant and access only, so a superseded
+/// answer is served until <see cref="Ttl"/> expires.
+/// </para>
+/// <para>
+/// The cache and the tracker are process-local: another instance's <see cref="QueryCache"/>
+/// is not evicted by a publication observed here. No host in this repository composes a
+/// <see cref="QueryCache"/>; the API uses <see cref="ResponseCache"/>.
+/// </para>
+/// </remarks>
 public sealed class QueryCache
 {
     private const string Layer = "query";
@@ -31,6 +49,7 @@ public sealed class QueryCache
     private readonly IMemoryCache _cache;
     private readonly ICacheScope _scope;
     private readonly IDisclosureGuard? _guard;
+    private readonly CachedDependencyTracker? _dependencies;
 
     /// <summary>The time-to-live applied to cached responses.</summary>
     public TimeSpan Ttl { get; }
@@ -46,13 +65,25 @@ public sealed class QueryCache
     /// fresh value is not stored when the guard reports
     /// <see cref="DisclosureResult.EntitlementsChanged"/>. Without a context the cache bypasses.
     /// </param>
-    public QueryCache(IMemoryCache cache, ICacheScope scope, TimeSpan? ttl = null, IDisclosureGuard? guard = null)
+    /// <param name="dependencies">
+    /// Optional reverse-dependency index. When supplied, every stored entry registers the
+    /// rows it cited, so a publish or unpublish of one of their documents evicts it through a
+    /// <see cref="CacheInvalidator"/> built over the same <paramref name="cache"/>. When the
+    /// index is full the entry is not stored.
+    /// </param>
+    public QueryCache(
+        IMemoryCache cache,
+        ICacheScope scope,
+        TimeSpan? ttl = null,
+        IDisclosureGuard? guard = null,
+        CachedDependencyTracker? dependencies = null)
     {
         ArgumentNullException.ThrowIfNull(cache);
         ArgumentNullException.ThrowIfNull(scope);
         _cache = cache;
         _scope = scope;
         _guard = guard;
+        _dependencies = dependencies;
         Ttl = ttl ?? TimeSpan.FromMinutes(10);
     }
 
@@ -134,8 +165,16 @@ public sealed class QueryCache
         }
     }
 
-    private void Store(string key, RagResponse response) =>
+    private void Store(string key, RagResponse response)
+    {
+        // Never cache what a publication could not evict: register the cited rows first.
+        if (_dependencies is not null
+            && !_dependencies.RegisterEntry(key, response.Sources.Select(s => s.Chunk), Ttl))
+        {
+            return;
+        }
         _cache.Set(key, response, new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = Ttl, Size = 1 });
+    }
 
     private void ThrowIfGuarded()
     {

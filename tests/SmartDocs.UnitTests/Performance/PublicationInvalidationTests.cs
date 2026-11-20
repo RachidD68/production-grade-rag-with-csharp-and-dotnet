@@ -80,6 +80,42 @@ public sealed class PublicationInvalidationTests
     }
 
     [Fact]
+    public async Task Publishing_or_unpublishing_evicts_a_query_cache_entry_the_tracker_tracks()
+    {
+        var world = new PublicationWorld();
+        var key = Key("tenant-a", "doc-1", Generation);
+        await world.PublishAsync(Revision(key, 1, "v1"), "v1");
+        await world.Query.SetAsync("allowance", await world.Pipeline.AskAsync("allowance"));
+        Assert.NotNull(await world.Query.TryGetAsync("allowance"));
+
+        // Without a guard the hit would pass ICacheScope.Permits (same tenant, same ACL):
+        // only the tracker can tell that v1 is no longer the published version.
+        await world.PublishAsync(Revision(key, 2, "v2"), "v2");
+        Assert.Null(await world.Query.TryGetAsync("allowance"));
+
+        await world.Query.SetAsync("allowance", await world.Pipeline.AskAsync("allowance"));
+        Assert.Equal(Revision(key, 2, "v2").Version,
+            (await world.Query.TryGetAsync("allowance"))!.Sources[0].Chunk.Metadata.DocumentVersion);
+
+        await world.Service.UnpublishAsync(key);
+        Assert.Null(await world.Query.TryGetAsync("allowance"));
+    }
+
+    [Fact]
+    public async Task A_query_cache_entry_is_not_stored_when_the_tracker_is_full()
+    {
+        var memory = new MemoryCache(new MemoryCacheOptions());
+        var tracker = new CachedDependencyTracker(maxTrackedEntries: 1);
+        Assert.True(tracker.RegisterEntry("other", [Row("tenant-a", "doc-2", "sha-x")]));
+        var query = new QueryCache(memory, CacheTestScopes.Internal, dependencies: tracker);
+
+        await query.SetAsync("q", new RagResponse("a", [new RetrievalResult(Row(CacheTestScopes.Tenant, "doc-1", "sha-1"), 0.9)], 1, "s"));
+
+        // An untracked entry could never be evicted by a publication, so it is not cached.
+        Assert.Null(await query.TryGetAsync("q"));
+    }
+
+    [Fact]
     public async Task A_publication_in_one_tenant_leaves_another_tenants_entries_for_the_same_document_id()
     {
         var distributed = new RecordingDistributedCache(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())));
@@ -166,7 +202,7 @@ public sealed class PublicationInvalidationTests
         {
             var distributed = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
             var tracker = new CachedDependencyTracker();
-            var invalidator = new CacheInvalidator(distributed, tracker);
+            var invalidator = new CacheInvalidator(distributed, tracker, Memory);
             Service = new DocumentPublicationService(new ControllableEmbedder(), Store, Registry, Generation, observers: [invalidator]);
             Retriever = new PublishedRowsRetriever(Store, Registry);
             Pipeline = new QuotingPipeline(Retriever);
@@ -174,7 +210,12 @@ public sealed class PublicationInvalidationTests
                 CacheScopeIsolationTests.Ctx("Internal", tenant: "tenant-a", generation: Generation, groups: ["finance", "hr"])));
             Retrieval = new RetrievalCache(Retriever, distributed, scope, dependencies: tracker);
             Response = new ResponseCache(Pipeline, distributed, scope, Identity, dependencies: tracker);
+            Query = new QueryCache(Memory, scope, dependencies: tracker);
         }
+
+        public MemoryCache Memory { get; } = new(new MemoryCacheOptions());
+
+        public QueryCache Query { get; }
 
         public InMemoryVectorStore Store { get; } = new();
 

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Registry;
 
@@ -48,6 +49,7 @@ public sealed class CacheInvalidator : ICacheInvalidator, IPublicationObserver
 {
     private readonly IDistributedCache _cache;
     private readonly CachedDependencyTracker? _dependencies;
+    private readonly IMemoryCache? _memory;
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _keysByDocument =
         new(StringComparer.Ordinal);
 
@@ -69,10 +71,27 @@ public sealed class CacheInvalidator : ICacheInvalidator, IPublicationObserver
     /// cited rows with. Pass <see langword="null"/> for the document-key tracking only.
     /// </param>
     public CacheInvalidator(IDistributedCache cache, CachedDependencyTracker? dependencies)
+        : this(cache, dependencies, memory: null)
+    {
+    }
+
+    /// <summary>
+    /// Create an invalidator that evicts from <paramref name="cache"/> and also from the
+    /// process-local <paramref name="memory"/> cache a <see cref="QueryCache"/> stores in.
+    /// </summary>
+    /// <param name="cache">The distributed cache to evict from.</param>
+    /// <param name="dependencies">The reverse-dependency index the caches register cited rows with.</param>
+    /// <param name="memory">
+    /// The memory cache of the <see cref="QueryCache"/> built with the same
+    /// <paramref name="dependencies"/>; every drained key is removed from it too. Cache keys
+    /// are layer-prefixed, so removing a key from the cache that does not hold it is a no-op.
+    /// </param>
+    public CacheInvalidator(IDistributedCache cache, CachedDependencyTracker? dependencies, IMemoryCache? memory)
     {
         ArgumentNullException.ThrowIfNull(cache);
         _cache = cache;
         _dependencies = dependencies;
+        _memory = memory;
     }
 
     /// <inheritdoc />
@@ -176,6 +195,7 @@ public sealed class CacheInvalidator : ICacheInvalidator, IPublicationObserver
     {
         foreach (var key in keys)
         {
+            _memory?.Remove(key);
             await _cache.RemoveAsync(key, cancellationToken).ConfigureAwait(false);
         }
     }
