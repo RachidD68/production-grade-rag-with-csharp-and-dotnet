@@ -6,8 +6,11 @@ transport Claude Desktop, VS Code, and Cursor use to launch a local server.
 
 Everything is deterministic and key-free: an FNV bag-of-words embedder, a
 ~180-chunk HR/policy corpus **published** (prepare → validate → publish) into one
-generation of an in-memory vector store and an in-memory document registry, a
-no-op reranker, and a LazyGraphRAG retriever over an in-memory graph.
+index generation (an in-memory generation registry, its in-memory physical index and an
+in-memory document registry), a no-op reranker, and a LazyGraphRAG retriever over an
+in-memory graph. The tools read through the authorized reader path
+(`AddSmartDocsAuthorizedRetrieval`: `AuthorizedVectorStore` → `GenerationRoutingVectorStore`
+→ the physical index the call was pinned to), so a later generation cutover is safe.
 
 ## Tools and resources
 
@@ -15,7 +18,7 @@ no-op reranker, and a LazyGraphRAG retriever over an in-memory graph.
 |------|------|-------|
 | `search` | tool (read-only) | Top-K vector search. |
 | `search_and_rerank` | tool (read-only) | Retrieve broadly, rerank precisely — the default. |
-| `graph_search` | tool (read-only) | LazyGraphRAG subgraph summaries. |
+| `graph_search` | tool (read-only) | LazyGraphRAG subgraph summaries. The sample graph holds **only `contoso-demo` content** (its `Public` rows). |
 | `get_chunk` | tool (read-only) | By-id chunk lookup, tenant-qualified: `(tenant, chunk id, published version)`. |
 | `ingest` | tool (**WRITE**) | Queues content for the caller's tenant; widens the security surface. Flagged `ReadOnly = false`. |
 | `smartdocs://chunk/{id}` | resource template | Chunk text by id, tenant-qualified like `get_chunk`. |
@@ -44,6 +47,11 @@ provenance of its entities).
 The corpus is published for two tenants: `contoso-demo` owns all of it, and
 `fabrikam` owns its own `hr-vacation` document with the **same id**. The demo
 subject's `get_chunk("hr-vacation#0")` always returns the `contoso-demo` row.
+
+The graph behind `graph_search` is built from the `contoso-demo` tenant's `Public`
+rows only. A `fabrikam` caller (over HTTP) therefore gets no graph summaries at all,
+not a filtered view of its own documents: the sample graph holds no other tenant's
+content.
 
 The HTTP host (`samples/McpHttpServer`) builds the scope from the bearer
 token instead (`ClaimsRetrievalScopeFactory`) and reads the durable registry.

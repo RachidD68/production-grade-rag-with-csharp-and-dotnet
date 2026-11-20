@@ -55,7 +55,9 @@ Set the authorization server coordinates (appsettings or environment):
 The corpus and pipeline (`Corpus.cs`, `Stubs.cs`, `SmartDocsComposition.cs`) are
 linked from the stdio sample so both hosts run the same offline corpus — only the
 transport, the scope factory, the entitlement source and the registry backend
-differ.
+differ. As in the stdio host, `graph_search` runs over a graph built from the
+`contoso-demo` tenant's `Public` rows only: a `fabrikam` token gets no graph
+summaries, because the sample graph holds no `fabrikam` content.
 
 The sample is its own ingestion writer: at start-up it publishes the offline corpus
 into a fresh `FileDocumentRegistry` directory under `Mcp:RegistryRoot` (default:
