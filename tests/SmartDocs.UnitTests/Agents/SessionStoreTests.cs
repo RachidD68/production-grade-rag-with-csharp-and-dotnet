@@ -84,6 +84,29 @@ public sealed class SessionStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Concurrent_saves_of_one_key_to_the_file_store_never_collide_on_the_temp_file()
+    {
+        var store = new FileAgentSessionStore(_directory);
+        var agent = Agent();
+        var key = SmartDocsSessionKeys.For(AgentFixtures.Context(), "s-1");
+        var sessions = new List<AgentSession>();
+        for (var i = 0; i < 16; i++)
+        {
+            var session = await agent.CreateSessionAsync();
+            session.StateBag.SetValue("note", "n-" + i);
+            sessions.Add(session);
+        }
+
+        await Task.WhenAll(sessions.Select(s => Task.Run(async () => await store.SaveSessionAsync(agent, key, s))));
+
+        var restored = await store.GetSessionAsync(agent, key);
+        Assert.NotNull(restored);
+        Assert.True(restored.StateBag.TryGetValue<string>("note", out var note));
+        Assert.StartsWith("n-", note, StringComparison.Ordinal);
+        Assert.Single(Directory.GetFiles(_directory));
+    }
+
+    [Fact]
     public void The_key_is_partitioned_by_tenant_and_subject()
     {
         var key = SmartDocsSessionKeys.For(AgentFixtures.Context("tenant-a", "user-x"), "s-1");
