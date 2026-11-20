@@ -26,10 +26,11 @@ namespace SmartDocs.Retrieval.Generations;
 /// never sees the alias missing. A second writer that moves the alias between the
 /// re-read and the update is <em>not</em> excluded here: it is excluded only by the
 /// registry revision CAS that <c>IndexGenerationLifecycle</c> takes before it moves
-/// the pointer. The reconcile itself is idempotent. When that writer wins the race
-/// anyway, Qdrant rejects the request with <c>NotFound</c> (the alias to delete is
-/// gone) or <c>AlreadyExists</c> (the alias to create is back), and the swap returns
-/// <see langword="false"/> instead of throwing.
+/// the pointer. The reconcile itself is idempotent. Qdrant 1.19 applies a
+/// <c>CreateAlias</c> over an existing alias and a <c>DeleteAlias</c> of a missing one
+/// without an error, so it never reports that race; a server that does reject it with
+/// <c>NotFound</c> or <c>AlreadyExists</c> makes the swap return <see langword="false"/>
+/// instead of throwing.
 /// </para>
 /// </remarks>
 public sealed class QdrantAliasGenerationPointer : IActiveGenerationPointer
