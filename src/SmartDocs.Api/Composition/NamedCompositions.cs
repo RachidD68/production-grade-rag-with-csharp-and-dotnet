@@ -185,7 +185,9 @@ public static class CompositionValidator
         {
             EntitlementSources.InMemory => $"<= {ttl} (entitlement cache TTL)",
             EntitlementSources.File => $"<= {Seconds(FileEntitlementSource.DefaultReloadInterval)} file reload + {ttl} entitlement cache TTL",
-            EntitlementSources.Claims => "token lifetime (claims entitlement source: no server-side revocation)",
+            // The guard caches by subject, not by token: a new token with fewer claims takes
+            // effect only once the cached entitlements expire.
+            EntitlementSources.Claims => $"token lifetime + {ttl} entitlement cache TTL (claims entitlement source: no server-side revocation)",
             _ => "unknown (no entitlement source)",
         };
     }

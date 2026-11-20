@@ -113,7 +113,11 @@ public sealed class NamedCompositionTests : IDisposable
 
         Assert.Equal("AzureReference", report.GetProperty("composition").GetString());
         Assert.True(report.GetProperty("isValid").GetBoolean());
-        Assert.StartsWith("token lifetime", report.GetProperty("revocationSla").GetString(), StringComparison.Ordinal);
+        // The guard caches entitlements by subject, not by token: a fresh token with fewer
+        // claims is honored only after the TTL, so the TTL adds to the token lifetime.
+        Assert.Equal(
+            "token lifetime + 30 s entitlement cache TTL (claims entitlement source: no server-side revocation)",
+            report.GetProperty("revocationSla").GetString());
     }
 
     [Fact]

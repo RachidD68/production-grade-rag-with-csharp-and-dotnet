@@ -7,7 +7,9 @@ namespace SmartDocs.Security.Authorization;
 /// <summary>
 /// Entitlements read straight from the current principal's token claims (clearance,
 /// office, silo, groups). There is no server-side revocation: the revocation SLA is the
-/// token lifetime. Reference type, not printed.
+/// token lifetime plus the <c>DisclosureGuard</c> entitlement cache TTL, because the guard
+/// caches entitlements by tenant and subject, not by token, so a new token with fewer claims
+/// takes effect only once the cached entry expires. Reference type, not printed.
 /// </summary>
 /// <remarks>
 /// The source only ever answers for the principal it is handed: a request for another

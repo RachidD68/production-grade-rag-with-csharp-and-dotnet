@@ -53,17 +53,18 @@ disclosure guard caches each subject's entitlements for
 |---|---|---|---|
 | OfflineDemo | `InMemoryEntitlementSource` | the entitlement cache TTL | `<= 30 s (entitlement cache TTL)` |
 | LocalReference | `FileEntitlementSource`: editing the file is the revocation | file reload (at most `FileEntitlementSource.DefaultReloadInterval`, 2 s) + the entitlement cache TTL | `<= 2 s file reload + 30 s entitlement cache TTL` |
-| AzureReference | `ClaimsEntitlementSource`: entitlements come from the token | the token lifetime: there is no server-side revocation | `token lifetime (claims entitlement source: no server-side revocation)` |
+| AzureReference | `ClaimsEntitlementSource`: entitlements come from the token | the token lifetime + the entitlement cache TTL: there is no server-side revocation | `token lifetime + 30 s entitlement cache TTL (claims entitlement source: no server-side revocation)` |
 
 Within the SLA a revoked grant is still served; after it, the grant is
 denied at every boundary, even for a request that holds the old context. The
 tests check both sides (`tests/SmartDocs.UnitTests/Authorization/RevocationSlaTests.cs`).
 
-For AzureReference the string leaves out the entitlement cache TTL. That is
-accurate in practice only because the claims source cannot change during a
-token's life. A server-side source (an Entra group lookup with a cache) is
-the exercise Chapter 13 gives, and it would add its own refresh interval and
-the TTL.
+For AzureReference the TTL adds to the token lifetime because the guard
+caches entitlements by tenant and subject, not by token: when a subject's
+new token carries fewer claims, the cached entitlements of the old token are
+still served until they expire. A server-side source (an Entra group lookup
+with a cache) is the exercise Chapter 13 gives; it would replace the token
+lifetime with its own refresh interval, still plus the TTL.
 
 ## Startup checks
 

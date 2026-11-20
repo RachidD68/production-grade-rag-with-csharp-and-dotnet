@@ -101,7 +101,8 @@ internal static class CompositionRegistration
                 break;
 
             case EntitlementSources.Claims:
-                // Entitlements straight from the token: the revocation SLA is the token lifetime.
+                // Entitlements straight from the token: the revocation SLA is the token lifetime
+                // plus the guard's entitlement cache TTL (the cache is keyed by subject).
                 services.AddSingleton<IEntitlementSource>(sp =>
                 {
                     var http = sp.GetRequiredService<IHttpContextAccessor>();
