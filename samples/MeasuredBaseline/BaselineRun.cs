@@ -69,7 +69,9 @@ internal static partial class BaselineRun
 
         var started = time.GetUtcNow();
         var identity = new EvalRunIdentity(
-            RunId: string.Create(CultureInfo.InvariantCulture, $"baseline-k{k}-{started:yyyyMMdd'T'HHmmss'Z'}"),
+            // The timestamp has second resolution; the suffix keeps back-to-back runs apart.
+            RunId: string.Create(CultureInfo.InvariantCulture, $"baseline-k{k}-{started:yyyyMMdd'T'HHmmss'Z'}")
+                + "-" + Guid.NewGuid().ToString("N")[..8],
             GoldSetName: data.Name,
             GoldSetSha256: data.GoldSetSha256,
             CorpusFingerprint: data.CorpusFingerprint,

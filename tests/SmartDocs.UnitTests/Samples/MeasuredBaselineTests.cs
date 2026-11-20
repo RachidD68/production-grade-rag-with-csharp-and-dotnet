@@ -85,6 +85,24 @@ public sealed class MeasuredBaselineTests : IDisposable
     }
 
     [Fact]
+    public async Task Runs_started_in_the_same_second_get_distinct_run_ids()
+    {
+        var frozen = new FrozenTime(new DateTimeOffset(2026, 11, 20, 9, 30, 0, TimeSpan.Zero));
+
+        var report = await BaselineExperiment.RunAsync(Data(), _out, frozen);
+
+        string[] ids = [report.K3.Identity.RunId, report.K5.Identity.RunId, report.K5Rerun.Identity.RunId];
+        Assert.Equal(ids.Length, ids.Distinct(StringComparer.Ordinal).Count());
+        Assert.All(ids, id => Assert.StartsWith("baseline-k", id, StringComparison.Ordinal));
+        Assert.All(ids, id => Assert.Contains("20261120T093000Z-", id, StringComparison.Ordinal));
+    }
+
+    private sealed class FrozenTime(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    [Fact]
     public async Task Each_run_is_written_as_a_JSONL_record_that_reads_back_unchanged()
     {
         var report = await BaselineExperiment.RunAsync(Data(), _out);
