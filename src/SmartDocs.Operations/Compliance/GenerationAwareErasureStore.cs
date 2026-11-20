@@ -87,8 +87,12 @@ public interface IReceiptAwareErasureStore : IErasureStore
 /// the whole log when they publish. A Failed generation whose physical index does not
 /// exist (its preparation failed before the index was created, or it was dropped) holds
 /// no rows either: it is skipped, its registry records are still tombstoned, and its line
-/// on the receipt carries <see cref="GenerationErasureCount.IndexAbsent"/>. Any other
-/// generation whose index cannot be opened fails the erasure.
+/// on the receipt carries <see cref="GenerationErasureCount.IndexAbsent"/>. The absence is
+/// recognized when the provisioner's <c>Open</c> throws
+/// <see cref="InvalidOperationException"/> (the in-memory reference) or when the first
+/// probe gets the backend's not-found (gRPC <c>NotFound</c> from Qdrant, HTTP 404 from
+/// Azure AI Search), since those provisioners open a handle without a service call. Any
+/// other failure, and a missing index in any other generation state, fails the erasure.
 /// </para>
 /// <para>
 /// Verification (<see cref="CountRemainingAsync"/>) is at the query level, as for
@@ -197,12 +201,12 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         foreach (var generation in await ErasableGenerationsAsync(cancellationToken).ConfigureAwait(false))
         {
             var store = OpenOrSkip(generation);
-            var erased = store is null ? 0 : await EraseRowsAsync(generation, store, target, cancellationToken).ConfigureAwait(false);
+            var erased = store is null ? null : await EraseRowsAsync(generation, store, target, cancellationToken).ConfigureAwait(false);
             foreach (var documentId in target.WholeDocuments)
             {
                 await MarkErasedAsync(new DocumentKey(generation.Id, target.TenantId, documentId), cancellationToken).ConfigureAwait(false);
             }
-            counts.Add(new GenerationErasureCount(generation.Id, generation.State, erased) { IndexAbsent = store is null });
+            counts.Add(new GenerationErasureCount(generation.Id, generation.State, erased ?? 0) { IndexAbsent = erased is null });
         }
         return counts;
     }
@@ -218,9 +222,10 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         var remaining = 0;
         foreach (var generation in await ErasableGenerationsAsync(cancellationToken).ConfigureAwait(false))
         {
-            if (OpenOrSkip(generation) is { } store)
+            if (OpenOrSkip(generation) is { } store
+                && await FirstProbeAsync(generation, store, target, cancellationToken).ConfigureAwait(false) is { } probe)
             {
-                remaining += (await ProbeAsync(store, target, cancellationToken).ConfigureAwait(false)).Keys.Count;
+                remaining += probe.Keys.Count;
             }
             foreach (var documentId in target.WholeDocuments)
             {
@@ -275,7 +280,10 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
 
     // The generation's index, or null for a Failed generation whose index was never
     // created (or already dropped): it holds no rows, so there is nothing to erase or count.
-    // Any other generation without an index is an error the erasure must not hide.
+    // Any other generation without an index is an error the erasure must not hide. Only a
+    // provisioner that checks for the index on Open (the in-memory reference) fails here;
+    // the Qdrant and Azure AI Search provisioners return a handle without a service call,
+    // so FirstProbeAsync catches their not-found on the first search instead.
     private IVectorStore? OpenOrSkip(IndexGeneration generation)
     {
         try
@@ -287,6 +295,33 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
             return null;
         }
     }
+
+    // The first probe of a generation, or null when the generation is Failed and the
+    // backend reports its physical index missing. Any other failure propagates.
+    private async Task<(int Served, IReadOnlyList<StorageKey> Keys)?> FirstProbeAsync(
+        IndexGeneration generation,
+        IVectorStore store,
+        ErasureTarget target,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ProbeAsync(store, target, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (generation.State == IndexGenerationState.Failed && IsIndexNotFound(ex))
+        {
+            return null;
+        }
+    }
+
+    // A backend's "this index does not exist": gRPC NotFound from Qdrant (a missing
+    // collection) or HTTP 404 from Azure AI Search (a missing index), possibly wrapped.
+    private static bool IsIndexNotFound(Exception ex) => ex switch
+    {
+        Grpc.Core.RpcException rpc when rpc.StatusCode == Grpc.Core.StatusCode.NotFound => true,
+        Azure.RequestFailedException azure when azure.Status == 404 => true,
+        _ => ex.InnerException is { } inner && IsIndexNotFound(inner),
+    };
 
     private async Task AppendTombstonesAsync(ErasureTarget target, string receiptId, CancellationToken cancellationToken)
     {
@@ -321,7 +356,8 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
 
     // Deletes the manifest keys of every revision plus every row the probe finds, and
     // returns how many rows were present (the probe's count): deleting a gone key is a no-op.
-    private async Task<int> EraseRowsAsync(IndexGeneration generation, IVectorStore store, ErasureTarget target, CancellationToken cancellationToken)
+    // Returns null when the generation is Failed and its physical index does not exist.
+    private async Task<int?> EraseRowsAsync(IndexGeneration generation, IVectorStore store, ErasureTarget target, CancellationToken cancellationToken)
     {
         var manifestKeys = new HashSet<StorageKey>();
         foreach (var documentId in target.AllDocuments)
@@ -341,7 +377,14 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         var erased = 0;
         for (var guard = 0; guard < 10_000; guard++)
         {
-            var (served, page) = await ProbeAsync(store, target, cancellationToken).ConfigureAwait(false);
+            var probe = guard == 0
+                ? await FirstProbeAsync(generation, store, target, cancellationToken).ConfigureAwait(false)
+                : await ProbeAsync(store, target, cancellationToken).ConfigureAwait(false);
+            if (probe is not { } found)
+            {
+                return null;
+            }
+            var (served, page) = found;
             if (page.Count == 0)
             {
                 // Nothing of the subject on this page: deleting cannot make progress.

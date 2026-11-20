@@ -1,4 +1,6 @@
+using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
+using SmartDocs.Core.Filtering;
 using SmartDocs.Core.Generations;
 using SmartDocs.Core.Registry;
 using SmartDocs.Operations;
@@ -305,6 +307,94 @@ public sealed class GenerationErasureTests
         Assert.True(skipped.IndexAbsent);
         Assert.Contains("\"indexAbsent\":true", System.Text.Json.JsonSerializer.Serialize(skipped), StringComparison.Ordinal);
         Assert.DoesNotContain("indexAbsent", System.Text.Json.JsonSerializer.Serialize(counts.Single(c => c.GenerationId == g1.Id)), StringComparison.Ordinal);
+    }
+
+    public static TheoryData<string> MissingIndexErrors => ["qdrant", "azure"];
+
+    private static Exception MissingIndexError(string backend) => backend switch
+    {
+        "qdrant" => new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.NotFound, "Collection `g2` doesn't exist!")),
+        "azure" => new Azure.RequestFailedException(404, "The index 'g2' was not found."),
+        _ => throw new ArgumentOutOfRangeException(nameof(backend)),
+    };
+
+    [Theory]
+    [MemberData(nameof(MissingIndexErrors))]
+    public async Task A_failed_generation_whose_backend_reports_the_index_missing_is_skipped(string backend)
+    {
+        var harness = new LifecycleHarness();
+        var g1 = await harness.PublishedAsync(Kept, Erased);
+        var failed = await GenerationFixtures.DriveAsync(
+            harness.Registry, await harness.Lifecycle.DiscoverAsync(GenerationFixtures.Spec), IndexGenerationState.Failed);
+        var provisioner = new LazyOpenProvisioner(harness.Provisioner, () => MissingIndexError(backend));
+        var store = new GenerationAwareErasureStore(
+            harness.Registry, provisioner, harness.Documents, harness.Erasures, Inventory(), GenerationFixtures.Vector, time: harness.Time);
+
+        var counts = await store.EraseForReceiptAsync(Subject, "req-8");
+
+        Assert.Equal(0, await store.CountRemainingAsync(Subject));
+        Assert.Equal([Kept], await harness.TextsAsync(g1));
+        var skipped = counts.Single(c => c.GenerationId == failed.Id);
+        Assert.Equal(0, skipped.RowsErased);
+        Assert.True(skipped.IndexAbsent);
+    }
+
+    [Fact]
+    public async Task A_failed_generation_whose_backend_fails_otherwise_still_fails_the_erasure()
+    {
+        var harness = new LifecycleHarness();
+        await harness.PublishedAsync(Kept, Erased);
+        await GenerationFixtures.DriveAsync(
+            harness.Registry, await harness.Lifecycle.DiscoverAsync(GenerationFixtures.Spec), IndexGenerationState.Failed);
+        var provisioner = new LazyOpenProvisioner(
+            harness.Provisioner,
+            () => new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.Unavailable, "connection refused")));
+        var store = new GenerationAwareErasureStore(
+            harness.Registry, provisioner, harness.Documents, harness.Erasures, Inventory(), GenerationFixtures.Vector, time: harness.Time);
+
+        await Assert.ThrowsAsync<Grpc.Core.RpcException>(() => store.EraseForReceiptAsync(Subject, "req-9"));
+        await Assert.ThrowsAsync<Grpc.Core.RpcException>(() => store.CountRemainingAsync(Subject));
+    }
+
+    // A real backend's Open makes no service call: it returns a handle even when the
+    // physical index does not exist, and the store call fails later. This wrapper models
+    // that for every generation the in-memory reference holds no index for.
+    private sealed class LazyOpenProvisioner(IGenerationIndexProvisioner inner, Func<Exception> missing) : IGenerationIndexProvisioner
+    {
+        public Task<IVectorStore> CreateAsync(IndexGeneration generation, CancellationToken cancellationToken = default) =>
+            inner.CreateAsync(generation, cancellationToken);
+
+        public IVectorStore Open(IndexGeneration generation)
+        {
+            try
+            {
+                return inner.Open(generation);
+            }
+            catch (InvalidOperationException)
+            {
+                return new MissingIndexStore(generation.PhysicalIndexName, missing);
+            }
+        }
+
+        public Task DropAsync(IndexGeneration generation, CancellationToken cancellationToken = default) =>
+            inner.DropAsync(generation, cancellationToken);
+    }
+
+    private sealed class MissingIndexStore(string name, Func<Exception> missing) : IVectorStore
+    {
+        public string CollectionName => name;
+
+        public Task EnsureCollectionExistsAsync(CancellationToken cancellationToken = default) => throw missing();
+
+        public Task UpsertAsync(IEnumerable<EmbeddedChunk> chunks, CancellationToken cancellationToken = default) => throw missing();
+
+        public Task<IReadOnlyList<RetrievalResult>> SearchAsync(
+            ReadOnlyMemory<float> queryVector, int topK, MetadataFilter? filter = null, CancellationToken cancellationToken = default) =>
+            throw missing();
+
+        public Task DeleteAsync(IEnumerable<string> chunkIds, CancellationToken cancellationToken = default) => throw missing();
+
+        public Task DeleteByStorageKeyAsync(IEnumerable<StorageKey> keys, CancellationToken cancellationToken = default) => throw missing();
     }
 
     private static async Task<List<T>> ToListAsync<T>(IAsyncEnumerable<T> source)
