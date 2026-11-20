@@ -11,11 +11,12 @@ namespace SmartDocs.Retrieval.Graph;
 /// graph store traverses up to <see cref="MaxHops"/> from each match.
 /// Each node's metadata is derived from its <see cref="GraphProvenance"/>, so
 /// downstream security filters see the classification of its source chunks.
-/// When constructed with an <see cref="IRetrievalContextAccessor"/>, only nodes
-/// owned by the current context's tenant alone are returned, and a call without a
-/// context is denied, as in <see cref="LazyGraphRagRetriever"/>. The filter runs on
-/// the traversal's result, so the walk may still pass through another tenant's nodes
-/// and edges; see the residual-risk remark on <see cref="LazyGraphRagRetriever"/>.
+/// When constructed with an <see cref="IRetrievalContextAccessor"/>, the traversal
+/// runs inside the current context's tenant (the tenant-aware
+/// <see cref="IGraphStore.TraverseAsync(IEnumerable{string}, int, string?, CancellationToken)"/>
+/// filters every hop), so only nodes owned by that tenant alone, reached through that
+/// tenant's own edges, are returned; a call without a context is denied, as in
+/// <see cref="LazyGraphRagRetriever"/>.
 /// </summary>
 public sealed class GraphRetriever : IRetriever
 {
@@ -53,8 +54,10 @@ public sealed class GraphRetriever : IRetriever
             return Array.Empty<RetrievalResult>();
         }
 
-        var entities = await _graph.TraverseAsync(names, MaxHops, cancellationToken).ConfigureAwait(false);
+        var entities = await _graph.TraverseAsync(names, MaxHops, tenantId, cancellationToken).ConfigureAwait(false);
 
+        // The store already walked inside the tenant; re-checking ownership keeps an
+        // adapter that ignores the tenant from leaking another tenant's nodes.
         return [.. entities
             .Where(e => GraphTenancy.Belongs(e, tenantId))
             .Take(topK)

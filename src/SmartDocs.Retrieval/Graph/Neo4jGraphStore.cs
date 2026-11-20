@@ -112,9 +112,19 @@ public sealed class Neo4jGraphStore : IGraphStore, IGraphReader, IAsyncDisposabl
     /// (created in <see cref="EnsureSchemaExistsAsync"/>) instead of a
     /// label-wide scan, then expands up to <paramref name="maxHops"/> hops.
     /// </summary>
+    /// <remarks>
+    /// Given a <paramref name="tenantId"/>, the Cypher keeps a seed, and a path, only
+    /// when the seed, every node on the path and every relationship on it are owned by
+    /// that tenant alone: the aggregate <c>sd_tenant</c> equals it AND every
+    /// <c>sd_src:*</c> per-source record ends with <c>|{tenantId}</c>, the same agreement
+    /// <see cref="GraphProvenance.TenantOf(GraphEntity)"/> checks in process. The filter
+    /// runs inside the match, on every hop, so the walk never passes through another
+    /// tenant's facts (see <see cref="TraverseCypher"/>).
+    /// </remarks>
     public async Task<IReadOnlyList<GraphEntity>> TraverseAsync(
         IEnumerable<string> entityNames,
         int maxHops,
+        string? tenantId,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(entityNames);
@@ -125,14 +135,14 @@ public sealed class Neo4jGraphStore : IGraphStore, IGraphReader, IAsyncDisposabl
             return Array.Empty<GraphEntity>();
         }
 
-        var cypher =
-            $"UNWIND $names AS name " +
-            $"CALL db.index.fulltext.queryNodes('entity_name', name) YIELD node AS start " +
-            $"OPTIONAL MATCH (start)-[*1..{maxHops}]-(neighbour:Entity) " +
-            $"WITH collect(DISTINCT start) + collect(DISTINCT neighbour) AS nodes " +
-            $"UNWIND nodes AS n RETURN DISTINCT n";
-
-        var rows = await QueryAsync(cypher, new Dictionary<string, object> { ["names"] = names }, cancellationToken).ConfigureAwait(false);
+        var parameters = new Dictionary<string, object> { ["names"] = names };
+        if (tenantId is not null)
+        {
+            parameters["tenantId"] = tenantId;
+            parameters["tenantSuffix"] = "|" + tenantId;
+        }
+        var rows = await QueryAsync(TraverseCypher(maxHops, tenantScoped: tenantId is not null), parameters, cancellationToken)
+            .ConfigureAwait(false);
         var entities = new List<GraphEntity>();
         foreach (var row in rows)
         {
@@ -143,6 +153,37 @@ public sealed class Neo4jGraphStore : IGraphStore, IGraphReader, IAsyncDisposabl
         }
         return entities;
     }
+
+    /// <summary>
+    /// The traversal Cypher. Tenant-scoped, it filters the seed and every node and
+    /// relationship of each path on <c>sd_tenant = $tenantId</c> and on the per-source
+    /// records (<c>$tenantSuffix</c> is <c>|{tenantId}</c>).
+    /// </summary>
+    internal static string TraverseCypher(int maxHops, bool tenantScoped)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxHops);
+        const string Seed =
+            "UNWIND $names AS name " +
+            "CALL db.index.fulltext.queryNodes('entity_name', name) YIELD node AS start ";
+        const string Collect =
+            "WITH collect(DISTINCT start) + collect(DISTINCT neighbour) AS nodes " +
+            "UNWIND nodes AS n RETURN DISTINCT n";
+        if (!tenantScoped)
+        {
+            return Seed + $"OPTIONAL MATCH (start)-[*1..{maxHops}]-(neighbour:Entity) " + Collect;
+        }
+        return Seed +
+               $"WITH start WHERE {OwnedBy("start")} " +
+               $"OPTIONAL MATCH p = (start)-[*1..{maxHops}]-(neighbour:Entity) " +
+               $"WHERE all(n IN nodes(p) WHERE {OwnedBy("n")}) " +
+               $"AND all(r IN relationships(p) WHERE {OwnedBy("r")}) " +
+               Collect;
+    }
+
+    // The tenant owns the node or relationship alone: aggregate key and every per-source record.
+    private static string OwnedBy(string variable) =>
+        $"{variable}.{GraphProvenance.TenantKey} = $tenantId AND " +
+        $"all(k IN keys({variable}) WHERE NOT k STARTS WITH '{GraphProvenance.SourceKeyPrefix}' OR {variable}[k] ENDS WITH $tenantSuffix)";
 
     /// <inheritdoc />
     public async IAsyncEnumerable<GraphEntity> ReadEntitiesAsync(

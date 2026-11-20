@@ -40,25 +40,18 @@ namespace SmartDocs.Retrieval.Graph;
 /// any one entity receives no summary at all.
 /// </para>
 /// <para>
-/// Tenancy: when constructed with an <see cref="IRetrievalContextAccessor"/>, every
-/// traversal keeps only the entities whose <see cref="GraphProvenance.TenantKey"/>
-/// provenance belongs to the current context's tenant alone, so a summary never
-/// crosses tenants (an entity two tenants wrote facts about is dropped for both).
-/// A call with no current context is denied
+/// Tenancy: when constructed with an <see cref="IRetrievalContextAccessor"/>, the
+/// traversal runs inside the current context's tenant: the tenant-aware
+/// <see cref="IGraphStore.TraverseAsync(IEnumerable{string}, int, string?, CancellationToken)"/>
+/// keeps a seed, a node and an edge only when that tenant owns it alone
+/// (<see cref="GraphProvenance.TenantOf(GraphEntity)"/>), on every hop. So a summary
+/// never crosses tenants, and a node the tenant could reach only through another
+/// tenant's facts is neither summarized nor counted (an entity two tenants wrote
+/// facts about is dropped for both). Ownership is checked again on the result, in
+/// case an adapter ignores the tenant. A call with no current context is denied
 /// (<see cref="RetrievalContextRequiredException"/>). Without an accessor the
 /// retriever does not filter by tenant; the result's metadata still carries the
 /// derived tenant for the store-exit check.
-/// </para>
-/// <para>
-/// Residual risk: the tenant filter runs on the RESULT of
-/// <see cref="IGraphStore.TraverseAsync"/>, not inside the walk, because
-/// <see cref="IGraphStore"/> has no tenant parameter. The breadth-first walk itself
-/// still crosses other tenants' nodes and edges: with <c>P(A) -[B]- Q(B) -[B]- R(A)</c>,
-/// tenant A's query on P returns R, which A can reach only through tenant B's facts.
-/// No B content is shown, but the presence of R reveals that B's graph connects them
-/// (an inference side channel). Closing it needs a tenant-aware traversal on the store
-/// (filter nodes and edges per hop), which is left to a later change of
-/// <see cref="IGraphStore"/>; until then, keep one graph per tenant where that matters.
 /// </para>
 /// <para>
 /// At most ONE result is returned per query, whatever <c>topK</c> is.
@@ -164,7 +157,7 @@ public sealed class LazyGraphRagRetriever : IRetriever
             return null;
         }
 
-        var traversed = await _graph.TraverseAsync(names, MaxHops, cancellationToken).ConfigureAwait(false);
+        var traversed = await _graph.TraverseAsync(names, MaxHops, tenantId, cancellationToken).ConfigureAwait(false);
         var subgraph = traversed
             .Where(e => !string.IsNullOrWhiteSpace(e.Id))
             .Where(e => GraphTenancy.Belongs(e, tenantId))

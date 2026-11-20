@@ -172,7 +172,7 @@ public sealed class GraphTests
         public Task<IReadOnlyList<IReadOnlyDictionary<string, object>>> QueryAsync(
             string query, IReadOnlyDictionary<string, object>? p = null, CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<IReadOnlyDictionary<string, object>>>([]);
-        public Task<IReadOnlyList<GraphEntity>> TraverseAsync(IEnumerable<string> names, int maxHops, CancellationToken ct = default)
+        public Task<IReadOnlyList<GraphEntity>> TraverseAsync(IEnumerable<string> names, int maxHops, string? tenantId, CancellationToken ct = default)
         {
             var lower = names.Select(n => n.ToLowerInvariant()).ToHashSet();
             IReadOnlyList<GraphEntity> hits = [.. Entities.Where(e =>

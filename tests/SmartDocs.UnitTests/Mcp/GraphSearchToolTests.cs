@@ -187,7 +187,7 @@ public sealed class GraphSearchToolTests
             Task.FromResult<IReadOnlyList<IReadOnlyDictionary<string, object>>>([]);
 
         public Task<IReadOnlyList<GraphEntity>> TraverseAsync(
-            IEnumerable<string> entityNames, int maxHops, CancellationToken cancellationToken = default)
+            IEnumerable<string> entityNames, int maxHops, string? tenantId, CancellationToken cancellationToken = default)
         {
             var seeds = entityNames.ToList();
             IReadOnlyList<GraphEntity> hits = [.. _entities.Where(e =>

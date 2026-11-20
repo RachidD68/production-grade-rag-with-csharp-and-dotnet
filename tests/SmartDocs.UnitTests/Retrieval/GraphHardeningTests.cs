@@ -2,6 +2,7 @@ using Microsoft.Extensions.AI;
 using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Retrieval.Graph;
+using SmartDocs.UnitTests.Contracts;
 
 namespace SmartDocs.UnitTests.Retrieval;
 
@@ -332,6 +333,69 @@ public sealed class GraphHardeningTests
         Assert.Equal(3000, summaries[0].Members.Count);
     }
 
+    // ------------------------------------------------------------- tenancy ---
+
+    private const string PivotExtraction =
+        "{\"entities\":[{\"id\":\"p\",\"type\":\"Client\",\"name\":\"Pivot\"}]}";
+
+    private static DocumentChunk TenantChunk(string id, string tenant)
+    {
+        var chunk = Chunk(id, "text of " + id);
+        return chunk with { Metadata = chunk.Metadata with { TenantId = tenant } };
+    }
+
+    // P(A) -[B]- R(A) and P(A) -[B]- Q(B) -[B]- R(A): tenant A's node R is reachable
+    // from P only through tenant B's facts.
+    private static async Task<InMemoryGraphStore> CrossTenantBridgeAsync()
+    {
+        var a = TenantChunk("a-doc", "tenant-a");
+        var b = TenantChunk("b-doc", "tenant-b");
+        var store = new InMemoryGraphStore();
+        await store.UpsertEntityAsync(new GraphEntity("p", "Client", "Pivot", GraphProvenance.Stamp(null, [a])));
+        await store.UpsertEntityAsync(new GraphEntity("q", "Client", "Quarry", GraphProvenance.Stamp(null, [b])));
+        await store.UpsertEntityAsync(new GraphEntity("r", "Client", "Remote", GraphProvenance.Stamp(null, [a])));
+        await store.UpsertRelationAsync(new GraphRelation("p", "r", "PARTNER_OF", GraphProvenance.Stamp(null, [b])));
+        await store.UpsertRelationAsync(new GraphRelation("p", "q", "SUPPLIES", GraphProvenance.Stamp(null, [b])));
+        await store.UpsertRelationAsync(new GraphRelation("q", "r", "SUPPLIES", GraphProvenance.Stamp(null, [b])));
+        return store;
+    }
+
+    [Fact]
+    public async Task Lazy_traversal_never_reaches_a_tenant_node_through_another_tenants_edge()
+    {
+        var store = await CrossTenantBridgeAsync();
+        var chat = new RecordingChatClient("m");
+        var lazy = new LazyGraphRagRetriever(new EntityExtractor(new StubChatClient(_ => PivotExtraction)), store, chat,
+            contextAccessor: new AmbientRetrievalContextAccessor());
+
+        SubgraphSummary? summary;
+        using (AmbientRetrievalContextAccessor.Begin(AuthorizationFixtures.Context(tenant: "tenant-a")))
+        {
+            summary = await lazy.SummarizeAsync("Tell me about Pivot");
+        }
+
+        Assert.NotNull(summary);
+        Assert.Equal(["p"], summary.EntityIds);
+        Assert.Contains("summary of 1 entities", summary.Chunk.Metadata.Title, StringComparison.Ordinal);
+        Assert.DoesNotContain("Remote", Assert.Single(chat.SummarizePrompts), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Graph_retriever_never_returns_a_tenant_node_reached_through_another_tenants_edge()
+    {
+        var store = await CrossTenantBridgeAsync();
+        var retriever = new GraphRetriever(new EntityExtractor(new StubChatClient(_ => PivotExtraction)), store,
+            contextAccessor: new AmbientRetrievalContextAccessor());
+
+        IReadOnlyList<RetrievalResult> hits;
+        using (AmbientRetrievalContextAccessor.Begin(AuthorizationFixtures.Context(tenant: "tenant-a")))
+        {
+            hits = await retriever.RetrieveAsync("Tell me about Pivot", 10);
+        }
+
+        Assert.Equal(["graph/p"], hits.Select(h => h.Chunk.DocumentId));
+    }
+
     // --------------------------------------------------------------- doubles ---
 
     /// <summary>
@@ -435,7 +499,7 @@ public sealed class GraphHardeningTests
             Task.FromResult<IReadOnlyList<IReadOnlyDictionary<string, object>>>([]);
 
         public Task<IReadOnlyList<GraphEntity>> TraverseAsync(
-            IEnumerable<string> entityNames, int maxHops, CancellationToken cancellationToken = default)
+            IEnumerable<string> entityNames, int maxHops, string? tenantId, CancellationToken cancellationToken = default)
         {
             var seeds = entityNames.ToList();
             IReadOnlyList<GraphEntity> hits = [.. Entities.Where(e =>

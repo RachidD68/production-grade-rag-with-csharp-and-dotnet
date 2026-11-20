@@ -23,7 +23,9 @@ namespace SmartDocs.Retrieval.Graph;
 /// <para>
 /// <see cref="TraverseAsync"/> seeds on every entity whose name contains a seed name
 /// (case-insensitive; Neo4j uses its full-text index), then walks relations in both
-/// directions up to <c>maxHops</c>. <see cref="QueryAsync"/> is not supported: there
+/// directions up to <c>maxHops</c>. Given a tenant, it skips every seed, node and
+/// relation that tenant does not own alone (<see cref="GraphProvenance.TenantOf(GraphEntity)"/>)
+/// at each hop, so the walk never passes through another tenant's facts. <see cref="QueryAsync"/> is not supported: there
 /// is no Cypher engine here.
 /// </para>
 /// <para>
@@ -135,6 +137,7 @@ public sealed class InMemoryGraphStore : IGraphStore, IGraphReader
     public Task<IReadOnlyList<GraphEntity>> TraverseAsync(
         IEnumerable<string> entityNames,
         int maxHops,
+        string? tenantId,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(entityNames);
@@ -148,9 +151,17 @@ public sealed class InMemoryGraphStore : IGraphStore, IGraphReader
 
         lock (_gate)
         {
+            // Only the tenant's own edges between the tenant's own nodes are walkable.
             var neighbours = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-            foreach (var (from, to, _) in _relations.Keys)
+            foreach (var ((from, to, _), relation) in _relations)
             {
+                if (tenantId is not null &&
+                    (!Owns(tenantId, GraphProvenance.TenantOf(relation)) ||
+                     !Owns(tenantId, GraphProvenance.TenantOf(_entities[from])) ||
+                     !Owns(tenantId, GraphProvenance.TenantOf(_entities[to]))))
+                {
+                    continue;
+                }
                 Neighbours(neighbours, from).Add(to);
                 Neighbours(neighbours, to).Add(from);
             }
@@ -161,6 +172,7 @@ public sealed class InMemoryGraphStore : IGraphStore, IGraphReader
             foreach (var entity in _entities.Values)
             {
                 if (seeds.Exists(n => entity.Name?.Contains(n, StringComparison.OrdinalIgnoreCase) == true) &&
+                    (tenantId is null || Owns(tenantId, GraphProvenance.TenantOf(entity))) &&
                     visited.Add(entity.Id))
                 {
                     result.Add(entity);
@@ -223,6 +235,9 @@ public sealed class InMemoryGraphStore : IGraphStore, IGraphReader
             }
         }
     }
+
+    private static bool Owns(string tenantId, string? owner) =>
+        string.Equals(owner, tenantId, StringComparison.Ordinal);
 
     private static List<string> Neighbours(Dictionary<string, List<string>> map, string id)
     {
