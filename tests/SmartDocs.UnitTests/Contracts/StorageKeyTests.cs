@@ -91,4 +91,27 @@ public sealed class StorageKeyTests
         Assert.Throws<ArgumentNullException>(() => new StorageKey("t", null!, null));
         Assert.Throws<ArgumentException>(() => StorageKey.Unstamped(""));
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("	")]
+    public void Empty_or_whitespace_tenant_or_version_is_rejected(string blank)
+    {
+        // ("", c, v) and (null, c, v) would digest to the same point key while comparing
+        // unequal, so a blank stamp is refused instead of being silently aliased.
+        Assert.Throws<ArgumentException>(() => new StorageKey(blank, "doc-1#0", "v"));
+        Assert.Throws<ArgumentException>(() => new StorageKey("t", "doc-1#0", blank));
+
+        var key = new StorageKey("t", "doc-1#0", "v");
+        Assert.Throws<ArgumentException>(() => key with { TenantId = blank });
+        Assert.Throws<ArgumentException>(() => key with { Version = blank });
+    }
+
+    [Fact]
+    public void Null_tenant_and_version_stay_allowed()
+    {
+        var key = new StorageKey(null, "doc-1#0", null) with { TenantId = null, Version = null };
+        Assert.False(key.IsStamped);
+    }
 }
