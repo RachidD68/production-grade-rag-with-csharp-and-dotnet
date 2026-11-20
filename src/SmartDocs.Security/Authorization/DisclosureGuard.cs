@@ -19,6 +19,13 @@ public sealed record DisclosureGuardOptions
     public TimeSpan EntitlementCacheTtl { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
+    /// The most (tenant, subject) entries the entitlement cache holds. When it is full,
+    /// expired entries are dropped first; a subject that still does not fit is read from
+    /// the source on every call instead of being cached.
+    /// </summary>
+    public int EntitlementCacheSizeLimit { get; init; } = 10_000;
+
+    /// <summary>
     /// Deny rows the ownership index (the document registry) does not know. Only the
     /// offline demo turns it off, and then it may run without a registry.
     /// </summary>
@@ -33,7 +40,9 @@ public sealed record DisclosureGuardOptions
 /// <para>For each call, in order:</para>
 /// <list type="number">
 /// <item>Re-read the subject's entitlements (cached per tenant and subject for at most
-/// <see cref="DisclosureGuardOptions.EntitlementCacheTtl"/>). An unknown or disabled
+/// <see cref="DisclosureGuardOptions.EntitlementCacheTtl"/>, in a cache bounded by
+/// <see cref="DisclosureGuardOptions.EntitlementCacheSizeLimit"/>; an unknown subject is
+/// never cached, so a later grant is seen on the next call). An unknown or disabled
 /// subject is denied everything with <see cref="DenialReason.SubjectDisabled"/>, before
 /// any context is rebuilt. A changed policy version yields
 /// <c>ctx.WithEntitlements(current)</c> as the effective context and
@@ -95,6 +104,7 @@ public sealed partial class DisclosureGuard : IDisclosureGuard
         ArgumentNullException.ThrowIfNull(alerts);
         _options = options ?? new DisclosureGuardOptions();
         ArgumentOutOfRangeException.ThrowIfLessThan(_options.EntitlementCacheTtl, TimeSpan.Zero, nameof(options));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_options.EntitlementCacheSizeLimit, nameof(options));
         if (registry is null && _options.RequireOwnershipIndex)
         {
             throw new ArgumentException(
@@ -236,8 +246,36 @@ public sealed partial class DisclosureGuard : IDisclosureGuard
             return cached.Entitlements;
         }
         var fresh = await _entitlements.GetAsync(tenantId, subjectId, cancellationToken).ConfigureAwait(false);
-        _cache[key] = new CachedEntitlements(fresh, now);
+        if (fresh is null)
+        {
+            // Never cache a denial: a subject granted a moment later is seen on the next call.
+            _cache.TryRemove(key, out _);
+            return null;
+        }
+        if (_cache.ContainsKey(key) || HasRoom(now, ttl))
+        {
+            _cache[key] = new CachedEntitlements(fresh, now);
+        }
         return fresh;
+    }
+
+    // Bounded cache: when full, drop the expired entries; a subject that still does not fit
+    // is simply not cached (read from the source on every call), never an eviction storm.
+    private bool HasRoom(DateTimeOffset now, TimeSpan ttl)
+    {
+        var limit = _options.EntitlementCacheSizeLimit;
+        if (_cache.Count < limit)
+        {
+            return true;
+        }
+        foreach (var entry in _cache)
+        {
+            if (now - entry.Value.ReadAtUtc >= ttl)
+            {
+                _cache.TryRemove(entry);
+            }
+        }
+        return _cache.Count < limit;
     }
 
     private Task RaiseLeakAsync(DocumentChunk chunk, string expectedTenant, CancellationToken cancellationToken) =>
@@ -248,7 +286,7 @@ public sealed partial class DisclosureGuard : IDisclosureGuard
                 DetectedAtUtc: _time.GetUtcNow()),
             cancellationToken);
 
-    private sealed record CachedEntitlements(Entitlements? Entitlements, DateTimeOffset ReadAtUtc);
+    private sealed record CachedEntitlements(Entitlements Entitlements, DateTimeOffset ReadAtUtc);
 
     private static partial class Log
     {

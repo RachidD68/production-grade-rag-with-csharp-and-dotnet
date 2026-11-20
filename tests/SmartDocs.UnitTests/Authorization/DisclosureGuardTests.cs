@@ -222,6 +222,46 @@ public sealed class DisclosureGuardTests
     }
 
     [Fact]
+    public async Task An_unknown_subject_granted_later_is_seen_without_waiting_for_the_TTL()
+    {
+        var time = new MutableTimeProvider(DateTimeOffset.UnixEpoch);
+        var world = new AuthorizationWorld(TimeSpan.FromSeconds(30), time);
+        var ctx = world.Grant("tenant-a", "alice");
+        var chunk = await world.PublishAsync("tenant-a", "doc-1", "text", Axis(0));
+        var bob = ctx with { SubjectId = "bob", RequestId = "req-bob" };
+
+        var before = await world.Guard.AuthorizeAsync(DisclosureBoundary.VectorSearch, bob, [Hit(chunk)]);
+        world.Entitlements.Set("tenant-a", "bob", new Entitlements(ctx.Security, ctx.Groups));
+        var after = await world.Guard.AuthorizeAsync(DisclosureBoundary.VectorSearch, bob, [Hit(chunk)]);
+
+        Assert.Equal(DenialReason.SubjectDisabled, Assert.Single(before.Denied).Reason);
+        Assert.Same(chunk, Assert.Single(after.Permitted).Chunk);
+    }
+
+    [Fact]
+    public async Task The_entitlement_cache_never_holds_more_subjects_than_its_size_limit()
+    {
+        var world = new AuthorizationWorld();
+        var counting = new CountingEntitlementSource(world.Entitlements);
+        var sink = new CapturingAlertSink();
+        var guard = new DisclosureGuard(counting, world.Registry, new TenantGuard(sink), sink,
+            new DisclosureGuardOptions { EntitlementCacheTtl = TimeSpan.FromMinutes(5), EntitlementCacheSizeLimit = 1 },
+            new MutableTimeProvider(DateTimeOffset.UnixEpoch));
+        var alice = world.Grant("tenant-a", "alice");
+        var bob = world.Grant("tenant-a", "bob");
+        var chunk = await world.PublishAsync("tenant-a", "doc-1", "text", Axis(0));
+
+        await guard.AuthorizeAsync(DisclosureBoundary.VectorSearch, alice, [Hit(chunk)]);
+        await guard.AuthorizeAsync(DisclosureBoundary.VectorSearch, alice, [Hit(chunk)]);
+        await guard.AuthorizeAsync(DisclosureBoundary.VectorSearch, bob, [Hit(chunk)]);
+        await guard.AuthorizeAsync(DisclosureBoundary.VectorSearch, bob, [Hit(chunk)]);
+
+        // alice fills the only slot and is read once; bob does not fit, so every call reads the source.
+        Assert.Equal(1, counting.Reads("tenant-a", "alice"));
+        Assert.Equal(2, counting.Reads("tenant-a", "bob"));
+    }
+
+    [Fact]
     public void Without_a_registry_and_RequireOwnershipIndex_the_guard_refuses_to_build()
     {
         var sink = new CapturingAlertSink();
@@ -301,6 +341,28 @@ public sealed class DisclosureGuardTests
             new DateOnly(2026, 1, 1), "t")
         { TenantId = tenant, DocumentVersion = version };
         return new DocumentChunk($"{documentId}#0", documentId, 0, "stray text", 0, 10, metadata);
+    }
+
+    private sealed class CountingEntitlementSource(IEntitlementSource inner) : IEntitlementSource
+    {
+        private readonly Dictionary<(string, string), int> _reads = [];
+
+        public int Reads(string tenantId, string subjectId)
+        {
+            lock (_reads)
+            {
+                return _reads.GetValueOrDefault((tenantId, subjectId));
+            }
+        }
+
+        public ValueTask<Entitlements?> GetAsync(string tenantId, string subjectId, CancellationToken cancellationToken = default)
+        {
+            lock (_reads)
+            {
+                _reads[(tenantId, subjectId)] = _reads.GetValueOrDefault((tenantId, subjectId)) + 1;
+            }
+            return inner.GetAsync(tenantId, subjectId, cancellationToken);
+        }
     }
 
     private sealed class CountingRegistry : IDocumentRegistryReader
