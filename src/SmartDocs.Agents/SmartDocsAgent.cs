@@ -72,7 +72,7 @@ public static class SmartDocsAgent
         }
 
         return new ChatClientAgent(
-            chatClient: chat,
+            chatClient: chat.WithRetrievalContextStripped(),
             name: "SmartDocs",
             description: "Contoso SmartDocs knowledge assistant",
             instructions:
@@ -131,7 +131,7 @@ public static class SmartDocsAgent
             AIContextProviders = [new RetrievedChunksContextProvider(retrievedChunks)],
         };
 
-        return new ChatClientAgent(chat, options);
+        return new ChatClientAgent(chat.WithRetrievalContextStripped(), options);
     }
 
     /// <summary>
@@ -189,7 +189,7 @@ public static class SmartDocsAgent
             AIContextProviders = [memory],
         };
 
-        return new ChatClientAgent(chat, options);
+        return new ChatClientAgent(chat.WithRetrievalContextStripped(), options);
     }
 
     /// <summary>

@@ -86,6 +86,9 @@ internal sealed class ScriptedToolCallingChatClient : IChatClient
 
     public ConcurrentQueue<IReadOnlyList<ChatMessage>> Requests { get; } = new();
 
+    /// <summary>The <see cref="ChatOptions"/> of every request, exactly as the provider received them.</summary>
+    public ConcurrentQueue<ChatOptions?> Options { get; } = new();
+
     public Func<IReadOnlyList<ChatMessage>, string>? Answer { get; set; }
 
     public ChatClientMetadata Metadata { get; } = new("scripted-tools");
@@ -104,6 +107,7 @@ internal sealed class ScriptedToolCallingChatClient : IChatClient
         cancellationToken.ThrowIfCancellationRequested();
         var list = messages.ToList();
         Requests.Enqueue(list);
+        Options.Enqueue(options);
         return Task.FromResult(new ChatResponse(Respond(list)));
     }
 

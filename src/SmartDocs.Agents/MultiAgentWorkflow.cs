@@ -78,6 +78,7 @@ public sealed class MultiAgentWorkflow
         ArgumentNullException.ThrowIfNull(retriever);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxLoops);
 
+        chat = chat.WithRetrievalContextStripped();
         _chat = chat;
         _search = AIFunctionFactory.Create(
             async (string query, int topK) =>

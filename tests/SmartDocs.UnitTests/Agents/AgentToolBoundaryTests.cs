@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
 using SmartDocs.Agents;
 using SmartDocs.Agents.Guardrails;
 using SmartDocs.Core.Abstractions;
@@ -143,6 +144,42 @@ public sealed class AgentToolBoundaryTests
 
         Assert.Equal(1, retriever.Calls);
         Assert.Contains("Annual leave", chat.ToolResults.Single(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_run_options_context_is_stripped_from_ChatOptions_before_the_provider_sees_it()
+    {
+        var chat = new ScriptedToolCallingChatClient { ToolName = SmartDocsAgentTools.VectorSearch };
+        var retriever = new ContextFilteringRetriever(Corpus);
+        var agent = Guarded(chat, retriever, new ConcurrentQueue<AgentToolAuditRecord>());
+        var options = new AgentRunOptions { AdditionalProperties = new() { ["host.trace"] = "t-1" } }.With(AgentFixtures.Context());
+
+        await agent.RunAsync("How much leave?", options: options);
+
+        // The tool still ran under the context, but no request carried it to the model provider.
+        Assert.Equal(1, retriever.Calls);
+        Assert.Equal(2, chat.Options.Count);
+        Assert.All(chat.Options, o =>
+        {
+            Assert.False(o?.AdditionalProperties?.ContainsKey(RetrievalContextRunOptions.Key) ?? false);
+            Assert.DoesNotContain(o?.AdditionalProperties?.Values ?? [], v => v is RetrievalContext);
+        });
+        Assert.NotNull(RetrievalContextRunOptions.TryGet(options));
+    }
+
+    [Fact]
+    public async Task A_hand_built_agent_strips_the_context_with_UseRetrievalContextStripping()
+    {
+        var chat = new ScriptedToolCallingChatClient();
+        var agent = new ChatClientAgent(chat.AsBuilder().UseRetrievalContextStripping().Build(), instructions: "test");
+        var chatOptions = new ChatOptions { AdditionalProperties = new() { [RetrievalContextRunOptions.Key] = AgentFixtures.Context(), ["keep"] = 1 } };
+
+        await agent.RunAsync("hello", options: new ChatClientAgentRunOptions(chatOptions));
+
+        var seen = Assert.Single(chat.Options);
+        Assert.False(seen!.AdditionalProperties!.ContainsKey(RetrievalContextRunOptions.Key));
+        Assert.Equal(1, seen.AdditionalProperties["keep"]);
+        Assert.True(chatOptions.AdditionalProperties.ContainsKey(RetrievalContextRunOptions.Key), "the caller's options are never modified");
     }
 
     [Fact]
