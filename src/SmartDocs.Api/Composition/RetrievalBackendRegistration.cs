@@ -178,8 +178,14 @@ public static class RetrievalBackendRegistration
         // A secured Qdrant needs the API key (and usually TLS) on the client itself. The
         // client connects lazily, so startup never waits for (or fails on) the server.
         services.TryAddSingleton(_ => new QdrantClient(host, port, https, string.IsNullOrWhiteSpace(apiKey) ? null : apiKey));
+        // Hybrid-aware, like AddSmartDocsQdrantGenerations: when the Qdrant hybrid retriever
+        // registered its QdrantHybridVectors, every generation is created with the named dense
+        // and sparse vectors that retriever queries. Looked up at resolve time, so the order
+        // of the registrations does not matter.
         services.TryAddSingleton<IGenerationIndexProvisioner>(sp =>
-            new QdrantGenerationIndexProvisioner(sp.GetRequiredService<QdrantClient>()));
+            sp.GetService<QdrantHybridVectors>() is { } hybrid
+                ? new QdrantGenerationIndexProvisioner(sp.GetRequiredService<QdrantClient>(), hybrid)
+                : new QdrantGenerationIndexProvisioner(sp.GetRequiredService<QdrantClient>()));
     }
 
     private static void AddAzureSearch(IServiceCollection services, IConfiguration configuration)
