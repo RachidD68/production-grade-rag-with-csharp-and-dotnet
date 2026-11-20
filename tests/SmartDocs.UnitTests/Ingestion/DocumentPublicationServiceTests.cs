@@ -488,6 +488,79 @@ public sealed class DocumentPublicationServiceTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.PublishAsync(reverted!));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_redelivered_event_rechunked_to_another_version_rejects_the_pending_revision_and_publishes_the_new_one(bool durable)
+    {
+        using var dir = new TempDirectory();
+        var clock = new MutableTimeProvider(Start);
+        await using var file = durable ? await FileDocumentRegistry.OpenWriterAsync(dir.Path, clock) : null;
+        IDocumentRegistry registry = file is null ? new InMemoryDocumentRegistry(clock) : file;
+        var logger = new CapturingLogger();
+        var store = new InMemoryVectorStore();
+        var service = new DocumentPublicationService(new ControllableEmbedder(), store, registry, Generation, Options, time: clock, logger: logger);
+        var key = Key();
+        await PublishAsync(service, Revision(key, 1, "v1"), Chunks("doc-1", "v1", 1));
+
+        // Sequence 2 is prepared and validated, then the process dies before the publish.
+        var pending = Revision(key, 2, "chunked-once");
+        await service.ValidateAsync(await service.PrepareAsync(pending, Chunks("doc-1", "chunked-once", 1)));
+
+        // The same event is redelivered after a chunker change: same sequence, another version.
+        var rechunked = Revision(key, 2, "chunked-twice");
+        var outcome = await PublishAsync(service, rechunked, Chunks("doc-1", "chunked-twice", 2));
+
+        Assert.Equal(rechunked.Version, outcome.PublishedVersion);
+        var record = (await registry.GetAsync(key))!;
+        Assert.Equal(2, record.LastSourceSequence);
+        var abandoned = record.Revisions.Single(r => r.Revision.Version == pending.Version);
+        Assert.Equal(PublicationState.Rejected, abandoned.State);
+        Assert.Equal(RejectionReasons.SupersededByRechunk, abandoned.RejectionReason);
+        Assert.Equal("superseded-by-rechunk", RejectionReasons.SupersededByRechunk);
+        Assert.Contains(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning
+            && e.Message.Contains(pending.Version, StringComparison.Ordinal)
+            && e.Message.Contains(rechunked.Version, StringComparison.Ordinal));
+
+        // The rejected rows are collected after the grace period; only the new version remains.
+        clock.Advance(TimeSpan.FromMinutes(5));
+        await service.CollectAsync(key);
+        var rows = await RowsAsync(store);
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => Assert.Equal(rechunked.Version, r.Metadata.DocumentVersion));
+    }
+
+    [Fact]
+    public async Task A_rechunk_back_to_the_published_version_retires_the_pending_revision_as_a_no_op()
+    {
+        var registry = new InMemoryDocumentRegistry();
+        var service = new DocumentPublicationService(new ControllableEmbedder(), new InMemoryVectorStore(), registry, Generation, Options);
+        var key = Key();
+        var v1 = Revision(key, 1, "v1");
+        await PublishAsync(service, v1, Chunks("doc-1", "v1", 1));
+        var pending = Revision(key, 2, "v2");
+        await service.PrepareAsync(pending, Chunks("doc-1", "v2", 1));
+
+        var prepared = await service.PrepareAsync(Revision(key, 2, "v1"), Chunks("doc-1", "v1", 1));
+        var outcome = await service.PublishAsync(prepared);
+
+        Assert.True(prepared.IsNoOp);
+        Assert.True(outcome.Unchanged);
+        var record = (await registry.GetAsync(key))!;
+        Assert.Equal(v1.Version, record.PublishedVersion);
+        Assert.Equal(PublicationState.Rejected, record.Revisions.Single(r => r.Revision.Version == pending.Version).State);
+    }
+
+    [Fact]
+    public async Task The_same_sequence_as_a_published_revision_stays_stale_even_with_another_version()
+    {
+        var service = new DocumentPublicationService(new ControllableEmbedder(), new InMemoryVectorStore(), new InMemoryDocumentRegistry(), Generation, Options);
+        var key = Key();
+        await PublishAsync(service, Revision(key, 2, "v2"), Chunks("doc-1", "v2", 1));
+
+        await Assert.ThrowsAsync<StaleRevisionException>(() => service.PrepareAsync(Revision(key, 2, "rechunked"), Chunks("doc-1", "rechunked", 1)));
+    }
+
     /// <summary>Holds the first <c>gatedPublishes</c> publishes until all of them have arrived.</summary>
     private sealed class GatedRegistry(IDocumentRegistry inner, int gatedPublishes) : IDocumentRegistry
     {
@@ -513,6 +586,9 @@ public sealed class DocumentPublicationServiceTests
 
         public Task<RegistryWriteResult> RecordPreparedAsync(DocumentKey key, RevisionEntry prepared, long expectedRevision, CancellationToken cancellationToken = default) =>
             inner.RecordPreparedAsync(key, prepared, expectedRevision, cancellationToken);
+
+        public Task<RegistryWriteResult> RecordRechunkedAsync(DocumentKey key, RevisionEntry prepared, long expectedRevision, CancellationToken cancellationToken = default) =>
+            inner.RecordRechunkedAsync(key, prepared, expectedRevision, cancellationToken);
 
         public Task<RegistryWriteResult> AcknowledgeSequenceAsync(DocumentKey key, long sourceSequence, long expectedRevision, CancellationToken cancellationToken = default) =>
             inner.AcknowledgeSequenceAsync(key, sourceSequence, expectedRevision, cancellationToken);

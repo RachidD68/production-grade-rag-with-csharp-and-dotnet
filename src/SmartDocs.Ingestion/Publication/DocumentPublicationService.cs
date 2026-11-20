@@ -1,6 +1,9 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Registry;
+using SmartDocs.Ingestion.Registry;
 
 namespace SmartDocs.Ingestion.Publication;
 
@@ -29,7 +32,11 @@ namespace SmartDocs.Ingestion.Publication;
 /// refused with <see cref="StaleRevisionException"/>; a revision whose
 /// <see cref="DocumentRevision.Version"/> equals the published one is a no-op. A retry of a
 /// revision whose prepare was recorded but not yet published (the same sequence and
-/// version) resumes instead of being refused.
+/// version) resumes instead of being refused. A redelivery of that pending event chunked to
+/// another version (the same sequence, a new version: a chunker change between deliveries)
+/// is not stale either: the pending revision becomes <see cref="PublicationState.Rejected"/>
+/// with reason <see cref="RejectionReasons.SupersededByRechunk"/>, a warning is logged, and the
+/// new version is prepared and can be published.
 /// </para>
 /// <para>
 /// Every registry write re-reads the record and retries on a <c>revision</c> conflict, and
@@ -39,7 +46,7 @@ namespace SmartDocs.Ingestion.Publication;
 /// <c>DocumentReingestService</c> does) avoids wasted embedding.
 /// </para>
 /// </remarks>
-public sealed class DocumentPublicationService
+public sealed partial class DocumentPublicationService
 {
     private const int MaxCasAttempts = 16;
 
@@ -53,6 +60,7 @@ public sealed class DocumentPublicationService
     private readonly PublicationOptions _options;
     private readonly IPublicationObserver[] _observers;
     private readonly TimeProvider _time;
+    private readonly ILogger _logger;
 
     /// <summary>Create the service for one generation.</summary>
     /// <param name="embedder">Embeds the prepared chunks, in one batch per document.</param>
@@ -62,6 +70,7 @@ public sealed class DocumentPublicationService
     /// <param name="options">Grace period and limits.</param>
     /// <param name="observers">Told after every publish and unpublish.</param>
     /// <param name="time">The clock for the grace period.</param>
+    /// <param name="logger">Receives a warning when a re-chunked redelivery supersedes a pending revision.</param>
     public DocumentPublicationService(
         IEmbeddingService embedder,
         IVectorStore generationStore,
@@ -69,7 +78,8 @@ public sealed class DocumentPublicationService
         string indexGeneration,
         PublicationOptions? options = null,
         IEnumerable<IPublicationObserver>? observers = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        ILogger? logger = null)
     {
         ArgumentNullException.ThrowIfNull(embedder);
         ArgumentNullException.ThrowIfNull(generationStore);
@@ -84,6 +94,7 @@ public sealed class DocumentPublicationService
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_options.MaxChunksPerDocument, nameof(options));
         _observers = [.. observers ?? []];
         _time = time ?? TimeProvider.System;
+        _logger = logger ?? NullLogger.Instance;
     }
 
     /// <summary>The generation this service writes.</summary>
@@ -114,7 +125,15 @@ public sealed class DocumentPublicationService
 
         var record = await _registry.GetAsync(key, cancellationToken).ConfigureAwait(false);
         var resuming = record is not null && IsResumable(record, revision);
-        if (!resuming)
+        var rechunked = record is not null && !resuming && DocumentRegistryState.IsRechunkOf(record, revision);
+        if (rechunked && string.Equals(record!.PublishedVersion, revision.Version, StringComparison.Ordinal))
+        {
+            // The re-chunked event reproduces the published version: retire the pending
+            // revision, and there is nothing new to write.
+            var retired = await RecordRechunkedAsync(key, NewEntry(revision, []), record, [], cancellationToken).ConfigureAwait(false);
+            return new PreparedDocument(key, revision, [], retired, IsNoOp: true);
+        }
+        if (!resuming && !rechunked)
         {
             if (record is not null && revision.SourceSequence <= record.LastSourceSequence)
             {
@@ -150,11 +169,12 @@ public sealed class DocumentPublicationService
             return new PreparedDocument(key, revision, rows, record!.Revision, IsNoOp: false);
         }
 
-        var entry = new RevisionEntry(
-            revision,
-            PublicationState.Prepared,
-            [.. stamped.Select(c => new ChunkManifestEntry(c.ChunkId, c.StorageKey, ContentHash.Sha256Hex(c.Text), LocatorOf(c)))],
-            _time.GetUtcNow());
+        var entry = NewEntry(revision, stamped);
+        if (rechunked)
+        {
+            var recorded = await RecordRechunkedAsync(key, entry, record!, rows, cancellationToken).ConfigureAwait(false);
+            return new PreparedDocument(key, revision, rows, recorded, IsNoOp: false);
+        }
 
         for (var attempt = 0; ; attempt++)
         {
@@ -401,6 +421,51 @@ public sealed class DocumentPublicationService
         }
     }
 
+    private RevisionEntry NewEntry(DocumentRevision revision, List<DocumentChunk> stamped) =>
+        new(revision,
+            PublicationState.Prepared,
+            [.. stamped.Select(c => new ChunkManifestEntry(c.ChunkId, c.StorageKey, ContentHash.Sha256Hex(c.Text), LocatorOf(c)))],
+            _time.GetUtcNow());
+
+    /// <summary>
+    /// Record <paramref name="entry"/> over the pending revision of the same sequence, retrying
+    /// on a <c>revision</c> conflict, and log which version it superseded. Returns the record revision.
+    /// </summary>
+    private async Task<long> RecordRechunkedAsync(
+        DocumentKey key, RevisionEntry entry, DocumentRecord record, List<EmbeddedChunk> rows, CancellationToken cancellationToken)
+    {
+        var revision = entry.Revision;
+        for (var attempt = 0; ; attempt++)
+        {
+            var superseded = record.Revisions
+                .Where(e => e.Revision.SourceSequence == revision.SourceSequence
+                    && e.State is PublicationState.Prepared or PublicationState.Validated
+                    && !string.Equals(e.Revision.Version, revision.Version, StringComparison.Ordinal))
+                .Select(e => e.Revision.Version)
+                .ToList();
+            var result = await _registry.RecordRechunkedAsync(key, entry, record.Revision, cancellationToken).ConfigureAwait(false);
+            if (result.Succeeded)
+            {
+                Log.SupersededByRechunk(_logger, key.TenantId, key.DocumentId, revision.SourceSequence, string.Join(", ", superseded), revision.Version);
+                return result.Revision;
+            }
+            var current = await _registry.GetAsync(key, cancellationToken).ConfigureAwait(false);
+            if (result.Conflict != "revision" || attempt >= MaxCasAttempts || current is null)
+            {
+                // Another writer moved the record on (a newer sequence, a publish, a tombstone):
+                // our rows are not in any manifest, so remove them again.
+                await DeleteUnrecordedAsync(key, revision, rows).ConfigureAwait(false);
+                if (result.Conflict == "stale-sequence")
+                {
+                    throw new StaleRevisionException(key, revision.SourceSequence, current?.LastSourceSequence ?? 0);
+                }
+                throw new InvalidOperationException(
+                    $"Recording re-chunked revision {revision.Version} of '{key.TenantId}/{key.DocumentId}' was refused: {result.Conflict}.");
+            }
+            record = current;
+        }
+    }
+
     private static bool IsResumable(DocumentRecord record, DocumentRevision revision) =>
         revision.SourceSequence == record.LastSourceSequence
         && record.Revisions.Any(e =>
@@ -614,5 +679,12 @@ public sealed class DocumentPublicationService
         {
             await observer.OnPublishedAsync(change, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(EventId = 1, Level = LogLevel.Warning,
+            Message = "Sequence {Sequence} of '{TenantId}/{DocumentId}' was redelivered and chunked to version {NewVersion}; pending revision {SupersededVersions} is rejected (superseded-by-rechunk).")]
+        public static partial void SupersededByRechunk(ILogger logger, string tenantId, string documentId, long sequence, string supersededVersions, string newVersion);
     }
 }

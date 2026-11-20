@@ -191,6 +191,14 @@ public sealed class FileDocumentRegistry : IDocumentRegistry, IAsyncDisposable
         Write("prepared", key, expectedRevision, allowCreate: true, DocumentRegistryState.Prepared(key, prepared));
 
     /// <inheritdoc />
+    public Task<RegistryWriteResult> RecordRechunkedAsync(
+        DocumentKey key,
+        RevisionEntry prepared,
+        long expectedRevision,
+        CancellationToken cancellationToken = default) =>
+        Write("rechunked", key, expectedRevision, allowCreate: false, DocumentRegistryState.Rechunked(key, prepared));
+
+    /// <inheritdoc />
     public Task<RegistryWriteResult> AcknowledgeSequenceAsync(
         DocumentKey key,
         long sourceSequence,

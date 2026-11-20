@@ -66,6 +66,16 @@ public sealed record RevisionEntry(
     DateTimeOffset StateChangedUtc,
     string? RejectionReason = null);
 
+/// <summary>The <see cref="RevisionEntry.RejectionReason"/> values the registry itself writes.</summary>
+public static class RejectionReasons
+{
+    /// <summary>
+    /// A pending revision replaced by another version of the same source event (the event was
+    /// redelivered and chunked differently, for example after a chunker change).
+    /// </summary>
+    public const string SupersededByRechunk = "superseded-by-rechunk";
+}
+
 /// <summary>Everything the registry knows about one document in one generation.</summary>
 /// <param name="Key">The registry key.</param>
 /// <param name="Revision">The record's compare-and-swap counter; 0 means the record does not exist.</param>

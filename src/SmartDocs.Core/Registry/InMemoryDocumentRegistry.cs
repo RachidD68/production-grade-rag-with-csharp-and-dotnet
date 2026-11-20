@@ -152,6 +152,51 @@ public sealed class InMemoryDocumentRegistry : IDocumentRegistry
     }
 
     /// <inheritdoc />
+    public Task<RegistryWriteResult> RecordRechunkedAsync(
+        DocumentKey key,
+        RevisionEntry prepared,
+        long expectedRevision,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(prepared);
+        var revision = prepared.Revision;
+        if (!string.Equals(revision.TenantId, key.TenantId, StringComparison.Ordinal)
+            || !string.Equals(revision.DocumentId, key.DocumentId, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                $"Revision of '{revision.TenantId}/{revision.DocumentId}' cannot be recorded under '{key.TenantId}/{key.DocumentId}'.",
+                nameof(prepared));
+        }
+
+        var sequence = revision.SourceSequence;
+        bool IsPending(RevisionEntry r) =>
+            r.Revision.SourceSequence == sequence && r.State is PublicationState.Prepared or PublicationState.Validated;
+        bool OtherVersion(RevisionEntry r) => !string.Equals(r.Revision.Version, revision.Version, StringComparison.Ordinal);
+
+        return Write(key, expectedRevision, allowCreate: false, (record, now) =>
+        {
+            if (sequence != record.LastSourceSequence
+                || !record.Revisions.Any(r => IsPending(r) && OtherVersion(r))
+                || record.Revisions.Any(r => r.Revision.SourceSequence == sequence
+                    && r.State is PublicationState.Published or PublicationState.Superseded))
+            {
+                return (null, "stale-sequence");
+            }
+            var publishedAgain = string.Equals(record.PublishedVersion, revision.Version, StringComparison.Ordinal);
+            List<RevisionEntry> revisions = [.. record.Revisions
+                .Where(r => publishedAgain || OtherVersion(r))
+                .Select(r => IsPending(r) && OtherVersion(r)
+                    ? r with { State = PublicationState.Rejected, StateChangedUtc = now, RejectionReason = RejectionReasons.SupersededByRechunk }
+                    : r)];
+            if (!publishedAgain)
+            {
+                revisions.Add(prepared with { State = PublicationState.Prepared, StateChangedUtc = now });
+            }
+            return (record with { Revisions = revisions }, null);
+        });
+    }
+
+    /// <inheritdoc />
     public Task<RegistryWriteResult> AcknowledgeSequenceAsync(
         DocumentKey key,
         long sourceSequence,

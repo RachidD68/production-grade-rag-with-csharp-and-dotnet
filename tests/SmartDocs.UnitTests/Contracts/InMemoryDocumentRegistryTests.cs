@@ -190,4 +190,27 @@ public sealed class InMemoryDocumentRegistryTests
         var record = (await registry.GetAsync(KeyA))!;
         Assert.Equal("dimension mismatch", record.Revisions.Single(r => r.Revision.Version == second.Revision.Version).RejectionReason);
     }
+
+    [Fact]
+    public async Task A_rechunk_replaces_only_a_pending_revision_of_the_newest_sequence()
+    {
+        var (registry, _, revision) = await PublishedAsync(KeyA);
+
+        // Sequence 1 was published: a re-chunk of it is stale, like any duplicate.
+        Assert.Equal("stale-sequence", (await registry.RecordRechunkedAsync(KeyA, Prepared(KeyA, 1, "v1-rechunked"), revision)).Conflict);
+
+        var pending = Prepared(KeyA, 2, "v2");
+        var recorded = await registry.RecordPreparedAsync(KeyA, pending, revision);
+        Assert.Equal("stale-sequence", (await registry.RecordRechunkedAsync(KeyA, Prepared(KeyA, 3, "v3"), recorded.Revision)).Conflict);
+
+        var rechunked = Prepared(KeyA, 2, "v2-rechunked");
+        var result = await registry.RecordRechunkedAsync(KeyA, rechunked, recorded.Revision);
+
+        Assert.True(result.Succeeded, result.Conflict);
+        var record = (await registry.GetAsync(KeyA))!;
+        Assert.Equal(2, record.LastSourceSequence);
+        var old = record.Revisions.Single(r => r.Revision.Version == pending.Revision.Version);
+        Assert.Equal((PublicationState.Rejected, RejectionReasons.SupersededByRechunk), (old.State, old.RejectionReason));
+        Assert.Equal(PublicationState.Prepared, record.Revisions.Single(r => r.Revision.Version == rechunked.Revision.Version).State);
+    }
 }

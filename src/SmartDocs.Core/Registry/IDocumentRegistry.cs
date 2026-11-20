@@ -56,6 +56,23 @@ public interface IDocumentRegistry : IDocumentRegistryReader
         long expectedRevision,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Record a revision of the same source event as a pending one, chunked to another version
+    /// (a redelivered event after a chunker change). In one write, every
+    /// <see cref="PublicationState.Prepared"/> or <see cref="PublicationState.Validated"/> revision
+    /// at <c>prepared.Revision.SourceSequence</c> with another version becomes
+    /// <see cref="PublicationState.Rejected"/> with reason <see cref="RejectionReasons.SupersededByRechunk"/>,
+    /// and <paramref name="prepared"/> is recorded as prepared; when its version is the published
+    /// one, nothing new is recorded. Refused with <c>stale-sequence</c> unless the sequence equals
+    /// <see cref="DocumentRecord.LastSourceSequence"/>, such a pending revision exists, and no revision
+    /// at that sequence was published.
+    /// </summary>
+    Task<RegistryWriteResult> RecordRechunkedAsync(
+        DocumentKey key,
+        RevisionEntry prepared,
+        long expectedRevision,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Record that a sequence was seen without a new revision (unchanged fingerprint, a no-op).</summary>
     Task<RegistryWriteResult> AcknowledgeSequenceAsync(
         DocumentKey key,

@@ -203,4 +203,25 @@ public sealed class FileDocumentRegistryTests
         Assert.Equal("revision", (await writer.SetStateAsync(key, v1.Version, PublicationState.Validated, 0)).Conflict);
         Assert.Equal("stale-sequence", (await writer.AcknowledgeSequenceAsync(key, 1, prepared.Revision)).Conflict);
     }
+
+    [Fact]
+    public async Task A_rechunk_is_journaled_and_survives_a_restart()
+    {
+        using var dir = new TempDirectory();
+        var key = Key();
+        var pending = Revision(key, 2, "chunked-once");
+        var rechunked = Revision(key, 2, "chunked-twice");
+        await using (var writer = await FileDocumentRegistry.OpenWriterAsync(dir.Path))
+        {
+            var prepared = await writer.RecordPreparedAsync(key, Entry(pending, 1), 0);
+            var result = await writer.RecordRechunkedAsync(key, Entry(rechunked, 2), prepared.Revision);
+            Assert.True(result.Succeeded, result.Conflict);
+        }
+
+        await using var reopened = await FileDocumentRegistry.OpenWriterAsync(dir.Path);
+        var record = (await reopened.GetAsync(key))!;
+        var old = record.Revisions.Single(r => r.Revision.Version == pending.Version);
+        Assert.Equal((PublicationState.Rejected, RejectionReasons.SupersededByRechunk), (old.State, old.RejectionReason));
+        Assert.Equal(2, record.Revisions.Single(r => r.Revision.Version == rechunked.Version).Chunks.Count);
+    }
 }

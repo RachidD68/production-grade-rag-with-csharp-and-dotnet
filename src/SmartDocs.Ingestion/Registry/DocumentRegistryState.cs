@@ -169,6 +169,54 @@ internal sealed class DocumentRegistryState
         };
     }
 
+    public static Func<DocumentRecord, DateTimeOffset, (DocumentRecord?, string?)> Rechunked(DocumentKey key, RevisionEntry prepared)
+    {
+        ArgumentNullException.ThrowIfNull(prepared);
+        var revision = prepared.Revision;
+        if (!string.Equals(revision.TenantId, key.TenantId, StringComparison.Ordinal)
+            || !string.Equals(revision.DocumentId, key.DocumentId, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                $"Revision of '{revision.TenantId}/{revision.DocumentId}' cannot be recorded under '{key.TenantId}/{key.DocumentId}'.",
+                nameof(prepared));
+        }
+
+        return (record, now) =>
+        {
+            if (!IsRechunkOf(record, revision))
+            {
+                return (null, "stale-sequence");
+            }
+            var publishedAgain = string.Equals(record.PublishedVersion, revision.Version, StringComparison.Ordinal);
+            List<RevisionEntry> revisions = [.. record.Revisions
+                .Where(r => publishedAgain || !SameVersion(r, revision))
+                .Select(r => IsPendingAt(r, revision.SourceSequence) && !SameVersion(r, revision)
+                    ? r with { State = PublicationState.Rejected, StateChangedUtc = now, RejectionReason = RejectionReasons.SupersededByRechunk }
+                    : r)];
+            if (!publishedAgain)
+            {
+                revisions.Add(prepared with { State = PublicationState.Prepared, StateChangedUtc = now });
+            }
+            return (record with { Revisions = revisions }, null);
+        };
+    }
+
+    /// <summary>
+    /// True when <paramref name="revision"/> is another version of the newest source event
+    /// whose revision is still pending (prepared or validated) and was never published.
+    /// </summary>
+    public static bool IsRechunkOf(DocumentRecord record, DocumentRevision revision) =>
+        revision.SourceSequence == record.LastSourceSequence
+        && record.Revisions.Any(r => IsPendingAt(r, revision.SourceSequence) && !SameVersion(r, revision))
+        && !record.Revisions.Any(r => r.Revision.SourceSequence == revision.SourceSequence
+            && r.State is PublicationState.Published or PublicationState.Superseded);
+
+    private static bool IsPendingAt(RevisionEntry entry, long sequence) =>
+        entry.Revision.SourceSequence == sequence && entry.State is PublicationState.Prepared or PublicationState.Validated;
+
+    private static bool SameVersion(RevisionEntry entry, DocumentRevision revision) =>
+        string.Equals(entry.Revision.Version, revision.Version, StringComparison.Ordinal);
+
     public static Func<DocumentRecord, DateTimeOffset, (DocumentRecord?, string?)> Acknowledged(long sourceSequence) =>
         (record, _) => sourceSequence <= record.LastSourceSequence
             ? (null, "stale-sequence")
