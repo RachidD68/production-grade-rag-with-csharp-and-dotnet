@@ -111,7 +111,25 @@ internal static class ReliableIngestionDemo
     private const string LeavePolicy = "Employees accrue twenty paid vacation days per year.\n\nUnused days roll over up to ten.";
     private const string Review = "Performance review for employee E123: exceeds expectations.";
 
-    public static async Task<IngestionReport> RunAsync(string workDirectory, CancellationToken cancellationToken = default)
+    /// <summary>The steps a test can fail the run at (see <c>RunAsync(string, Action{string}?, CancellationToken)</c>).</summary>
+    internal static class Checkpoints
+    {
+        /// <summary>The three documents are published in the first generation.</summary>
+        public const string DocumentsPublished = "documents-published";
+
+        /// <summary>The document registry writer has been reopened after the restart.</summary>
+        public const string WriterReopened = "writer-reopened";
+    }
+
+    public static Task<IngestionReport> RunAsync(string workDirectory, CancellationToken cancellationToken = default) =>
+        RunAsync(workDirectory, checkpoint: null, cancellationToken);
+
+    /// <summary>
+    /// The demo, with <paramref name="checkpoint"/> called at each <see cref="Checkpoints"/>
+    /// step: a test throws from it to check that a failed run releases every file it holds.
+    /// </summary>
+    internal static async Task<IngestionReport> RunAsync(
+        string workDirectory, Action<string>? checkpoint, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workDirectory);
         if (Directory.Exists(workDirectory) && Directory.EnumerateFileSystemEntries(workDirectory).Any())
@@ -127,158 +145,167 @@ internal static class ReliableIngestionDemo
         var provisioner = new InMemoryGenerationIndexProvisioner(name => new InMemoryVectorStore(name));
 
         var documentsDir = Path.Combine(workDirectory, "documents");
+        // The writer is reopened after the "restart" below, so it is disposed in a finally
+        // rather than by await using: a failure anywhere releases registry.lock.
         var documents = await FileDocumentRegistry.OpenWriterAsync(documentsDir, clock, cancellationToken).ConfigureAwait(false);
-        await using var generations = await FileIndexGenerationRegistry
-            .OpenWriterAsync(Path.Combine(workDirectory, "generations"), "smartdocs", clock, cancellationToken: cancellationToken).ConfigureAwait(false);
-        var pointer = new FileActiveGenerationPointer(Path.Combine(workDirectory, "pointer"));
-        await using var erasures = await FileErasureTombstoneLog
-            .OpenAsync(Path.Combine(workDirectory, "erasures"), cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        IndexGenerationLifecycle NewLifecycle(IDocumentRegistry registry) =>
-            new(generations, pointer, provisioner, erasures, registry, options: Lifecycle, time: clock);
-
-        // ---------------- Part 1: the document scope (Chapter 5) ----------------
-        lines.Add("== Part 1: one document, prepare -> validate -> publish -> collect ==");
-        var lifecycle = NewLifecycle(documents);
-        var g1 = await lifecycle.DiscoverAsync(FirstSpec, cancellationToken).ConfigureAwait(false);
-        (g1, var g1Store) = await lifecycle.BeginPreparingAsync(g1.Id, cancellationToken).ConfigureAwait(false);
-        lines.Add($"generation {g1.Id} is {g1.State}; its physical index is {g1.PhysicalIndexName}");
-        var g1Docs = new DocumentPublicationService(embeddings, g1Store, documents, g1.Id, Publication, time: clock);
-
-        var v1 = await IngestAsync(g1Docs, "handbook", 1, HandbookV1, lines, cancellationToken).ConfigureAwait(false);
-        await IngestAsync(g1Docs, "leave-policy", 1, LeavePolicy, lines, cancellationToken).ConfigureAwait(false);
-        await IngestAsync(g1Docs, "review-e123", 1, Review, lines, cancellationToken).ConfigureAwait(false);
-
-        var repeat = await g1Docs.PrepareAsync(Revision("handbook", 2, HandbookV1), Chunks("handbook", HandbookV1), cancellationToken).ConfigureAwait(false);
-        lines.Add($"handbook seq 2 (same bytes): prepare -> IsNoOp={repeat.IsNoOp} (fingerprint {repeat.Revision.Version} is already published; nothing embedded)");
-
-        var v2 = await IngestAsync(g1Docs, "handbook", 3, HandbookV2, lines, cancellationToken).ConfigureAwait(false);
-        var handbookKey = g1Docs.KeyOf(Tenant, "handbook");
-        var early = await g1Docs.CollectAsync(handbookKey, cancellationToken).ConfigureAwait(false);
-        lines.Add($"collect at once: {early.DeletedStorageKeys.Count} row(s) deleted (the grace period of {Publication.CollectGracePeriod.TotalMinutes:0} min protects in-flight requests)");
-        clock.Advance(TimeSpan.FromMinutes(6));
-        var late = await g1Docs.CollectAsync(handbookKey, cancellationToken).ConfigureAwait(false);
-        lines.Add($"collect 6 min later: {late.DeletedStorageKeys.Count} row(s) deleted: {string.Join(", ", late.DeletedStorageKeys)}");
-        var handbookRows = await RowsOfAsync(g1Store, "handbook", cancellationToken).ConfigureAwait(false);
-        lines.Add($"handbook rows left in {g1.Id}: {handbookRows}");
-
-        bool stale;
         try
         {
-            await g1Docs.PrepareAsync(Revision("handbook", 2, HandbookV1 + "\n\nLate edit."), Chunks("handbook", HandbookV1 + "\n\nLate edit."), cancellationToken)
-                .ConfigureAwait(false);
-            stale = false;
+            await using var generations = await FileIndexGenerationRegistry
+                .OpenWriterAsync(Path.Combine(workDirectory, "generations"), "smartdocs", clock, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var pointer = new FileActiveGenerationPointer(Path.Combine(workDirectory, "pointer"));
+            await using var erasures = await FileErasureTombstoneLog
+                .OpenAsync(Path.Combine(workDirectory, "erasures"), cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            IndexGenerationLifecycle NewLifecycle(IDocumentRegistry registry) =>
+                new(generations, pointer, provisioner, erasures, registry, options: Lifecycle, time: clock);
+
+            // ---------------- Part 1: the document scope (Chapter 5) ----------------
+            lines.Add("== Part 1: one document, prepare -> validate -> publish -> collect ==");
+            var lifecycle = NewLifecycle(documents);
+            var g1 = await lifecycle.DiscoverAsync(FirstSpec, cancellationToken).ConfigureAwait(false);
+            (g1, var g1Store) = await lifecycle.BeginPreparingAsync(g1.Id, cancellationToken).ConfigureAwait(false);
+            lines.Add($"generation {g1.Id} is {g1.State}; its physical index is {g1.PhysicalIndexName}");
+            var g1Docs = new DocumentPublicationService(embeddings, g1Store, documents, g1.Id, Publication, time: clock);
+
+            var v1 = await IngestAsync(g1Docs, "handbook", 1, HandbookV1, lines, cancellationToken).ConfigureAwait(false);
+            await IngestAsync(g1Docs, "leave-policy", 1, LeavePolicy, lines, cancellationToken).ConfigureAwait(false);
+            await IngestAsync(g1Docs, "review-e123", 1, Review, lines, cancellationToken).ConfigureAwait(false);
+            checkpoint?.Invoke(Checkpoints.DocumentsPublished);
+
+            var repeat = await g1Docs.PrepareAsync(Revision("handbook", 2, HandbookV1), Chunks("handbook", HandbookV1), cancellationToken).ConfigureAwait(false);
+            lines.Add($"handbook seq 2 (same bytes): prepare -> IsNoOp={repeat.IsNoOp} (fingerprint {repeat.Revision.Version} is already published; nothing embedded)");
+
+            var v2 = await IngestAsync(g1Docs, "handbook", 3, HandbookV2, lines, cancellationToken).ConfigureAwait(false);
+            var handbookKey = g1Docs.KeyOf(Tenant, "handbook");
+            var early = await g1Docs.CollectAsync(handbookKey, cancellationToken).ConfigureAwait(false);
+            lines.Add($"collect at once: {early.DeletedStorageKeys.Count} row(s) deleted (the grace period of {Publication.CollectGracePeriod.TotalMinutes:0} min protects in-flight requests)");
+            clock.Advance(TimeSpan.FromMinutes(6));
+            var late = await g1Docs.CollectAsync(handbookKey, cancellationToken).ConfigureAwait(false);
+            lines.Add($"collect 6 min later: {late.DeletedStorageKeys.Count} row(s) deleted: {string.Join(", ", late.DeletedStorageKeys)}");
+            var handbookRows = await RowsOfAsync(g1Store, "handbook", cancellationToken).ConfigureAwait(false);
+            lines.Add($"handbook rows left in {g1.Id}: {handbookRows}");
+
+            bool stale;
+            try
+            {
+                await g1Docs.PrepareAsync(Revision("handbook", 2, HandbookV1 + "\n\nLate edit."), Chunks("handbook", HandbookV1 + "\n\nLate edit."), cancellationToken)
+                    .ConfigureAwait(false);
+                stale = false;
+            }
+            catch (StaleRevisionException ex)
+            {
+                stale = true;
+                lines.Add($"a late event, seq 2 after seq 3: refused ({ex.Message})");
+            }
+
+            // Restart: the writer goes away and comes back; the registry is on disk.
+            bool secondWriterRefused;
+            try
+            {
+                await using var second = await FileDocumentRegistry.OpenWriterAsync(documentsDir, clock, cancellationToken).ConfigureAwait(false);
+                secondWriterRefused = false;
+            }
+            catch (IOException)
+            {
+                secondWriterRefused = true;
+                lines.Add("a second writer on the same folder: refused (one writer holds registry.lock)");
+            }
+            string? seenByReader;
+            await using (var reader = await FileDocumentRegistryReader.OpenAsync(documentsDir, TimeSpan.Zero, clock, cancellationToken).ConfigureAwait(false))
+            {
+                seenByReader = (await reader.GetAsync(handbookKey, cancellationToken).ConfigureAwait(false))?.PublishedVersion;
+                lines.Add($"a lock-free reader, while the writer holds the lock, reads handbook -> {seenByReader}");
+            }
+            await documents.DisposeAsync().ConfigureAwait(false);
+            documents = await FileDocumentRegistry.OpenWriterAsync(documentsDir, clock, cancellationToken).ConfigureAwait(false);
+            checkpoint?.Invoke(Checkpoints.WriterReopened);
+            var afterRestart = await documents.GetAsync(handbookKey, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The handbook record did not survive the restart.");
+            lines.Add($"after a restart: handbook published={afterRestart.PublishedVersion}, last sequence={afterRestart.LastSourceSequence}, "
+                + $"revisions=[{string.Join(", ", afterRestart.Revisions.Select(r => $"{r.Revision.Version}:{r.State}"))}]");
+            var firstState = afterRestart.Revisions.Single(r => r.Revision.Version == v1).State;
+
+            var documentFacts = new DocumentLifecycleFacts(
+                v1, v2, firstState, repeat.IsNoOp, stale, early.DeletedStorageKeys.Count, late.DeletedStorageKeys.Count, handbookRows,
+                afterRestart, seenByReader, secondWriterRefused);
+
+            // ---------------- Part 2: the generation scope (Chapter 25) ----------------
+            lines.Add(string.Empty);
+            lines.Add("== Part 2: whole generations, publish (CAS) -> rebuild -> erasure -> rollback -> collect ==");
+            lifecycle = NewLifecycle(documents);
+            g1 = await lifecycle.ValidateAsync(g1.Id, cancellationToken).ConfigureAwait(false);
+            lines.Add($"validate {g1.Id}: {g1.State} ({g1.Validation!.DocumentCount} documents, {g1.Validation.ChunkCount} chunks)");
+            g1 = await lifecycle.PublishAsync(g1.Id, expectedActive: null, cancellationToken).ConfigureAwait(false);
+            var activeG1 = await pointer.ReadAsync(cancellationToken).ConfigureAwait(false);
+            lines.Add($"publish {g1.Id} (expected pointer: unset): {g1.State}; pointer -> {activeG1?.GenerationId}");
+
+            var g2 = await lifecycle.DiscoverAsync(SecondSpec, cancellationToken).ConfigureAwait(false);
+            (g2, var g2Store) = await lifecycle.BeginPreparingAsync(g2.Id, cancellationToken).ConfigureAwait(false);
+            var g2Docs = new DocumentPublicationService(embeddings, g2Store, documents, g2.Id, Publication, time: clock);
+            foreach (var (id, text, seq) in new[] { ("handbook", HandbookV2, 3L), ("leave-policy", LeavePolicy, 1L), ("review-e123", Review, 1L) })
+            {
+                await IngestAsync(g2Docs, id, seq, text, lines: null, cancellationToken).ConfigureAwait(false);
+            }
+            g2 = await lifecycle.ValidateAsync(g2.Id, cancellationToken).ConfigureAwait(false);
+            lines.Add($"rebuild {g2.Id} ({SecondSpec.Reason}): prepare + validate -> {g2.State}");
+
+            bool stalePublish;
+            try
+            {
+                await lifecycle.PublishAsync(g2.Id, expectedActive: null, cancellationToken).ConfigureAwait(false);
+                stalePublish = false;
+            }
+            catch (PublishConflictException ex)
+            {
+                stalePublish = true;
+                lines.Add($"a publisher that still expects an unset pointer: refused ({ex.Message})");
+            }
+            var afterStale = (await pointer.ReadAsync(cancellationToken).ConfigureAwait(false))?.GenerationId;
+            lines.Add($"pointer after the refused publish -> {afterStale}");
+
+            g2 = await lifecycle.PublishAsync(g2.Id, activeG1, cancellationToken).ConfigureAwait(false);
+            var activeG2 = await pointer.ReadAsync(cancellationToken).ConfigureAwait(false);
+            g1 = await generations.GetAsync(g1.Id, cancellationToken).ConfigureAwait(false) ?? g1;
+            var firstStateAfterPublish = g1.State;
+            lines.Add($"publish {g2.Id} (expected pointer: {activeG1?.GenerationId}): pointer -> {activeG2?.GenerationId}; {g1.Id} is {g1.State}");
+
+            // GDPR erasure of review-e123, applied to the active generation only. The retired
+            // generation still holds the text; the tombstone log is what protects it.
+            var sequence = await erasures.AppendAsync(
+                new ErasureTombstone(0, "receipt-e123-001", Tenant, "review-e123", [], clock.GetUtcNow()), cancellationToken).ConfigureAwait(false);
+            await EraseFromAsync(g2Docs, documents, g2Store, "review-e123", cancellationToken).ConfigureAwait(false);
+            var activeRows = await RowsOfAsync(g2Store, "review-e123", cancellationToken).ConfigureAwait(false);
+            g1Store = provisioner.Open(g1);
+            var retiredRows = await RowsOfAsync(g1Store, "review-e123", cancellationToken).ConfigureAwait(false);
+            lines.Add($"erasure of review-e123 (tombstone #{sequence}): {activeRows} row(s) left in {g2.Id}, but {retiredRows} row(s) still in retired {g1.Id}");
+
+            g1 = await lifecycle.RollbackAsync(g1.Id, activeG2!.Value, cancellationToken).ConfigureAwait(false);
+            var activeAfterRollback = await pointer.ReadAsync(cancellationToken).ConfigureAwait(false);
+            var rowsAfterRollback = await RowsOfAsync(g1Store, "review-e123", cancellationToken).ConfigureAwait(false);
+            lines.Add($"rollback to {g1.Id}: erasures re-applied first (watermark {g1.ErasureWatermark}); pointer -> {activeAfterRollback?.GenerationId}; "
+                + $"review-e123 rows in {g1.Id}: {rowsAfterRollback}");
+
+            var collectActive = await RefusedAsync(() => lifecycle.CollectAsync(g1.Id, cancellationToken)).ConfigureAwait(false);
+            lines.Add($"collect {g1.Id}: {(collectActive is null ? "allowed" : "refused (" + collectActive + ")")}");
+            var collectEarly = await RefusedAsync(() => lifecycle.CollectAsync(g2.Id, cancellationToken)).ConfigureAwait(false);
+            lines.Add($"collect {g2.Id} at once: {(collectEarly is null ? "allowed" : "refused (" + collectEarly + ")")}");
+            clock.Advance(Lifecycle.RetentionPeriod + TimeSpan.FromHours(1));
+            g2 = await lifecycle.CollectAsync(g2.Id, cancellationToken).ConfigureAwait(false);
+            var dropped = await RefusedAsync(() => Task.FromResult(provisioner.Open(g2))).ConfigureAwait(false) is not null;
+            lines.Add($"collect {g2.Id} after {(Lifecycle.RetentionPeriod + TimeSpan.FromHours(1)).TotalHours:0} h: {g2.State}; physical index dropped: {dropped}");
+            lines.Add($"history of {g2.Id}: {string.Join(" -> ", g2.History.Take(1).Select(h => h.From).Concat(g2.History.Select(h => h.To)))}");
+
+            var generationFacts = new GenerationLifecycleFacts(
+                g1.Id, g2.Id, stalePublish, afterStale, activeG2?.GenerationId,
+                firstStateAfterPublish,
+                activeRows, retiredRows, rowsAfterRollback, activeAfterRollback?.GenerationId,
+                collectActive is not null, collectEarly is not null, g2.State, dropped);
+            return new IngestionReport(lines, documentFacts, generationFacts);
         }
-        catch (StaleRevisionException ex)
+        finally
         {
-            stale = true;
-            lines.Add($"a late event, seq 2 after seq 3: refused ({ex.Message})");
+            await documents.DisposeAsync().ConfigureAwait(false);
         }
-
-        // Restart: the writer goes away and comes back; the registry is on disk.
-        bool secondWriterRefused;
-        try
-        {
-            await using var second = await FileDocumentRegistry.OpenWriterAsync(documentsDir, clock, cancellationToken).ConfigureAwait(false);
-            secondWriterRefused = false;
-        }
-        catch (IOException)
-        {
-            secondWriterRefused = true;
-            lines.Add("a second writer on the same folder: refused (one writer holds registry.lock)");
-        }
-        string? seenByReader;
-        await using (var reader = await FileDocumentRegistryReader.OpenAsync(documentsDir, TimeSpan.Zero, clock, cancellationToken).ConfigureAwait(false))
-        {
-            seenByReader = (await reader.GetAsync(handbookKey, cancellationToken).ConfigureAwait(false))?.PublishedVersion;
-            lines.Add($"a lock-free reader, while the writer holds the lock, reads handbook -> {seenByReader}");
-        }
-        await documents.DisposeAsync().ConfigureAwait(false);
-        documents = await FileDocumentRegistry.OpenWriterAsync(documentsDir, clock, cancellationToken).ConfigureAwait(false);
-        var afterRestart = await documents.GetAsync(handbookKey, cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidOperationException("The handbook record did not survive the restart.");
-        lines.Add($"after a restart: handbook published={afterRestart.PublishedVersion}, last sequence={afterRestart.LastSourceSequence}, "
-            + $"revisions=[{string.Join(", ", afterRestart.Revisions.Select(r => $"{r.Revision.Version}:{r.State}"))}]");
-        var firstState = afterRestart.Revisions.Single(r => r.Revision.Version == v1).State;
-
-        var documentFacts = new DocumentLifecycleFacts(
-            v1, v2, firstState, repeat.IsNoOp, stale, early.DeletedStorageKeys.Count, late.DeletedStorageKeys.Count, handbookRows,
-            afterRestart, seenByReader, secondWriterRefused);
-
-        // ---------------- Part 2: the generation scope (Chapter 25) ----------------
-        lines.Add(string.Empty);
-        lines.Add("== Part 2: whole generations, publish (CAS) -> rebuild -> erasure -> rollback -> collect ==");
-        lifecycle = NewLifecycle(documents);
-        g1 = await lifecycle.ValidateAsync(g1.Id, cancellationToken).ConfigureAwait(false);
-        lines.Add($"validate {g1.Id}: {g1.State} ({g1.Validation!.DocumentCount} documents, {g1.Validation.ChunkCount} chunks)");
-        g1 = await lifecycle.PublishAsync(g1.Id, expectedActive: null, cancellationToken).ConfigureAwait(false);
-        var activeG1 = await pointer.ReadAsync(cancellationToken).ConfigureAwait(false);
-        lines.Add($"publish {g1.Id} (expected pointer: unset): {g1.State}; pointer -> {activeG1?.GenerationId}");
-
-        var g2 = await lifecycle.DiscoverAsync(SecondSpec, cancellationToken).ConfigureAwait(false);
-        (g2, var g2Store) = await lifecycle.BeginPreparingAsync(g2.Id, cancellationToken).ConfigureAwait(false);
-        var g2Docs = new DocumentPublicationService(embeddings, g2Store, documents, g2.Id, Publication, time: clock);
-        foreach (var (id, text, seq) in new[] { ("handbook", HandbookV2, 3L), ("leave-policy", LeavePolicy, 1L), ("review-e123", Review, 1L) })
-        {
-            await IngestAsync(g2Docs, id, seq, text, lines: null, cancellationToken).ConfigureAwait(false);
-        }
-        g2 = await lifecycle.ValidateAsync(g2.Id, cancellationToken).ConfigureAwait(false);
-        lines.Add($"rebuild {g2.Id} ({SecondSpec.Reason}): prepare + validate -> {g2.State}");
-
-        bool stalePublish;
-        try
-        {
-            await lifecycle.PublishAsync(g2.Id, expectedActive: null, cancellationToken).ConfigureAwait(false);
-            stalePublish = false;
-        }
-        catch (PublishConflictException ex)
-        {
-            stalePublish = true;
-            lines.Add($"a publisher that still expects an unset pointer: refused ({ex.Message})");
-        }
-        var afterStale = (await pointer.ReadAsync(cancellationToken).ConfigureAwait(false))?.GenerationId;
-        lines.Add($"pointer after the refused publish -> {afterStale}");
-
-        g2 = await lifecycle.PublishAsync(g2.Id, activeG1, cancellationToken).ConfigureAwait(false);
-        var activeG2 = await pointer.ReadAsync(cancellationToken).ConfigureAwait(false);
-        g1 = await generations.GetAsync(g1.Id, cancellationToken).ConfigureAwait(false) ?? g1;
-        var firstStateAfterPublish = g1.State;
-        lines.Add($"publish {g2.Id} (expected pointer: {activeG1?.GenerationId}): pointer -> {activeG2?.GenerationId}; {g1.Id} is {g1.State}");
-
-        // GDPR erasure of review-e123, applied to the active generation only. The retired
-        // generation still holds the text; the tombstone log is what protects it.
-        var sequence = await erasures.AppendAsync(
-            new ErasureTombstone(0, "receipt-e123-001", Tenant, "review-e123", [], clock.GetUtcNow()), cancellationToken).ConfigureAwait(false);
-        await EraseFromAsync(g2Docs, documents, g2Store, "review-e123", cancellationToken).ConfigureAwait(false);
-        var activeRows = await RowsOfAsync(g2Store, "review-e123", cancellationToken).ConfigureAwait(false);
-        g1Store = provisioner.Open(g1);
-        var retiredRows = await RowsOfAsync(g1Store, "review-e123", cancellationToken).ConfigureAwait(false);
-        lines.Add($"erasure of review-e123 (tombstone #{sequence}): {activeRows} row(s) left in {g2.Id}, but {retiredRows} row(s) still in retired {g1.Id}");
-
-        g1 = await lifecycle.RollbackAsync(g1.Id, activeG2!.Value, cancellationToken).ConfigureAwait(false);
-        var activeAfterRollback = await pointer.ReadAsync(cancellationToken).ConfigureAwait(false);
-        var rowsAfterRollback = await RowsOfAsync(g1Store, "review-e123", cancellationToken).ConfigureAwait(false);
-        lines.Add($"rollback to {g1.Id}: erasures re-applied first (watermark {g1.ErasureWatermark}); pointer -> {activeAfterRollback?.GenerationId}; "
-            + $"review-e123 rows in {g1.Id}: {rowsAfterRollback}");
-
-        var collectActive = await RefusedAsync(() => lifecycle.CollectAsync(g1.Id, cancellationToken)).ConfigureAwait(false);
-        lines.Add($"collect {g1.Id}: {(collectActive is null ? "allowed" : "refused (" + collectActive + ")")}");
-        var collectEarly = await RefusedAsync(() => lifecycle.CollectAsync(g2.Id, cancellationToken)).ConfigureAwait(false);
-        lines.Add($"collect {g2.Id} at once: {(collectEarly is null ? "allowed" : "refused (" + collectEarly + ")")}");
-        clock.Advance(Lifecycle.RetentionPeriod + TimeSpan.FromHours(1));
-        g2 = await lifecycle.CollectAsync(g2.Id, cancellationToken).ConfigureAwait(false);
-        var dropped = await RefusedAsync(() => Task.FromResult(provisioner.Open(g2))).ConfigureAwait(false) is not null;
-        lines.Add($"collect {g2.Id} after {(Lifecycle.RetentionPeriod + TimeSpan.FromHours(1)).TotalHours:0} h: {g2.State}; physical index dropped: {dropped}");
-        lines.Add($"history of {g2.Id}: {string.Join(" -> ", g2.History.Take(1).Select(h => h.From).Concat(g2.History.Select(h => h.To)))}");
-
-        await documents.DisposeAsync().ConfigureAwait(false);
-
-        var generationFacts = new GenerationLifecycleFacts(
-            g1.Id, g2.Id, stalePublish, afterStale, activeG2?.GenerationId,
-            firstStateAfterPublish,
-            activeRows, retiredRows, rowsAfterRollback, activeAfterRollback?.GenerationId,
-            collectActive is not null, collectEarly is not null, g2.State, dropped);
-        return new IngestionReport(lines, documentFacts, generationFacts);
     }
 
     private static async Task<string> IngestAsync(

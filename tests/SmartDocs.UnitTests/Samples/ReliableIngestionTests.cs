@@ -109,6 +109,59 @@ public sealed class ReliableIngestionTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() => ReliableIngestionDemo.RunAsync(_dir));
     }
 
+    [Theory]
+    [InlineData(ReliableIngestionDemo.Checkpoints.DocumentsPublished)]
+    [InlineData(ReliableIngestionDemo.Checkpoints.WriterReopened)]
+    public async Task A_failure_mid_run_releases_the_document_registry_lock(string failAt)
+    {
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => ReliableIngestionDemo.RunAsync(_dir, Fail(failAt)));
+        Assert.Equal("injected at " + failAt, ex.Message);
+
+        // A new writer on the same folder succeeds only if the failed run released registry.lock.
+        var reopen = await Record.ExceptionAsync(async () =>
+        {
+            await using var writer = await FileDocumentRegistry.OpenWriterAsync(Path.Combine(_dir, "documents"));
+        });
+        Assert.Null(reopen);
+    }
+
+    [Fact]
+    public async Task The_program_deletes_its_temporary_folder_when_the_run_fails()
+    {
+        var tempRoot = Path.Combine(_dir, "temp-root");
+        Directory.CreateDirectory(tempRoot);
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ReliableIngestionProgram.RunAsync(
+            [], output, error, tempRoot, Fail(ReliableIngestionDemo.Checkpoints.DocumentsPublished)));
+
+        Assert.Empty(Directory.EnumerateFileSystemEntries(tempRoot));
+    }
+
+    [Fact]
+    public async Task The_program_deletes_its_temporary_folder_after_a_successful_run()
+    {
+        var tempRoot = Path.Combine(_dir, "temp-root");
+        Directory.CreateDirectory(tempRoot);
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+
+        var exit = await ReliableIngestionProgram.RunAsync([], output, error, tempRoot);
+
+        Assert.Equal(0, exit);
+        Assert.Contains("== Part 2", output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(tempRoot));
+    }
+
+    private static Action<string> Fail(string failAt) => step =>
+    {
+        if (step == failAt)
+        {
+            throw new InvalidOperationException("injected at " + failAt);
+        }
+    };
+
     [Fact]
     public async Task The_narrative_prints_each_step()
     {

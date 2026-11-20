@@ -19,45 +19,4 @@
 
 using RagInDotNet.Samples.ReliableIngestion;
 
-const string Usage = "usage: ReliableIngestion [--dir <empty folder>]";
-
-string? dir = null;
-for (int i = 0; i < args.Length; i++)
-{
-    if (args[i] == "--dir" && i + 1 < args.Length)
-    {
-        dir = args[++i];
-    }
-    else
-    {
-        Console.Error.WriteLine(Usage);
-        return 2;
-    }
-}
-
-var keep = dir is not null;
-dir ??= Path.Combine(Path.GetTempPath(), "reliable-ingestion-" + Guid.NewGuid().ToString("N")[..8]);
-IngestionReport report;
-try
-{
-    report = await ReliableIngestionDemo.RunAsync(dir).ConfigureAwait(false);
-}
-catch (InvalidOperationException ex) when (keep)
-{
-    Console.Error.WriteLine($"Refused: {ex.Message}");
-    return 2;
-}
-
-foreach (var line in report.Lines)
-{
-    Console.WriteLine(line);
-}
-if (keep)
-{
-    Console.WriteLine($"State kept in {Path.GetFullPath(dir)}.");
-}
-else
-{
-    Directory.Delete(dir, recursive: true);
-}
-return 0;
+return await ReliableIngestionProgram.RunAsync(args, Console.Out, Console.Error, Path.GetTempPath()).ConfigureAwait(false);
