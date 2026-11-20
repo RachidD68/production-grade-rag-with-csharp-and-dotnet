@@ -37,8 +37,11 @@ public sealed record ToolPermission(string ToolName, ToolRisk Risk, IReadOnlySet
 /// </summary>
 /// <remarks>
 /// <para>
-/// Composition: <c>chatClientAgent.AsBuilder().UseToolApproval(policy.CreateApprovalOptions()).UseRetrievalToolGuard(audit, loggerFactory).Build()</c>,
+/// Composition: <c>chatClientAgent.AsBuilder().UseToolPermissions(policy).UseRetrievalToolGuard(audit, loggerFactory).Build()</c>,
 /// over an agent whose tools came from <see cref="Apply"/>.
+/// <see cref="ToolPermissionAgentBuilderExtensions.UseToolPermissions"/> is
+/// <see cref="DowngradeStandingApprovals"/> followed by
+/// <c>UseToolApproval(policy.CreateApprovalOptions())</c>.
 /// </para>
 /// <para>
 /// A tool that is not in the table is treated as <see cref="ToolRisk.Destructive"/>: an
@@ -48,8 +51,11 @@ public sealed record ToolPermission(string ToolName, ToolRisk Risk, IReadOnlySet
 /// Standing approvals. <see cref="ToolApprovalAgent"/> also honours a caller's "always
 /// approve" answer (<see cref="AlwaysApproveToolApprovalResponseContent"/>). Such a rule is
 /// kept in that session's state only, so it never applies to another user's session, but
-/// within the session it is evaluated before this policy's rules. Hosts must not offer
-/// "always approve" for a <see cref="ToolRisk.Destructive"/> tool.
+/// within the session it is evaluated before this policy's rules. So the policy never lets
+/// one reach <see cref="ToolApprovalAgent"/> for a <see cref="ToolRisk.Destructive"/> or
+/// unknown tool: <see cref="DowngradeStandingApprovals"/> replaces such an answer with its
+/// one-time <see cref="AlwaysApproveToolApprovalResponseContent.InnerResponse"/>, so that call
+/// runs once and the next one asks again. Hosts should still not offer "always approve" there.
 /// </para>
 /// </remarks>
 public sealed class ToolPermissionPolicy
@@ -98,6 +104,34 @@ public sealed class ToolPermissionPolicy
         AutoApprovalRules = [ruleContext => ValueTask.FromResult(IsAutoApproved(ruleContext))],
     };
 
+    /// <summary>
+    /// The messages with every "always approve" answer for a tool that is not
+    /// <see cref="ToolRisk.Write"/> (a <see cref="ToolRisk.Destructive"/>, unknown or read-only
+    /// tool) replaced by its one-time approval, so no standing rule is recorded for it. Messages
+    /// without such an answer are returned as they are; the input is never modified.
+    /// </summary>
+    public IEnumerable<ChatMessage> DowngradeStandingApprovals(IEnumerable<ChatMessage> messages)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        List<ChatMessage> result = [];
+        foreach (var message in messages)
+        {
+            if (!message.Contents.Any(MustDowngrade))
+            {
+                result.Add(message);
+                continue;
+            }
+            var copy = message.Clone();
+            copy.Contents = [.. message.Contents.Select(c => MustDowngrade(c) ? ((AlwaysApproveToolApprovalResponseContent)c).InnerResponse : c)];
+            result.Add(copy);
+        }
+        return result;
+    }
+
+    private bool MustDowngrade(AIContent content) =>
+        content is AlwaysApproveToolApprovalResponseContent always &&
+        (always.InnerResponse.ToolCall is not FunctionCallContent call || RiskOf(call.Name) != ToolRisk.Write);
+
     private bool IsAutoApproved(ToolAutoApprovalRuleContext ruleContext)
     {
         if (!_permissions.TryGetValue(ruleContext.FunctionCallContent.Name, out var permission) ||
@@ -108,5 +142,30 @@ public sealed class ToolPermissionPolicy
 
         var context = RetrievalContextRunOptions.TryGet(ruleContext.RunOptions);
         return context is not null && permission.AutoApproveForGroups.Overlaps(context.Groups);
+    }
+}
+
+/// <summary>Adds a <see cref="ToolPermissionPolicy"/> to an agent pipeline.</summary>
+public static class ToolPermissionAgentBuilderExtensions
+{
+    /// <summary>
+    /// Adds MAF tool approval under <paramref name="policy"/>: an outer stage that downgrades
+    /// "always approve" answers for destructive and unknown tools
+    /// (<see cref="ToolPermissionPolicy.DowngradeStandingApprovals"/>), then
+    /// <c>UseToolApproval(policy.CreateApprovalOptions())</c>.
+    /// </summary>
+    /// <param name="builder">The agent builder.</param>
+    /// <param name="policy">The tool permission table.</param>
+    public static AIAgentBuilder UseToolPermissions(this AIAgentBuilder builder, ToolPermissionPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(policy);
+        return builder
+            .Use(
+                (messages, session, options, agent, cancellationToken) =>
+                    agent.RunAsync(policy.DowngradeStandingApprovals(messages), session, options, cancellationToken),
+                (messages, session, options, agent, cancellationToken) =>
+                    agent.RunStreamingAsync(policy.DowngradeStandingApprovals(messages), session, options, cancellationToken))
+            .UseToolApproval(policy.CreateApprovalOptions());
     }
 }

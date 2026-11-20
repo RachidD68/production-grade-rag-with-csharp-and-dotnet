@@ -16,12 +16,14 @@ public sealed class ApprovalPermissionTests
     private const string DeleteTool = "delete_document";
     private const string TagTool = "tag_document";
     private const string ReadTool = "read_document";
+    private const string UnknownTool = "format_disk";
 
     private readonly Dictionary<string, int> _executions = new(StringComparer.Ordinal)
     {
         [DeleteTool] = 0,
         [TagTool] = 0,
         [ReadTool] = 0,
+        [UnknownTool] = 0,
     };
 
     private static readonly ToolPermissionPolicy Policy = new(
@@ -110,6 +112,29 @@ public sealed class ApprovalPermissionTests
         Assert.Equal(2, _executions[TagTool]);
     }
 
+    [Theory]
+    [InlineData(DeleteTool, false)]
+    [InlineData(DeleteTool, true)]
+    [InlineData(UnknownTool, false)]
+    [InlineData(UnknownTool, true)]
+    public async Task An_always_approve_answer_for_a_destructive_or_unknown_tool_approves_that_call_only(string tool, bool withArguments)
+    {
+        var (agent, _) = Build(tool);
+        var session = await agent.CreateSessionAsync();
+        var first = await agent.RunAsync("Do it to doc-1", session, Options("editors"));
+        var request = Assert.Single(Requests(first));
+
+        // The caller answers "always approve": the pending call runs once ...
+        var always = withArguments ? request.CreateAlwaysApproveToolWithArgumentsResponse() : request.CreateAlwaysApproveToolResponse();
+        await agent.RunAsync(new ChatMessage(ChatRole.User, [always]), session, Options("editors"));
+        Assert.Equal(1, _executions[tool]);
+
+        // ... but no standing rule is kept: the same call (same tool, same arguments) asks again.
+        var again = await agent.RunAsync("Do it to doc-1 again", session, Options("editors"));
+        Assert.Single(Requests(again));
+        Assert.Equal(1, _executions[tool]);
+    }
+
     [Fact]
     public async Task An_unanswered_approval_followed_by_a_new_message_is_rejected_not_executed()
     {
@@ -158,9 +183,10 @@ public sealed class ApprovalPermissionTests
             AIFunctionFactory.Create((string documentId) => { _executions[DeleteTool]++; return "deleted " + documentId; }, name: DeleteTool),
             AIFunctionFactory.Create((string documentId) => { _executions[TagTool]++; return "tagged " + documentId; }, name: TagTool),
             AIFunctionFactory.Create((string documentId) => { _executions[ReadTool]++; return "read " + documentId; }, name: ReadTool),
+            AIFunctionFactory.Create((string documentId) => { _executions[UnknownTool]++; return "formatted " + documentId; }, name: UnknownTool),
         ];
         var inner = new ChatClientAgent(chat, instructions: "You manage documents.", tools: [.. Policy.Apply(tools)]);
-        var agent = inner.AsBuilder().UseToolApproval(Policy.CreateApprovalOptions()).UseRetrievalToolGuard().Build();
+        var agent = inner.AsBuilder().UseToolPermissions(Policy).UseRetrievalToolGuard().Build();
         return (agent, chat);
     }
 
