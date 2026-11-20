@@ -21,8 +21,8 @@ namespace SmartDocs.UnitTests.Samples;
 /// </para>
 /// <para>
 /// Not in the sweep, because they need a live service to do anything:
-/// <c>EmbeddingBenchmarks</c> (Ollama embedding models; it stops with an
-/// <see cref="HttpRequestException"/> without one) and <c>FailureLabs.VersionPair</c>
+/// <c>EmbeddingBenchmarks</c> (Ollama embedding models; without them it refuses
+/// and exits 2) and <c>FailureLabs.VersionPair</c>
 /// (outside the solution; <c>VersionPairLabTests</c> runs it under <c>RUN_BUILD_LABS=1</c>).
 /// Samples whose live legs are optional (VectorDbComparison, RerankingEval, SafetyEval,
 /// SecureAzureRag, ChunkingPlayground, HelloWorldRag, SkToMafMigration) run their
@@ -306,6 +306,9 @@ public sealed partial class SampleRunSmokeTests
                 ["Logging__LogLevel__Microsoft.Hosting.Lifetime"] = "Information",
             });
             process.StandardInput.Close();
+            // Drain stderr from the start: a host that writes more than a pipe buffer to it
+            // before "Now listening" would otherwise block while stdout is being read.
+            var error = process.StandardError.ReadToEndAsync(CancellationToken.None);
             var seen = new StringBuilder();
             using var timeout = new CancellationTokenSource(RunTimeout);
             try
@@ -315,9 +318,8 @@ public sealed partial class SampleRunSmokeTests
                     seen.AppendLine(line);
                     if (ListeningOn().Match(line) is { Success: true } match)
                     {
-                        // Keep draining the output so the host never blocks on a full pipe.
+                        // Keep draining stdout too, so the host never blocks on a full pipe.
                         _ = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-                        _ = process.StandardError.ReadToEndAsync(CancellationToken.None);
                         return new WebHost(process, new Uri(match.Groups["url"].Value));
                     }
                 }
@@ -326,10 +328,18 @@ public sealed partial class SampleRunSmokeTests
             {
                 // Reported below.
             }
-            var error = process.HasExited ? await process.StandardError.ReadToEndAsync(CancellationToken.None) : string.Empty;
             Stop(process);
+            string stderr;
+            try
+            {
+                stderr = await error.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
+            }
+            catch (TimeoutException)
+            {
+                stderr = "(stderr still open after the host was stopped)";
+            }
             process.Dispose();
-            throw new InvalidOperationException($"{sample} did not report a listening address.\n{seen}\n{error}");
+            throw new InvalidOperationException($"{sample} did not report a listening address.\n{seen}\n{stderr}");
         }
 
         public ValueTask DisposeAsync()
