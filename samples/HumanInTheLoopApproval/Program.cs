@@ -9,7 +9,8 @@
 // Composition (DocOps.cs):
 //   new ChatClientAgent(model, tools: policy.Apply(tools))      // Write/Destructive → ApprovalRequiredAIFunction
 //       .AsBuilder()
-//       .UseToolApproval(policy.CreateApprovalOptions())         // MAF ToolApprovalAgent + the policy's rule
+//       .UseToolPermissions(policy)                             // MAF ToolApprovalAgent + the policy's rule,
+//                                                               // and no standing "always approve" on a Destructive tool
 //       .UseRetrievalToolGuard()
 //       .Build();
 //

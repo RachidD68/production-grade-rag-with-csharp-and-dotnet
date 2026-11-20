@@ -53,7 +53,10 @@ internal sealed class DocOps
         ];
 
         // Policy.Apply wraps the Write and Destructive tools in ApprovalRequiredAIFunction;
-        // UseToolApproval lets the policy approve a call on the caller's behalf.
+        // UseToolPermissions adds MAF tool approval under the policy's auto-approval rule,
+        // and downgrades an "always approve" answer to a one-time approval unless it answers
+        // a request this session issued for a Write tool, so a Destructive tool never gets a
+        // standing rule.
         var inner = new ChatClientAgent(
             model,
             name: "DocOpsAgent",
@@ -61,7 +64,7 @@ internal sealed class DocOps
             tools: [.. Policy.Apply(tools)]);
         Agent = inner
             .AsBuilder()
-            .UseToolApproval(Policy.CreateApprovalOptions())
+            .UseToolPermissions(Policy)
             .UseRetrievalToolGuard()
             .Build();
     }
@@ -74,7 +77,7 @@ internal sealed class DocOps
         new ToolPermission(DeleteTool, ToolRisk.Destructive, ImmutableHashSet.Create(StringComparer.Ordinal, EditorsGroup)),
     ]);
 
-    /// <summary>The composed agent: tool approval over the chat agent, with the retrieval tool guard.</summary>
+    /// <summary>The composed agent: tool permissions over the chat agent, with the retrieval tool guard.</summary>
     public AIAgent Agent { get; }
 
     /// <summary>How many times each tool actually ran.</summary>
