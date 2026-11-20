@@ -67,11 +67,14 @@ if (mode == ContextualizerMode.Configured)
 {
     var endpoint = new Uri(Environment.GetEnvironmentVariable("OLLAMA_ENDPOINT") ?? "http://localhost:11434");
     var model = Environment.GetEnvironmentVariable("OLLAMA_CHAT_MODEL") ?? "llama3.2";
-    if (!await IsReachableAsync(endpoint).ConfigureAwait(false))
+    // The probe checks the server AND the model, so a missing model is a clean exit 2, not a failure mid-run.
+    using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+    var probe = await OllamaProbe.CheckAsync(http, endpoint, model).ConfigureAwait(false);
+    if (probe.Refusal is not null)
     {
-        Console.Error.WriteLine($"Refused: --contextualizer configured needs a chat model, and Ollama is not reachable at {endpoint}.");
+        Console.Error.WriteLine($"Refused: {probe.Refusal}");
         Console.Error.WriteLine("Run without --contextualizer for the offline ladder.");
-        return 2;
+        return probe.ExitCode;
     }
     chat = new OllamaApiClient(endpoint, model);
     chatLabel = $"Ollama {model}";
@@ -87,21 +90,3 @@ if (outDir is not null)
 }
 (chat as IDisposable)?.Dispose();
 return 0;
-
-static async Task<bool> IsReachableAsync(Uri endpoint)
-{
-    using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
-    try
-    {
-        using var response = await http.GetAsync(endpoint).ConfigureAwait(false);
-        return response.IsSuccessStatusCode;
-    }
-    catch (HttpRequestException)
-    {
-        return false;
-    }
-    catch (TaskCanceledException)
-    {
-        return false;
-    }
-}

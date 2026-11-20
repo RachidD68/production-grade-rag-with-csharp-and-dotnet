@@ -45,7 +45,9 @@ match the qrel, so the gold set stays valid whatever the chunker.
 | 4 | `OnnxCrossEncoderReranker` over `LexicalCrossEncoderModel`, **a lexical stand-in for a cross-encoder** | `LlmRerank` over the configured `IChatClient` |
 
 `configured` reaches Ollama (`OLLAMA_ENDPOINT`, default `http://localhost:11434`;
-`OLLAMA_CHAT_MODEL`, default `llama3.2`) and refuses to run when it is not reachable.
+`OLLAMA_CHAT_MODEL`, default `llama3.2`). Before the run it asks the server for its
+installed models (`GET /api/tags`) and exits with code 2 when the server is not
+reachable or the chat model is not installed (a name without a tag means `:latest`).
 Embeddings stay on the hashing embedder in both modes, so only the contextualizer
 and the reranker change.
 
