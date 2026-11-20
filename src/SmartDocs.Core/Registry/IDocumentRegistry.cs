@@ -67,11 +67,24 @@ public interface IDocumentRegistry : IDocumentRegistryReader
     /// <see cref="DocumentRecord.LastSourceSequence"/>, such a pending revision exists, and no revision
     /// at that sequence was published.
     /// </summary>
+    /// <remarks>
+    /// Added in the second edition with a default body, so a registry written against the
+    /// first-edition interface still compiles. The default throws
+    /// <see cref="NotSupportedException"/>: such a registry cannot take a redelivered event that
+    /// re-chunks to another version, and <c>DocumentPublicationService</c> surfaces that as the
+    /// exception instead of silently recording a second pending revision. Override it, in one
+    /// atomic compare-and-swap like the other writes, to support re-chunked redeliveries;
+    /// <see cref="InMemoryDocumentRegistry"/> and the file registry both do.
+    /// </remarks>
+    /// <exception cref="NotSupportedException">The registry does not override this member.</exception>
     Task<RegistryWriteResult> RecordRechunkedAsync(
         DocumentKey key,
         RevisionEntry prepared,
         long expectedRevision,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(
+            $"{GetType().Name} does not implement {nameof(IDocumentRegistry)}.{nameof(RecordRechunkedAsync)}, so it cannot "
+            + "record a redelivered event that was re-chunked to another version. Override the member to support re-chunked redeliveries.");
 
     /// <summary>Record that a sequence was seen without a new revision (unchanged fingerprint, a no-op).</summary>
     Task<RegistryWriteResult> AcknowledgeSequenceAsync(

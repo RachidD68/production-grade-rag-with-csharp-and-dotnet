@@ -289,3 +289,62 @@ public sealed class FileDocumentRegistryConformanceTests : DocumentRegistryConfo
     }
 }
 
+/// <summary>
+/// A third-party registry written before <see cref="IDocumentRegistry.RecordRechunkedAsync"/>
+/// existed still compiles, and calling the new member fails with a clear message.
+/// </summary>
+public sealed class DocumentRegistryDefaultMemberTests
+{
+    [Fact]
+    public async Task A_registry_that_does_not_override_RecordRechunkedAsync_throws_NotSupportedException()
+    {
+        IDocumentRegistry registry = new MinimalRegistry();
+
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(() =>
+            registry.RecordRechunkedAsync(Key(), Entry(Revision(Key(), 1, "v1"), 1), 0));
+
+        Assert.Contains(nameof(MinimalRegistry), ex.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(IDocumentRegistry.RecordRechunkedAsync), ex.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class MinimalRegistry : IDocumentRegistry
+    {
+        public RegistryDurability Durability => RegistryDurability.Volatile;
+
+        public Task<DocumentRecord?> GetAsync(DocumentKey key, CancellationToken cancellationToken = default) =>
+            Task.FromResult<DocumentRecord?>(null);
+
+        public Task<IReadOnlyDictionary<DocumentKey, string?>> GetPublishedVersionsAsync(
+            IReadOnlyCollection<DocumentKey> keys, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+
+        public Task<IReadOnlyDictionary<StorageKey, string?>> GetOwnersAsync(
+            string indexGeneration, IReadOnlyCollection<StorageKey> keys, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+
+        public IAsyncEnumerable<DocumentRecord> ListAsync(
+            string indexGeneration, string? tenantId = null, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+
+        public Task<RegistryWriteResult> RecordPreparedAsync(
+            DocumentKey key, RevisionEntry prepared, long expectedRevision, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+
+        public Task<RegistryWriteResult> AcknowledgeSequenceAsync(
+            DocumentKey key, long sourceSequence, long expectedRevision, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+
+        public Task<RegistryWriteResult> SetStateAsync(
+            DocumentKey key, string version, PublicationState state, long expectedRevision,
+            string? reason = null, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+
+        public Task<RegistryWriteResult> PublishAsync(
+            DocumentKey key, string version, long expectedRevision, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+
+        public Task<RegistryWriteResult> TombstoneAsync(
+            DocumentKey key, long expectedRevision, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+    }
+}
