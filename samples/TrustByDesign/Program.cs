@@ -30,13 +30,10 @@
 // Run:
 //   dotnet run --project samples/TrustByDesign
 
-// The agent-session store and its keys are [Experimental("MAAI001")] in the agent framework;
-// this sample erases a subject's sessions through them.
-#pragma warning disable MAAI001
-
 using System.Collections.Immutable;
 using System.Text;
 using Microsoft.Agents.AI;
+using RagInDotNet.Samples.TrustByDesign;
 using SmartDocs.Agents.Sessions;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Authorization;
@@ -241,6 +238,9 @@ RetrievalContext ContextFor(string subjectId, params string[] groups)
 }
 
 var agent = new ChatClientAgent(new OfflineExtractiveChatClient(), instructions: "Answer from the HR policies.");
+// The partitioned session store and its keys are [Experimental("MAAI001")] in the agent
+// framework; the suppression covers only the lines that create and fill the store.
+#pragma warning disable MAAI001
 var sessions = new InMemoryPartitionedAgentSessionStore();
 var aliceContext = ContextFor("usr-alice", AliceGroup);
 foreach (var sessionId in new[] { "s-1", "s-2" })
@@ -248,6 +248,7 @@ foreach (var sessionId in new[] { "s-1", "s-2" })
     await sessions.SaveSessionAsync(agent, SmartDocsSessionKeys.For(aliceContext, sessionId), await agent.CreateSessionAsync());
 }
 await sessions.SaveSessionAsync(agent, SmartDocsSessionKeys.For(ContextFor("user-42"), "s-1"), await agent.CreateSessionAsync());
+#pragma warning restore MAAI001
 Console.WriteLine($"Agent sessions: alice {sessions.CountFor(Tenant, "usr-alice")}, user-42 {sessions.CountFor(Tenant, "user-42")}.");
 Console.WriteLine();
 
@@ -405,7 +406,7 @@ var panel = new ExplanationPanel(new FixedRiskClassifier(RiskClassification.High
 
 // Alice reopens the explanation of q-1003 from her history: the cited row is erased.
 var (aliceAsked, aliceExplanation) = answers["q-1003"];
-var aliceRows = await CurrentRowsAsync(aliceExplanation.Citations);
+var aliceRows = await CitedRows.CurrentAsync(lookup, aliceExplanation.Citations);
 var aliceView = await panel.RenderReplayAsync(aliceAsked, aliceExplanation, aliceRows);
 Console.WriteLine($"  q-1003 panel: withheld={aliceView.AnswerWithheld} ({aliceView.WithheldCount} citation), answer: {aliceView.Answer}");
 Console.WriteLine($"    citation [Source 1] status {aliceView.CitedChunks[0].Status}, pin kept: {aliceView.Evidence[0].StorageKey}");
@@ -474,27 +475,15 @@ Console.WriteLine();
 Console.WriteLine("Done.");
 return;
 
-// The cited rows as the chunk lookup holds them now: an erased row is simply absent.
-async Task<IReadOnlyList<RetrievalResult>> CurrentRowsAsync(IReadOnlyList<Citation> citations)
-{
-    var rows = new List<RetrievalResult>();
-    foreach (var citation in citations)
-    {
-        if (await lookup.GetByIdAsync(citation.ChunkId) is { } chunk)
-        {
-            rows.Add(new RetrievalResult(chunk, 1.0));
-        }
-    }
-    return rows;
-}
-
 // --- Agent-session erasure adapter (sample only) ---
 
 // IErasureStore over the partitioned agent-session store. It lives in the sample, not in
 // SmartDocs.Operations: Operations does not reference the agent layer, and the API host
 // runs no agents. One subject belongs to one tenant here; the session key's subject
 // partition is the OIDC sub, which for a user's own sessions is the data subject.
+#pragma warning disable MAAI001 // the store type is experimental (see above)
 sealed class AgentSessionErasureStore(InMemoryPartitionedAgentSessionStore sessions, string tenantId, string name = "agent-sessions") : IErasureStore
+#pragma warning restore MAAI001
 {
     public string Name { get; } = name;
 

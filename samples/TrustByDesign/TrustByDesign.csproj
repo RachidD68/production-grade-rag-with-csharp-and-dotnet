@@ -22,4 +22,8 @@
     <ProjectReference Include="..\..\src\SmartDocs.Agents\SmartDocs.Agents.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="SmartDocs.UnitTests" />
+  </ItemGroup>
+
 </Project>
