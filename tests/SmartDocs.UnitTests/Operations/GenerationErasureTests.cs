@@ -285,6 +285,28 @@ public sealed class GenerationErasureTests
         Assert.Equal([Kept, Kept, Kept], await GenerationFixtures.TextsAsync(index));
     }
 
+    [Fact]
+    public async Task A_failed_generation_without_an_index_is_skipped_and_reported()
+    {
+        var harness = new LifecycleHarness();
+        var g1 = await harness.PublishedAsync(Kept, Erased);
+        var failed = await GenerationFixtures.DriveAsync(
+            harness.Registry, await harness.Lifecycle.DiscoverAsync(GenerationFixtures.Spec), IndexGenerationState.Failed);
+        var store = Store(harness, Inventory());
+
+        var counts = await store.EraseForReceiptAsync(Subject, "req-7");
+
+        Assert.Equal(0, await store.CountRemainingAsync(Subject));
+        Assert.Equal([Kept], await harness.TextsAsync(g1));
+        Assert.Equal(new GenerationErasureCount(g1.Id, IndexGenerationState.Published, 1), counts.Single(c => c.GenerationId == g1.Id));
+        var skipped = counts.Single(c => c.GenerationId == failed.Id);
+        Assert.Equal(IndexGenerationState.Failed, skipped.State);
+        Assert.Equal(0, skipped.RowsErased);
+        Assert.True(skipped.IndexAbsent);
+        Assert.Contains("\"indexAbsent\":true", System.Text.Json.JsonSerializer.Serialize(skipped), StringComparison.Ordinal);
+        Assert.DoesNotContain("indexAbsent", System.Text.Json.JsonSerializer.Serialize(counts.Single(c => c.GenerationId == g1.Id)), StringComparison.Ordinal);
+    }
+
     private static async Task<List<T>> ToListAsync<T>(IAsyncEnumerable<T> source)
     {
         List<T> items = [];

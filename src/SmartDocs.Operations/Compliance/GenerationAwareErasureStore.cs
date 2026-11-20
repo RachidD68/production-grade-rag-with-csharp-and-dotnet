@@ -14,7 +14,17 @@ namespace SmartDocs.Operations.Compliance;
 public sealed record GenerationErasureCount(
     [property: JsonPropertyName("generationId")] string GenerationId,
     [property: JsonPropertyName("state"), JsonConverter(typeof(JsonStringEnumConverter<IndexGenerationState>))] IndexGenerationState State,
-    [property: JsonPropertyName("rowsErased")] int RowsErased);
+    [property: JsonPropertyName("rowsErased")] int RowsErased)
+{
+    /// <summary>
+    /// <see langword="true"/> when the generation is <see cref="IndexGenerationState.Failed"/>
+    /// and its physical index does not exist, so there were no rows to erase; the line
+    /// records that the generation was seen and skipped. Absent from the receipt JSON
+    /// when <see langword="false"/>, so receipts of other generations are unchanged.
+    /// </summary>
+    [JsonPropertyName("indexAbsent"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IndexAbsent { get; init; }
+}
 
 /// <summary>
 /// Reference: an <see cref="IErasureStore"/> that needs the erasure request id (it writes
@@ -74,7 +84,11 @@ public interface IReceiptAwareErasureStore : IErasureStore
 /// tombstoned. A chunk in <see cref="SubjectDataFootprint.Chunks"/> that belongs to someone
 /// else's document is erased alone, and its tombstone lists the chunk ids; that document
 /// stays published. Discovered generations hold no index yet and are skipped: they replay
-/// the whole log when they publish.
+/// the whole log when they publish. A Failed generation whose physical index does not
+/// exist (its preparation failed before the index was created, or it was dropped) holds
+/// no rows either: it is skipped, its registry records are still tombstoned, and its line
+/// on the receipt carries <see cref="GenerationErasureCount.IndexAbsent"/>. Any other
+/// generation whose index cannot be opened fails the erasure.
 /// </para>
 /// <para>
 /// Verification (<see cref="CountRemainingAsync"/>) is at the query level, as for
@@ -182,13 +196,13 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         var counts = new List<GenerationErasureCount>();
         foreach (var generation in await ErasableGenerationsAsync(cancellationToken).ConfigureAwait(false))
         {
-            var store = _provisioner.Open(generation);
-            var erased = await EraseRowsAsync(generation, store, target, cancellationToken).ConfigureAwait(false);
+            var store = OpenOrSkip(generation);
+            var erased = store is null ? 0 : await EraseRowsAsync(generation, store, target, cancellationToken).ConfigureAwait(false);
             foreach (var documentId in target.WholeDocuments)
             {
                 await MarkErasedAsync(new DocumentKey(generation.Id, target.TenantId, documentId), cancellationToken).ConfigureAwait(false);
             }
-            counts.Add(new GenerationErasureCount(generation.Id, generation.State, erased));
+            counts.Add(new GenerationErasureCount(generation.Id, generation.State, erased) { IndexAbsent = store is null });
         }
         return counts;
     }
@@ -204,8 +218,10 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         var remaining = 0;
         foreach (var generation in await ErasableGenerationsAsync(cancellationToken).ConfigureAwait(false))
         {
-            var store = _provisioner.Open(generation);
-            remaining += (await ProbeAsync(store, target, cancellationToken).ConfigureAwait(false)).Keys.Count;
+            if (OpenOrSkip(generation) is { } store)
+            {
+                remaining += (await ProbeAsync(store, target, cancellationToken).ConfigureAwait(false)).Keys.Count;
+            }
             foreach (var documentId in target.WholeDocuments)
             {
                 var record = await _documents.GetAsync(new DocumentKey(generation.Id, target.TenantId, documentId), cancellationToken).ConfigureAwait(false);
@@ -255,6 +271,21 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
             }
         }
         return list;
+    }
+
+    // The generation's index, or null for a Failed generation whose index was never
+    // created (or already dropped): it holds no rows, so there is nothing to erase or count.
+    // Any other generation without an index is an error the erasure must not hide.
+    private IVectorStore? OpenOrSkip(IndexGeneration generation)
+    {
+        try
+        {
+            return _provisioner.Open(generation);
+        }
+        catch (InvalidOperationException) when (generation.State == IndexGenerationState.Failed)
+        {
+            return null;
+        }
     }
 
     private async Task AppendTombstonesAsync(ErasureTarget target, string receiptId, CancellationToken cancellationToken)
