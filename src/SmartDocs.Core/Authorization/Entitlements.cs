@@ -22,7 +22,7 @@ public sealed record Entitlements(SecurityContext Security, IReadOnlySet<string>
 
     /// <summary>
     /// <c>"acl:"</c> plus the first 16 hex characters of
-    /// <c>KeyDigest.Of(clearance, office, silo, sorted groups, disabled)</c>. A digest,
+    /// <c>KeyDigest.Of(clearance, office, silo, disabled, sorted groups)</c>. A digest,
     /// not a counter: two subjects with identical entitlements share it (and so share
     /// cache partitions), and a grant that is revoked and restored returns to the
     /// earlier version. Computed on every access.

@@ -83,8 +83,9 @@ public sealed record RetrievalContext
     public bool Permits(DocumentMetadata metadata) => ToFilter().Matches(metadata);
 
     /// <summary>
-    /// The cache partition: <c>KeyDigest.Of(tenant, clearance, office, silo, sorted groups,
-    /// AclPolicyVersion, IndexGeneration)</c>, computed on every access.
+    /// The cache partition: <c>KeyDigest.Of(tenant, clearance, office, silo,
+    /// AclPolicyVersion, IndexGeneration, sorted groups)</c>, computed on every access.
+    /// The groups come last, prefixed with their count, so the encoding stays injective.
     /// <see cref="RequestId"/>, <see cref="SubjectId"/> and <see cref="PhysicalIndexName"/>
     /// are excluded, so two users with identical entitlements share entries.
     /// </summary>
