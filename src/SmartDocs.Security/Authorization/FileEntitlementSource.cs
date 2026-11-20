@@ -17,8 +17,9 @@ namespace SmartDocs.Security.Authorization;
 ///                           "groups": ["hr"], "disabled": false } } }
 /// </code>
 /// <para>
-/// A file that cannot be parsed (a write caught half way) keeps the last good snapshot
-/// until the next reload; a deleted file denies everyone. The revocation SLA of a
+/// A file that cannot be parsed (a write caught half way) or that has the wrong shape (a
+/// tenant that is not an object, a non-string group) keeps the last good snapshot until the
+/// next reload; a deleted file denies everyone. The revocation SLA of a
 /// composition on this source is the reload interval plus the guard's entitlement TTL.
 /// </para>
 /// </remarks>
@@ -65,7 +66,8 @@ public sealed class FileEntitlementSource : IEntitlementSource, IDisposable
     /// <param name="path">The <c>entitlements.json</c> path.</param>
     /// <param name="time">Clock for the reload interval; the system clock by default.</param>
     /// <exception cref="FileNotFoundException">The file does not exist.</exception>
-    /// <exception cref="JsonException">The file is not a valid entitlement file.</exception>
+    /// <exception cref="JsonException">The file is not valid JSON, or its root is not an object.</exception>
+    /// <exception cref="InvalidOperationException">A tenant or subject entry has the wrong shape.</exception>
     public static FileEntitlementSource Open(string path, TimeProvider? time = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -113,9 +115,11 @@ public sealed class FileEntitlementSource : IEntitlementSource, IDisposable
                     : ImmutableDictionary<(string, string), Entitlements>.Empty;
                 Volatile.Write(ref _snapshot, next);
             }
-            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException)
             {
-                // A torn or locked write: keep the last good snapshot and retry at the next interval.
+                // A torn or locked write, or valid JSON of the wrong shape (a tenant that is not
+                // an object, a non-string group): keep the last good snapshot and retry at the
+                // next interval.
             }
         }
     }

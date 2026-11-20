@@ -107,6 +107,34 @@ public sealed class EntitlementSourceTests
         }
     }
 
+    [Theory]
+    [InlineData("""{ "tenant-a": ["alice"] }""")]
+    [InlineData("""{ "tenant-a": { "alice": "Internal" } }""")]
+    [InlineData("""{ "tenant-a": { "alice": { "clearance": "Internal", "groups": [42] } } }""")]
+    public async Task File_source_keeps_the_last_good_snapshot_on_structurally_wrong_json(string wrong)
+    {
+        var time = new MutableTimeProvider(DateTimeOffset.UnixEpoch);
+        var dir = Directory.CreateTempSubdirectory("smartdocs-entitlements-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "entitlements.json");
+            await File.WriteAllTextAsync(path, EntitlementFile("finance"));
+            using var source = FileEntitlementSource.Open(path, time);
+            var before = await source.GetAsync("tenant-a", "alice");
+
+            await File.WriteAllTextAsync(path, wrong);
+            time.Advance(FileEntitlementSource.DefaultReloadInterval);
+            var after = await source.GetAsync("tenant-a", "alice");
+
+            Assert.Equal(before!.PolicyVersion, after!.PolicyVersion);
+            Assert.Equal(["finance"], after.Groups);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task File_source_denies_everyone_when_the_file_is_deleted()
     {
