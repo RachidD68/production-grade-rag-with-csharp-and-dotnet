@@ -85,6 +85,7 @@ The names are what `/health/composition` and the startup exception print:
 | `ownership-index` | The disclosure guard can check every row's owner in the document registry. |
 | `vector-store` (service) | The registered reader `IVectorStore` is still the `AuthorizedVectorStore` over the pinned generation. |
 | `retriever` (service, one per retriever) | Every `IRetriever` was built over the authorized store or wrapped in an `AuthorizingRetriever`. |
+| `reranker` (service, one per `RerankingMiddleware` in a chain) | A hosted reranker (`cohere`, `llm`: an `IExternalReranker`) sits behind an `AuthorizingReranker`, so its candidates cross the `ExternalReranker` boundary first. `AddSmartDocsReranking` itself refuses a hosted reranker when no `IDisclosureGuard` is registered. |
 
 The service check walks each registration's decorator chain. The decorators
 the composition builds (`RerankingMiddleware`, `RetrievalCache`, both

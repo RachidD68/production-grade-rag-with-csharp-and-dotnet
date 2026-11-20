@@ -2,9 +2,11 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Configuration;
 using SmartDocs.Core.Documents;
 using SmartDocs.Reranking;
+using SmartDocs.Reranking.Authorization;
 using SmartDocs.Reranking.DependencyInjection;
 
 namespace SmartDocs.UnitTests.Reranking;
@@ -36,6 +38,38 @@ public sealed class RerankingRegistrationTests
     }
 
     [Fact]
+    public async Task An_external_reranker_without_a_disclosure_guard_is_refused()
+    {
+        var services = new ServiceCollection();
+        services.AddOptions<SmartDocsOptions>();
+        services.AddSingleton<IRetriever>(new ConstantRetriever(10));
+        services.AddSmartDocsReranking();
+        services.AddSingleton<IReranker>(new HostedReranker());
+        await using var sp = services.BuildServiceProvider();
+
+        var ex = Assert.Throws<InvalidOperationException>(() => sp.GetRequiredService<IRetriever>());
+
+        Assert.Contains(nameof(IDisclosureGuard), ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_external_reranker_with_a_disclosure_guard_is_wrapped()
+    {
+        var services = new ServiceCollection();
+        services.AddOptions<SmartDocsOptions>();
+        services.AddSingleton<IRetriever>(new ConstantRetriever(10));
+        services.AddSingleton<IDisclosureGuard>(new PermitAllGuard());
+        services.AddSingleton<IRetrievalContextAccessor>(new AmbientRetrievalContextAccessor());
+        services.AddSmartDocsReranking();
+        services.AddSingleton<IReranker>(new HostedReranker());
+        await using var sp = services.BuildServiceProvider();
+
+        var retriever = Assert.IsType<RerankingMiddleware>(sp.GetRequiredService<IRetriever>());
+
+        Assert.IsType<AuthorizingReranker>(retriever.Reranker);
+    }
+
+    [Fact]
     public async Task Cohere_mode_sends_the_model_configured_in_CohereRerankerOptions()
     {
         const string ApiKeyVariable = "COHERE_API_KEY";
@@ -53,11 +87,26 @@ public sealed class RerankingRegistrationTests
             services.Configure<CohereRerankerOptions>(o => o.Model = "rerank-v3.5-configured");
             services.AddHttpClient("cohere").ConfigurePrimaryHttpMessageHandler(() => handler);
             services.AddSingleton<IRetriever>(new ConstantRetriever(3));
+            // Cohere is a hosted reranker: the candidates cross the disclosure guard first.
+            services.AddSingleton<IDisclosureGuard>(new PermitAllGuard());
+            services.AddSingleton<IRetrievalContextAccessor>(new AmbientRetrievalContextAccessor());
             services.AddSmartDocsReranking();
             await using var sp = services.BuildServiceProvider();
 
             var reranker = sp.GetRequiredService<IReranker>();
-            await sp.GetRequiredService<IRetriever>().RetrieveAsync("query", topK: 2);
+            using (AmbientRetrievalContextAccessor.Begin(new RetrievalContext
+            {
+                TenantId = "tenant-a",
+                SubjectId = "alice",
+                Security = new SecurityContext("Internal"),
+                AclPolicyVersion = "v1",
+                IndexGeneration = "g-1",
+                PhysicalIndexName = "smartdocs__g-1",
+                RequestId = "req-1",
+            }))
+            {
+                await sp.GetRequiredService<IRetriever>().RetrieveAsync("query", topK: 2);
+            }
 
             Assert.Equal("cohere-rerank-v3.5-configured", reranker.Implementation);
             using var body = JsonDocument.Parse(Assert.Single(handler.Bodies));
@@ -83,6 +132,27 @@ public sealed class RerankingRegistrationTests
         public Task<IReadOnlyList<RetrievalResult>> RetrieveAsync(string query, int topK, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<RetrievalResult>>(
                 [.. Enumerable.Range(0, Math.Min(count, topK)).Select(i => new RetrievalResult(Chunk($"d{i}"), 1.0 / (i + 1)))]);
+    }
+
+    /// <summary>A reranker whose candidates leave the process.</summary>
+    private sealed class HostedReranker : IExternalReranker
+    {
+        public string Implementation => "hosted";
+
+        public Task<IReadOnlyList<RetrievalResult>> RerankAsync(
+            string query, IReadOnlyList<RetrievalResult> candidates, int topK, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<RetrievalResult>>([.. candidates.Take(topK)]);
+    }
+
+    /// <summary>Permits every candidate (the boundary itself is tested in RerankerBoundaryTests).</summary>
+    private sealed class PermitAllGuard : IDisclosureGuard
+    {
+        public ValueTask<DisclosureResult> AuthorizeAsync(
+            DisclosureBoundary boundary,
+            RetrievalContext context,
+            IReadOnlyList<RetrievalResult> candidates,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(new DisclosureResult(candidates, [], context, EntitlementsChanged: false));
     }
 
     private sealed class CountingReranker : IReranker

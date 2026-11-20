@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +14,7 @@ using SmartDocs.Core.Documents;
 using SmartDocs.Performance;
 using SmartDocs.Performance.Caching;
 using SmartDocs.Reranking;
+using SmartDocs.Retrieval;
 using SmartDocs.Retrieval.VectorStores;
 
 namespace SmartDocs.IntegrationTests.Api;
@@ -312,6 +314,32 @@ public sealed class NamedCompositionTests : IDisposable
 
         Assert.Contains("OwnIndexRetriever", ex.Message, StringComparison.Ordinal);
         Assert.Contains("RerankingMiddleware", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_hosted_reranker_that_skips_the_disclosure_guard_is_refused()
+    {
+        // Built by hand without the guard: the LLM judge would see every candidate's text.
+        using var host = new ApiTestHost(configureServices: services =>
+            services.AddScoped<IRetriever>(sp => new RerankingMiddleware(
+                sp.GetRequiredService<DenseRetriever>(), new LlmRerank(sp.GetRequiredService<IChatClient>()))));
+
+        var ex = Assert.IsType<CompositionValidationException>(StartupFailure(host));
+
+        Assert.Contains("reranker", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("IDisclosureGuard", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_composed_hosted_reranker_crosses_the_disclosure_guard()
+    {
+        using var host = new ApiTestHost(settings: new Dictionary<string, string?> { ["SmartDocs:Reranking:Mode"] = "llm" });
+
+        var report = await CompositionReportAsync(host);
+
+        Assert.True(report.GetProperty("isValid").GetBoolean());
+        var reranker = Assert.Single(report.GetProperty("checks").EnumerateArray(), c => c.GetProperty("name").GetString() == "reranker");
+        Assert.True(reranker.GetProperty("passed").GetBoolean());
     }
 
     [Fact]

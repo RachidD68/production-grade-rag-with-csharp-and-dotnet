@@ -32,7 +32,9 @@ namespace SmartDocs.Reranking;
 /// candidates cross the <see cref="DisclosureBoundary.ExternalReranker"/> guard first.
 /// An in-process reranker (ONNX) receives the inner retriever's already-authorized list
 /// unguarded. Without a guard the candidates go to the reranker unchanged, and the inner
-/// retriever must already enforce the caller's authorization.
+/// retriever must already enforce the caller's authorization; <c>AddSmartDocsReranking()</c>
+/// refuses that combination for an <see cref="IExternalReranker"/>, and the API composition
+/// check refuses a registered middleware whose <see cref="Reranker"/> is an unguarded one.
 /// </para>
 /// </summary>
 public sealed class RerankingMiddleware : IDecoratingRetriever
@@ -42,6 +44,12 @@ public sealed class RerankingMiddleware : IDecoratingRetriever
 
     /// <inheritdoc />
     public IRetriever Inner => _inner;
+
+    /// <summary>
+    /// The reranker the candidates go to: an <see cref="AuthorizingReranker"/> around an
+    /// <see cref="IExternalReranker"/> when a guard was supplied, otherwise the reranker as given.
+    /// </summary>
+    public IReranker Reranker => _reranker;
 
     /// <summary>How many candidates to pull from the inner retriever before reranking.</summary>
     public int CandidateCount { get; }

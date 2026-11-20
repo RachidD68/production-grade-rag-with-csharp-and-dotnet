@@ -55,8 +55,9 @@ public static class ServiceCollectionExtensions
     /// <see cref="Authorization.IExternalReranker"/>) is wrapped in an
     /// <see cref="Authorization.AuthorizingReranker"/>, so the candidates cross the
     /// <c>ExternalReranker</c> boundary before their text leaves the process. Without a
-    /// guard the candidates go to the reranker as they are, and the inner retriever must
-    /// already apply the caller's security filter as a pre-filter.
+    /// guard a hosted reranker is refused: resolving the <see cref="IRetriever"/> throws
+    /// <see cref="InvalidOperationException"/>. An in-process reranker (<c>none</c>,
+    /// <c>onnx</c>) runs without one, over the inner retriever's already-authorized list.
     /// </para>
     /// </summary>
     /// <param name="services">The DI container being built.</param>
@@ -91,10 +92,20 @@ public static class ServiceCollectionExtensions
             }
 
             var reranking = sp.GetRequiredService<IOptions<SmartDocsOptions>>().Value.Reranking;
+            var reranker = sp.GetRequiredService<IReranker>();
             var guard = sp.GetService<IDisclosureGuard>();
+            if (reranker is Authorization.IExternalReranker && guard is null)
+            {
+                // Fail closed: candidate text would leave the process without crossing the
+                // ExternalReranker boundary.
+                throw new InvalidOperationException(
+                    $"The reranker '{reranker.Implementation}' sends candidate text out of the process, and no " +
+                    $"{nameof(IDisclosureGuard)} is registered to authorize it first. Register the guard " +
+                    "(AddSmartDocsDisclosureGuard) and an IRetrievalContextAccessor, or use an in-process reranker.");
+            }
             return new RerankingMiddleware(
                 inner,
-                sp.GetRequiredService<IReranker>(),
+                reranker,
                 reranking.CandidateCount,
                 reranking.MinScore,
                 guard is null ? null : sp.GetRequiredService<IRetrievalContextAccessor>(),

@@ -1,5 +1,6 @@
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Reranking;
+using SmartDocs.Reranking.Authorization;
 using SmartDocs.Retrieval;
 using SmartDocs.Retrieval.Authorization;
 using SmartDocs.Security.Abstractions;
@@ -76,7 +77,7 @@ internal sealed class CompositionStartupCheck(IServiceProvider services, Composi
         {
             foreach (var retriever in scope.ServiceProvider.GetServices<IRetriever>())
             {
-                checks.Add(CheckChain(retriever));
+                checks.AddRange(CheckChain(retriever));
             }
         }
 
@@ -89,24 +90,42 @@ internal sealed class CompositionStartupCheck(IServiceProvider services, Composi
         }
     }
 
-    /// <summary>Walk the known decorators down to the retriever that queries an index, and check it.</summary>
-    private static CompositionCheck CheckChain(IRetriever retriever)
+    /// <summary>
+    /// Walk the known decorators down to the retriever that queries an index, and check it.
+    /// Each <see cref="RerankingMiddleware"/> on the way adds a <c>reranker</c> check: a hosted
+    /// reranker (<see cref="IExternalReranker"/>) must sit behind an <see cref="AuthorizingReranker"/>.
+    /// </summary>
+    private static IEnumerable<CompositionCheck> CheckChain(IRetriever retriever)
     {
         var chain = new List<string>();
         var current = retriever;
         while (current is IDecoratingRetriever decorator && ComposedDecorators.Contains(current.GetType()))
         {
             chain.Add(current.GetType().Name);
+            if (current is RerankingMiddleware middleware)
+            {
+                yield return CheckReranker(middleware.Reranker);
+            }
             current = decorator.Inner;
         }
         chain.Add(current.GetType().Name);
         var path = string.Join(" -> ", chain);
-        return AuthorizedRetrievers.Contains(current.GetType())
+        yield return AuthorizedRetrievers.Contains(current.GetType())
             ? new("retriever", true, $"{path} ({retriever.Strategy}).")
             : new("retriever", false,
                 $"{path} ({retriever.Strategy}): {current.GetType().Name} is not wrapped, so its results would skip the VectorSearch exit check. " +
                 "Register it with AddSmartDocsAuthorizingRetriever.");
     }
+
+    private static CompositionCheck CheckReranker(IReranker reranker) => reranker switch
+    {
+        AuthorizingReranker guarded => new("reranker", true,
+            $"{guarded.Implementation}: the candidates cross the ExternalReranker boundary first."),
+        IExternalReranker hosted => new("reranker", false,
+            $"{hosted.Implementation} sends candidate text out of the process without an IDisclosureGuard: " +
+            "compose it with AddSmartDocsReranking, which wraps it in an AuthorizingReranker."),
+        _ => new("reranker", true, $"{reranker.Implementation}: in process, over the authorized candidates."),
+    };
 }
 
 /// <summary>Writes every security incident (<c>tenant-leak-prevented</c>, ...) to the log, never chunk text.</summary>
