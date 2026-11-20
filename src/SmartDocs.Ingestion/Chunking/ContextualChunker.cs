@@ -7,9 +7,11 @@ namespace SmartDocs.Ingestion.Chunking;
 /// <summary>
 /// Anthropic Contextual Retrieval (late-2024): wraps any inner
 /// <see cref="IChunker"/> and prepends a one-sentence LLM-generated context
-/// describing how the chunk fits the source document. Reproduces the
-/// 49% (top-20) / 67% (top-20 + rerank) retrieval-failure reduction reported
-/// in the original blog post.
+/// describing how the chunk fits the source document. The original blog post
+/// reports a 49% (top-20) / 67% (top-20 + rerank) reduction in retrieval
+/// failures on its own benchmarks; this implementation follows the technique but
+/// has not been measured against those numbers, so expect the gain to depend on
+/// the corpus, the model and the retriever, and evaluate it on your own data.
 ///
 /// The chunk's offsets and ID still reference the *original* extracted
 /// text; only the <see cref="DocumentChunk.Text"/> field is augmented.
