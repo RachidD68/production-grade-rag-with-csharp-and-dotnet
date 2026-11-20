@@ -65,9 +65,9 @@ public sealed class ReusableResearchWorkflowTests
 
         List<ChatMessage> alpha = [new(ChatRole.User, "question alpha")];
         var runA = await InProcessExecution.RunStreamingAsync(workflow, alpha);
-        var overlap = await Assert.ThrowsAsync<InvalidOperationException>(
+        // The exact exception type is the contract; its message text is not (it may change in a MAF bump).
+        await Assert.ThrowsAsync<InvalidOperationException>(
             async () => await InProcessExecution.RunStreamingAsync(workflow, new List<ChatMessage> { new(ChatRole.User, "question beta") }));
-        Assert.Contains("already owned", overlap.Message, StringComparison.Ordinal);
         await runA.DisposeAsync();
 
         // Once run A is disposed, the same instance can run again (sequential reuse).
