@@ -37,6 +37,7 @@ public sealed class PostgresGenerationPointer : IActiveGenerationPointer, IAsync
     /// <param name="name">The pointer row's name, e.g. the logical index <c>smartdocs</c>.</param>
     /// <param name="tableName">The pointer table. Default <see cref="DefaultTableName"/>.</param>
     /// <param name="ownsDataSource">True when <see cref="DisposeAsync"/> should dispose <paramref name="dataSource"/>.</param>
+    /// <exception cref="ArgumentException"><paramref name="tableName"/> is over 63 bytes, so PostgreSQL would truncate it.</exception>
     public PostgresGenerationPointer(
         NpgsqlDataSource dataSource,
         string name,
@@ -45,7 +46,7 @@ public sealed class PostgresGenerationPointer : IActiveGenerationPointer, IAsync
     {
         ArgumentNullException.ThrowIfNull(dataSource);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
+        PostgresHybridRetriever.ThrowIfIdentifierTooLong(tableName);
         _dataSource = dataSource;
         _ownsDataSource = ownsDataSource;
         _table = tableName;
@@ -82,12 +83,17 @@ public sealed class PostgresGenerationPointer : IActiveGenerationPointer, IAsync
     }
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentException">
+    /// <paramref name="next"/>'s physical index is over 63 bytes: the table the
+    /// retriever would read is not the one PostgreSQL holds, so it is never published.
+    /// </exception>
     public async ValueTask<bool> TryCompareAndSwapAsync(
         ActiveGeneration? expected,
         IndexGeneration next,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(next);
+        PostgresHybridRetriever.ThrowIfIdentifierTooLong(next.PhysicalIndexName, nameof(next));
 
         string sql;
         long expectedRevision = 0;

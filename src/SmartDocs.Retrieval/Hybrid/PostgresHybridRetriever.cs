@@ -185,7 +185,18 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
             results.Add(new RetrievalResult(chunk, reader.GetDouble(4)));
         }
 
-        return results;
+        return DistinctByStorageKey(results);
+    }
+
+    /// <summary>
+    /// Keeps the first (best-scored, since the statement orders by score) row of each
+    /// <see cref="DocumentChunk.StorageKey"/>. The statement already keys the fusion by
+    /// the storage key; this guards a table that holds the same key twice.
+    /// </summary>
+    internal static IReadOnlyList<RetrievalResult> DistinctByStorageKey(IEnumerable<RetrievalResult> results)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        return [.. results.DistinctBy(r => r.Chunk.StorageKey)];
     }
 
     private static string? NullableString(NpgsqlDataReader reader, int ordinal) =>
@@ -215,12 +226,12 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
     /// Extracted so the executed statement is assertable without a live database.
     /// </summary>
     /// <remarks>
-    /// With <see cref="PostgresHybridOptions.RowKeyColumn"/> left at its default (the
-    /// chunk id), the outer filter keeps tenants apart, but a table that holds several
-    /// versions of one chunk id in the same tenant joins each fused row back to every
-    /// version, and the result repeats that chunk. Such a table must name its unique
-    /// row-key column (<c>StorageKey.ToPointKey()</c>) in <see cref="PostgresHybridOptions.RowKeyColumn"/>.
+    /// With <see cref="PostgresHybridOptions.RowKeyColumn"/> left at its default, the
+    /// fusion is keyed by the storage key (tenant, chunk id, version), so a table that
+    /// holds several versions of one chunk id returns each version once, never one
+    /// row per version for every fused entry.
     /// </remarks>
+    /// <exception cref="ArgumentException">The pinned physical index name is over 63 bytes, so PostgreSQL would truncate it.</exception>
     /// <exception cref="NotSupportedException">The context filter uses a node the SQL compiler does not cover: the query is refused, never widened.</exception>
     internal static (string Sql, IReadOnlyList<KeyValuePair<string, object>> Parameters) BuildStatement(
         PostgresHybridOptions options,
@@ -282,9 +293,11 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
     /// </para>
     /// <para>
     /// The legs are joined back to the table on <see cref="PostgresHybridOptions.RowKeyColumn"/>
-    /// (default: the chunk-id column). A table that holds several tenants' or several
-    /// versions' copies of one chunk id should key its rows by
-    /// <c>StorageKey.ToPointKey()</c> and name that column there.
+    /// when one is configured. Otherwise the key is the storage key,
+    /// <c>jsonb_build_array(tenant_id, chunk_id, document_version)</c> (a <c>jsonb</c>
+    /// value, so a <see langword="null"/> stamp compares equal to itself and the
+    /// <c>FULL OUTER JOIN</c> stays hash- and merge-joinable); a table with neither a
+    /// tenant nor a version column keys by the chunk id alone, as in the first edition.
     /// </para>
     /// </remarks>
     internal static string BuildHybridSql(
@@ -299,7 +312,7 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
         // from user input, and are quoted.
         var table = Quote(tableName ?? o.TableName);
         var id = Quote(o.ChunkIdColumn);
-        var rowKey = Quote(o.RowKeyColumn ?? o.ChunkIdColumn);
+        var (rowKey, joinKey) = RowKey(o);
         var docId = Quote(o.DocumentIdColumn);
         var idx = Quote(o.ChunkIndexColumn);
         var text = Quote(o.TextColumn);
@@ -355,11 +368,36 @@ SELECT t.{id}, t.{docId}, t.{idx}, t.{text}, f.score,
        t.{fy}, t.{author}, t.{modified}, t.{title}, t.{start}, t.{end},
        {stamps}
 FROM fused f
-JOIN {table} t ON t.{rowKey} = f.row_key{outerWhere}
+JOIN {table} t ON {joinKey} = f.row_key{outerWhere}
 ORDER BY f.score DESC
 LIMIT @topk;");
         return sb.ToString();
     }
+
+    /// <summary>
+    /// The row key the legs select and the expression the outer select joins it on:
+    /// the configured <see cref="PostgresHybridOptions.RowKeyColumn"/>, else the storage
+    /// key built from the tenant, chunk-id and version columns, else the chunk id.
+    /// </summary>
+    private static (string Leg, string Join) RowKey(PostgresHybridOptions o)
+    {
+        if (o.RowKeyColumn is { } column)
+        {
+            var key = Quote(column);
+            return (key, "t." + key);
+        }
+        var id = Quote(o.ChunkIdColumn);
+        if (o.TenantIdColumn is null && o.DocumentVersionColumn is null)
+        {
+            return (id, "t." + id);
+        }
+        var tenant = o.TenantIdColumn is null ? null : Quote(o.TenantIdColumn);
+        var version = o.DocumentVersionColumn is null ? null : Quote(o.DocumentVersionColumn);
+        return (StorageKeyExpression(tenant, id, version, string.Empty), StorageKeyExpression(tenant, id, version, "t."));
+    }
+
+    private static string StorageKeyExpression(string? tenant, string id, string? version, string qualifier) =>
+        $"jsonb_build_array({(tenant is null ? "NULL::text" : qualifier + tenant)}, {qualifier}{id}, {(version is null ? "NULL::text" : qualifier + version)})";
 
     /// <summary>
     /// Renders a dense vector as a pgvector text literal (<c>[v0,v1,...]</c>),
@@ -382,15 +420,38 @@ LIMIT @topk;");
         return sb.ToString();
     }
 
+    /// <summary>The longest identifier PostgreSQL keeps, in bytes (<c>NAMEDATALEN - 1</c>).</summary>
+    internal const int MaxIdentifierBytes = 63;
+
     /// <summary>
     /// Quotes a SQL identifier by wrapping it in double quotes and doubling any
     /// embedded double quotes. Identifiers originate from configuration, not from
     /// user input; this is defense-in-depth, not a user-input boundary.
     /// </summary>
+    /// <exception cref="ArgumentException">
+    /// The identifier is over <see cref="MaxIdentifierBytes"/> UTF-8 bytes. PostgreSQL
+    /// would silently truncate it and read (or create) a different table.
+    /// </exception>
     internal static string Quote(string identifier)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(identifier);
+        ThrowIfIdentifierTooLong(identifier);
         return "\"" + identifier.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+    }
+
+    /// <summary>Refuses an identifier PostgreSQL would truncate.</summary>
+    /// <exception cref="ArgumentException">The identifier is blank or over <see cref="MaxIdentifierBytes"/> UTF-8 bytes.</exception>
+    internal static void ThrowIfIdentifierTooLong(
+        string identifier,
+        [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(identifier))] string? paramName = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(identifier, paramName);
+        var bytes = Encoding.UTF8.GetByteCount(identifier);
+        if (bytes > MaxIdentifierBytes)
+        {
+            throw new ArgumentException(
+                $"PostgreSQL identifier '{identifier}' is {bytes} bytes; the limit is {MaxIdentifierBytes}, and a longer name would be silently truncated.",
+                paramName);
+        }
     }
 
     /// <summary>
@@ -434,9 +495,10 @@ public sealed class PostgresHybridOptions
 
     /// <summary>
     /// The unique row key the fused legs are joined back on. <see langword="null"/>
-    /// (default) uses <see cref="ChunkIdColumn"/>, which is unique only while every
-    /// row is unstamped. A table holding several tenants or versions of one chunk id
-    /// keys its rows by <c>StorageKey.ToPointKey()</c> and names that column here.
+    /// (default) keys by the storage key built from <see cref="TenantIdColumn"/>,
+    /// <see cref="ChunkIdColumn"/> and <see cref="DocumentVersionColumn"/> (the chunk id
+    /// alone when neither stamp column is mapped). A table with its own unique key
+    /// column (for example <c>StorageKey.ToPointKey()</c>) names it here.
     /// </summary>
     public string? RowKeyColumn { get; init; }
 

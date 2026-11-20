@@ -135,6 +135,79 @@ public sealed class PostgresHybridSqlTests
     }
 
     [Fact]
+    public void BuildHybridSql_keys_rows_by_the_storage_key_when_no_row_key_column_is_configured()
+    {
+        var sql = PostgresHybridRetriever.BuildHybridSql(new PostgresHybridOptions());
+
+        // Two versions of doc-1#0 are two rows: keyed by (tenant, chunk id, version), each
+        // fused entry joins back to exactly its own row, never to every version of the chunk.
+        Assert.Equal(2, CountOf(sql, "SELECT jsonb_build_array(\"tenant_id\", \"chunk_id\", \"document_version\") AS row_key"));
+        Assert.Contains("ON jsonb_build_array(t.\"tenant_id\", t.\"chunk_id\", t.\"document_version\") = f.row_key", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("SELECT \"chunk_id\" AS row_key", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildHybridSql_keys_by_the_chunk_id_alone_when_the_table_has_no_stamp_columns()
+    {
+        var sql = PostgresHybridRetriever.BuildHybridSql(new PostgresHybridOptions { TenantIdColumn = null, DocumentVersionColumn = null });
+
+        Assert.Contains("SELECT \"chunk_id\" AS row_key", sql, StringComparison.Ordinal);
+        Assert.Contains("JOIN \"chunks\" t ON t.\"chunk_id\" = f.row_key", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Rows_are_deduplicated_on_the_storage_key_keeping_the_best_score()
+    {
+        var v1 = Result("sha-v1", 0.9);
+        var rows = new[] { v1, Result("sha-v1", 0.5), Result("sha-v2", 0.4), Result("sha-v2", 0.3) };
+
+        var distinct = PostgresHybridRetriever.DistinctByStorageKey(rows);
+
+        Assert.Equal(2, distinct.Count);
+        Assert.Same(v1, distinct[0]);
+        Assert.Equal("sha-v2", distinct[1].Chunk.Metadata.DocumentVersion);
+        Assert.Equal(distinct.Count, distinct.Select(r => r.Chunk.StorageKey).Distinct().Count());
+    }
+
+    [Fact]
+    public void BuildStatement_refuses_a_pinned_table_name_postgres_would_truncate()
+    {
+        var name = "smartdocs__" + new string('g', 53); // 64 bytes: one over NAMEDATALEN - 1
+        var ctx = SmartDocs.UnitTests.Contracts.AuthorizationFixtures.Context(tenant: "tenant-a", physicalIndex: name);
+
+        Assert.Throws<ArgumentException>(() => PostgresHybridRetriever.BuildStatement(new PostgresHybridOptions(), ctx));
+    }
+
+    [Fact]
+    public void BuildHybridSql_counts_identifier_length_in_utf8_bytes()
+    {
+        Assert.Throws<ArgumentException>(() => PostgresHybridRetriever.BuildHybridSql(new PostgresHybridOptions(), tableName: new string('é', 32)));
+        var sql = PostgresHybridRetriever.BuildHybridSql(new PostgresHybridOptions(), tableName: new string('g', 63));
+        Assert.Contains("\"" + new string('g', 63) + "\"", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Pointer_refuses_a_table_name_over_63_bytes()
+    {
+        using var dataSource = Npgsql.NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Timeout=1");
+
+        Assert.Throws<ArgumentException>(() => new PostgresGenerationPointer(dataSource, "smartdocs", new string('p', 64)));
+    }
+
+    [Fact]
+    public async Task Pointer_refuses_to_publish_a_physical_index_postgres_would_truncate()
+    {
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Timeout=1");
+        var pointer = new PostgresGenerationPointer(dataSource, "smartdocs");
+        var id = "g-" + new string('9', 51);
+        var next = new IndexGeneration(id, IndexGenerationState.Ready, "smartdocs__" + id,
+            new IndexGenerationSpec(new EmbeddingProfile("m", 3, "cosine"), "c", [], "pgvector/hnsw/v1"),
+            1, DateTimeOffset.UnixEpoch, []);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => pointer.TryCompareAndSwapAsync(null, next).AsTask());
+    }
+
+    [Fact]
     public void BuildStatement_reads_the_pinned_table_and_binds_one_filter_shared_by_the_legs_and_the_outer_select()
     {
         var ctx = SmartDocs.UnitTests.Contracts.AuthorizationFixtures.Context(
@@ -231,6 +304,14 @@ public sealed class PostgresHybridSqlTests
 
         Assert.Equal("postgres-row", pointer.Kind);
         Assert.False(await pointer.TryCompareAndSwapAsync(expected, next));
+    }
+
+    private static RetrievalResult Result(string version, double score)
+    {
+        var metadata = new DocumentMetadata("doc-1", "hr-policies", "HR", "Paris", "Internal", "Policy",
+            2026, "author", new DateOnly(2026, 1, 1), "Remote work")
+        { TenantId = "tenant-a", DocumentVersion = version };
+        return new RetrievalResult(new DocumentChunk("doc-1#0", "doc-1", 0, "text " + version, 0, 10, metadata), score);
     }
 
     private static int CountOf(string haystack, string needle)
