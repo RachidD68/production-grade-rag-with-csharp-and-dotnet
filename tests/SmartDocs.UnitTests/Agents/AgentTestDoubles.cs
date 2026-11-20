@@ -5,6 +5,10 @@ using Microsoft.Extensions.AI;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
+using SmartDocs.Retrieval;
+using SmartDocs.Retrieval.Authorization;
+using SmartDocs.UnitTests.Authorization;
+using SmartDocs.UnitTests.Mcp;
 
 namespace SmartDocs.UnitTests.Agents;
 
@@ -40,14 +44,38 @@ internal static class AgentFixtures
 }
 
 /// <summary>
-/// A retriever that behaves like a retriever over <c>AuthorizedVectorStore</c>: it needs the
-/// ambient context (no context throws <see cref="RetrievalContextRequiredException"/>) and
-/// returns only the candidates the metadata guard permits at the vector-search boundary.
+/// A retriever over the real authorized reader path: <see cref="DenseRetriever"/> over
+/// <see cref="AuthorizedVectorStore"/> over the pinned in-memory index of an
+/// <see cref="AuthorizationWorld"/>, checked by the full <c>DisclosureGuard</c>
+/// (entitlements re-read with a TTL, metadata, ownership, published version). The corpus
+/// rows are published into the world on first use. A search needs the ambient context
+/// (none throws <see cref="RetrievalContextRequiredException"/>), and the context's subject
+/// must be granted in <see cref="World"/> (<see cref="Grant"/>), or it is denied everything.
 /// </summary>
-internal sealed class ContextFilteringRetriever(params RetrievalResult[] corpus) : IRetriever
+internal sealed class AuthorizedStoreRetriever : IRetriever
 {
     private readonly AmbientRetrievalContextAccessor _accessor = new();
-    private readonly MetadataDisclosureGuard _guard = new();
+    private readonly RetrievalResult[] _corpus;
+    private readonly DenseRetriever _inner;
+    private readonly Lazy<Task> _published;
+
+    public AuthorizedStoreRetriever(params RetrievalResult[] corpus)
+        : this(new AuthorizationWorld(), corpus)
+    {
+    }
+
+    public AuthorizedStoreRetriever(AuthorizationWorld world, params RetrievalResult[] corpus)
+    {
+        World = world;
+        _corpus = corpus;
+        _inner = new DenseRetriever(
+            new McpBoundaryTests.AxisEmbeddingService(),
+            new AuthorizedVectorStore(world.Store, world.Accessor, world.Guard));
+        _published = new Lazy<Task>(PublishCorpusAsync);
+    }
+
+    /// <summary>The store, registry, entitlement source and guard the search runs against.</summary>
+    public AuthorizationWorld World { get; }
 
     public int Calls { get; private set; }
 
@@ -55,7 +83,14 @@ internal sealed class ContextFilteringRetriever(params RetrievalResult[] corpus)
 
     public Func<CancellationToken, Task>? Delay { get; init; }
 
-    public string Strategy => "context-filtering";
+    public string Strategy => "authorized-store";
+
+    /// <summary>Grant the context's subject exactly the context's clearance and groups; returns the context.</summary>
+    public RetrievalContext Grant(RetrievalContext context)
+    {
+        World.Entitlements.Set(context.TenantId, context.SubjectId, new Entitlements(context.Security, context.Groups));
+        return context;
+    }
 
     public async Task<IReadOnlyList<RetrievalResult>> RetrieveAsync(string query, int topK, CancellationToken cancellationToken = default)
     {
@@ -66,8 +101,18 @@ internal sealed class ContextFilteringRetriever(params RetrievalResult[] corpus)
         {
             await Delay(cancellationToken).ConfigureAwait(false);
         }
-        var result = await _guard.AuthorizeAsync(DisclosureBoundary.VectorSearch, context, corpus, cancellationToken).ConfigureAwait(false);
-        return [.. result.Permitted.Take(topK)];
+        await _published.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return await _inner.RetrieveAsync(query, topK, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task PublishCorpusAsync()
+    {
+        foreach (var row in _corpus)
+        {
+            var metadata = row.Chunk.Metadata;
+            await World.PublishAsync(metadata.TenantId!, row.Chunk.DocumentId, row.Chunk.Text, AuthorizationWorld.Axis(0),
+                metadata.ConfidentialityLevel, metadata.AccessGroup).ConfigureAwait(false);
+        }
     }
 }
 

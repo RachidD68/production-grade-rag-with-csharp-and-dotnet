@@ -22,8 +22,8 @@ public sealed class SmartDocsTextSearchTests
     public async Task The_context_message_contains_only_authorized_hits()
     {
         var chat = new ScriptedToolCallingChatClient();
-        var retriever = new ContextFilteringRetriever(Corpus);
-        var context = AgentFixtures.Context("tenant-a");
+        var retriever = new AuthorizedStoreRetriever(Corpus);
+        var context = retriever.Grant(AgentFixtures.Context("tenant-a"));
         var agent = new ChatClientAgent(chat, new ChatClientAgentOptions
         {
             AIContextProviders = [SmartDocsTextSearch.Create(retriever, () => context)],
@@ -43,10 +43,10 @@ public sealed class SmartDocsTextSearchTests
     public async Task The_default_context_comes_from_the_run_options()
     {
         var chat = new ScriptedToolCallingChatClient();
-        var retriever = new ContextFilteringRetriever(Corpus);
+        var retriever = new AuthorizedStoreRetriever(Corpus);
         var agent = new ChatClientAgent(chat, new ChatClientAgentOptions { AIContextProviders = [SmartDocsTextSearch.Create(retriever)] });
 
-        await agent.RunAsync("Salary bands?", options: new AgentRunOptions().With(AgentFixtures.Context("tenant-a", groups: "payroll")));
+        await agent.RunAsync("Salary bands?", options: new AgentRunOptions().With(retriever.Grant(AgentFixtures.Context("tenant-a", groups: "payroll"))));
 
         Assert.Contains("Salary bands are confidential", chat.AllText, StringComparison.Ordinal);
     }
@@ -55,7 +55,7 @@ public sealed class SmartDocsTextSearchTests
     public async Task No_context_returns_no_results_and_does_not_search()
     {
         var chat = new ScriptedToolCallingChatClient();
-        var retriever = new ContextFilteringRetriever(Corpus);
+        var retriever = new AuthorizedStoreRetriever(Corpus);
         var agent = new ChatClientAgent(chat, new ChatClientAgentOptions { AIContextProviders = [SmartDocsTextSearch.Create(retriever)] });
 
         await agent.RunAsync("How much leave do I get?");
@@ -68,7 +68,7 @@ public sealed class SmartDocsTextSearchTests
     public async Task The_search_honours_cancellation()
     {
         var observed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var retriever = new ContextFilteringRetriever(Corpus)
+        var retriever = new AuthorizedStoreRetriever(Corpus)
         {
             Delay = async ct =>
             {

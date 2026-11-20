@@ -146,7 +146,7 @@ public sealed class MultiAgentWorkflowSmokeTests
     public async Task MultiAgentWorkflow_without_a_context_refuses_the_research_search()
     {
         var chat = new WorkerScriptChatClient();
-        var retriever = new ContextFilteringRetriever(TenantCorpus);
+        var retriever = new AuthorizedStoreRetriever(TenantCorpus);
         var audit = new ConcurrentQueue<AgentToolAuditRecord>();
         var workflow = new MultiAgentWorkflow(chat, retriever, maxLoops: 1, audit: Record(audit));
 
@@ -163,10 +163,10 @@ public sealed class MultiAgentWorkflowSmokeTests
     public async Task MultiAgentWorkflow_sequential_searches_under_the_callers_context_and_audits_it()
     {
         var chat = new WorkerScriptChatClient();
-        var retriever = new ContextFilteringRetriever(TenantCorpus);
+        var retriever = new AuthorizedStoreRetriever(TenantCorpus);
         var audit = new ConcurrentQueue<AgentToolAuditRecord>();
         var workflow = new MultiAgentWorkflow(chat, retriever, maxLoops: 1, audit: Record(audit));
-        var context = AgentFixtures.Context(requestId: "req-seq");
+        var context = retriever.Grant(AgentFixtures.Context(requestId: "req-seq"));
 
         var answer = await workflow.RunSequentialAsync("How much leave do I get?", context);
 
@@ -184,11 +184,11 @@ public sealed class MultiAgentWorkflowSmokeTests
     public async Task MultiAgentWorkflow_agents_as_tools_carries_the_context_into_the_nested_researcher()
     {
         var chat = new WorkerScriptChatClient();
-        var retriever = new ContextFilteringRetriever(TenantCorpus);
+        var retriever = new AuthorizedStoreRetriever(TenantCorpus);
         var audit = new ConcurrentQueue<AgentToolAuditRecord>();
         var workflow = new MultiAgentWorkflow(chat, retriever, audit: Record(audit));
 
-        var answer = await workflow.RunAgentsAsToolsAsync("How much leave do I get?", AgentFixtures.Context(requestId: "req-manager"));
+        var answer = await workflow.RunAgentsAsToolsAsync("How much leave do I get?", retriever.Grant(AgentFixtures.Context(requestId: "req-manager")));
 
         Assert.Equal(1, retriever.Calls);
         Assert.Contains("Annual leave is 25 days.", answer, StringComparison.Ordinal);

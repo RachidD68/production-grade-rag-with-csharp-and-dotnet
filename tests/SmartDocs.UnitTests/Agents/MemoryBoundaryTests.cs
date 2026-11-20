@@ -68,7 +68,7 @@ public sealed class MemoryBoundaryTests
         var summarizer = new ScriptedToolCallingChatClient { Answer = _ => "The user's locker code is 4711." };
         var provider = new SmartDocsMemoryProvider(store, embeddings, summarizer);
         var chat = new ScriptedToolCallingChatClient();
-        var agent = SmartDocsAgent.CreateWithMemory(chat, provider, new ContextFilteringRetriever());
+        var agent = SmartDocsAgent.CreateWithMemory(chat, provider, new AuthorizedStoreRetriever());
 
         var a = await agent.CreateSessionAsync();
         SmartDocsMemoryProvider.WithUserId(a, "user-u");
@@ -96,7 +96,7 @@ public sealed class MemoryBoundaryTests
         var summarizer = new ScriptedToolCallingChatClient { Answer = _ => "The user's locker code is 4711." };
         var provider = new SmartDocsMemoryProvider(store, embeddings, summarizer);
         var chat = new ScriptedToolCallingChatClient();
-        var agent = SmartDocsAgent.CreateWithMemory(chat, provider, new ContextFilteringRetriever());
+        var agent = SmartDocsAgent.CreateWithMemory(chat, provider, new AuthorizedStoreRetriever());
         var context = AgentFixtures.Context("acme", "x/y");
 
         await RunAsync(agent, chat, storedUnderContext ? context : null, "Where is my locker?");

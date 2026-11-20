@@ -8,6 +8,7 @@ using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Generations;
+using SmartDocs.UnitTests.Authorization;
 
 namespace SmartDocs.UnitTests.Agents;
 
@@ -29,7 +30,7 @@ public sealed class AgentToolBoundaryTests
     public async Task No_context_refuses_and_the_tool_body_is_not_called()
     {
         var chat = new ScriptedToolCallingChatClient { ToolName = SmartDocsAgentTools.VectorSearch };
-        var retriever = new ContextFilteringRetriever(Corpus);
+        var retriever = new AuthorizedStoreRetriever(Corpus);
         var audit = new ConcurrentQueue<AgentToolAuditRecord>();
         var agent = Guarded(chat, retriever, audit);
 
@@ -47,10 +48,10 @@ public sealed class AgentToolBoundaryTests
     public async Task A_context_from_AgentRunOptions_reaches_the_authorized_store()
     {
         var chat = new ScriptedToolCallingChatClient { ToolName = SmartDocsAgentTools.VectorSearch };
-        var retriever = new ContextFilteringRetriever(Corpus);
+        var retriever = new AuthorizedStoreRetriever(Corpus);
         var audit = new ConcurrentQueue<AgentToolAuditRecord>();
         var agent = Guarded(chat, retriever, audit);
-        var context = AgentFixtures.Context(requestId: "req-run-options");
+        var context = retriever.Grant(AgentFixtures.Context(requestId: "req-run-options"));
 
         var response = await agent.RunAsync("How much leave do I get?", options: new AgentRunOptions().With(context));
 
@@ -71,9 +72,9 @@ public sealed class AgentToolBoundaryTests
     public async Task The_ambient_context_is_used_when_the_host_already_began_a_scope()
     {
         var chat = new ScriptedToolCallingChatClient { ToolName = SmartDocsAgentTools.VectorSearch };
-        var retriever = new ContextFilteringRetriever(Corpus);
+        var retriever = new AuthorizedStoreRetriever(Corpus);
         var agent = Guarded(chat, retriever, new ConcurrentQueue<AgentToolAuditRecord>());
-        var context = AgentFixtures.Context(requestId: "req-ambient", groups: "payroll");
+        var context = retriever.Grant(AgentFixtures.Context(requestId: "req-ambient", groups: "payroll"));
 
         using (AmbientRetrievalContextAccessor.Begin(context))
         {
@@ -85,46 +86,55 @@ public sealed class AgentToolBoundaryTests
     }
 
     [Fact]
-    public async Task A_revoked_group_is_excluded_on_the_next_run()
+    public async Task A_revoked_group_is_served_inside_the_TTL_denied_after_it_and_denied_at_once_on_a_new_request()
     {
-        // The scope factory re-reads the entitlements at every request start, so the run
-        // after a revocation is built from the new grants (the SLA is the entitlement cache
-        // TTL of the full DisclosureGuard; here there is no cache, so it is the next run).
-        var entitlements = new InMemoryEntitlementSource();
-        entitlements.Set("contoso-demo", "demo-user",
+        // The full DisclosureGuard caches entitlements for its TTL (the revocation SLA). A run
+        // that still holds the pre-revocation context is served inside the TTL and denied after
+        // it; a new request is built from the source by the scope factory and denied at once.
+        var time = new MutableTimeProvider(DateTimeOffset.UnixEpoch);
+        var ttl = TimeSpan.FromSeconds(30);
+        var world = new AuthorizationWorld(ttl, time);
+        world.Entitlements.Set("contoso-demo", "demo-user",
             new Entitlements(new SecurityContext("Confidential"), ImmutableHashSet.Create(StringComparer.Ordinal, "payroll")));
-        var scopes = new DemoRetrievalScopeFactory(entitlements,
-            new InMemoryActiveGenerationPointer(new ActiveGeneration("g-1", "smartdocs__g-1", "1")));
-        RetrievalResult[] corpus =
-        [
-            AgentFixtures.Hit("salaries", "Salary bands are confidential to payroll.", tenant: "contoso-demo", accessGroup: "payroll"),
-        ];
+        var scopes = new DemoRetrievalScopeFactory(world.Entitlements,
+            new InMemoryActiveGenerationPointer(new ActiveGeneration(AuthorizationWorld.Generation, AuthorizationWorld.PhysicalIndex, "1")));
+        var retriever = new AuthorizedStoreRetriever(world,
+            AgentFixtures.Hit("salaries", "Salary bands are confidential to payroll.", tenant: "contoso-demo", accessGroup: "payroll"));
         var chat = new ScriptedToolCallingChatClient { ToolName = SmartDocsAgentTools.VectorSearch };
-        var agent = Guarded(chat, new ContextFilteringRetriever(corpus), new ConcurrentQueue<AgentToolAuditRecord>());
+        var agent = Guarded(chat, retriever, new ConcurrentQueue<AgentToolAuditRecord>());
 
-        await using (await scopes.BeginAsync(principal: null, "req-before"))
+        await using (await scopes.BeginAsync(principal: null, "req-long"))
         {
             await agent.RunAsync("What are the salary bands?");
+            world.Entitlements.Revoke("contoso-demo", "demo-user", "payroll");
+
+            time.Advance(ttl - TimeSpan.FromSeconds(1));
+            await agent.RunAsync("What are the salary bands?");   // inside the TTL: still served
+
+            time.Advance(TimeSpan.FromSeconds(2));
+            await agent.RunAsync("What are the salary bands?");   // past the TTL: denied
         }
-        entitlements.Revoke("contoso-demo", "demo-user", "payroll");
-        await using (await scopes.BeginAsync(principal: null, "req-after"))
+        await using (await scopes.BeginAsync(principal: null, "req-new"))
         {
-            await agent.RunAsync("What are the salary bands?");
+            await agent.RunAsync("What are the salary bands?");   // a new request: denied at once
         }
 
         var results = chat.ToolResults.ToList();
-        Assert.Equal(2, results.Count);
+        Assert.Equal(4, results.Count);
         Assert.Contains("Salary bands", results[0], StringComparison.Ordinal);
-        Assert.DoesNotContain("Salary bands", results[1], StringComparison.Ordinal);
+        Assert.Contains("Salary bands", results[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("Salary bands", results[2], StringComparison.Ordinal);
+        Assert.DoesNotContain("Salary bands", results[3], StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task The_tool_output_string_contains_no_tenant_id_or_access_group()
     {
         var chat = new ScriptedToolCallingChatClient { ToolName = SmartDocsAgentTools.VectorSearch };
-        var agent = Guarded(chat, new ContextFilteringRetriever(Corpus), new ConcurrentQueue<AgentToolAuditRecord>());
+        var retriever = new AuthorizedStoreRetriever(Corpus);
+        var agent = Guarded(chat, retriever, new ConcurrentQueue<AgentToolAuditRecord>());
 
-        await agent.RunAsync("Salary bands?", options: new AgentRunOptions().With(AgentFixtures.Context(groups: "payroll")));
+        await agent.RunAsync("Salary bands?", options: new AgentRunOptions().With(retriever.Grant(AgentFixtures.Context(groups: "payroll"))));
 
         var toolResult = chat.ToolResults.Single();
         Assert.Contains("[Source 1]", toolResult, StringComparison.Ordinal);
@@ -137,10 +147,10 @@ public sealed class AgentToolBoundaryTests
     public async Task Without_the_guard_a_run_options_context_still_reaches_the_store()
     {
         var chat = new ScriptedToolCallingChatClient { ToolName = SmartDocsAgentTools.VectorSearch };
-        var retriever = new ContextFilteringRetriever(Corpus);
+        var retriever = new AuthorizedStoreRetriever(Corpus);
         var agent = SmartDocsAgent.Create(chat, retriever);
 
-        await agent.RunAsync("How much leave?", options: new AgentRunOptions().With(AgentFixtures.Context()));
+        await agent.RunAsync("How much leave?", options: new AgentRunOptions().With(retriever.Grant(AgentFixtures.Context())));
 
         Assert.Equal(1, retriever.Calls);
         Assert.Contains("Annual leave", chat.ToolResults.Single(), StringComparison.Ordinal);
@@ -150,9 +160,9 @@ public sealed class AgentToolBoundaryTests
     public async Task The_run_options_context_is_stripped_from_ChatOptions_before_the_provider_sees_it()
     {
         var chat = new ScriptedToolCallingChatClient { ToolName = SmartDocsAgentTools.VectorSearch };
-        var retriever = new ContextFilteringRetriever(Corpus);
+        var retriever = new AuthorizedStoreRetriever(Corpus);
         var agent = Guarded(chat, retriever, new ConcurrentQueue<AgentToolAuditRecord>());
-        var options = new AgentRunOptions { AdditionalProperties = new() { ["host.trace"] = "t-1" } }.With(AgentFixtures.Context());
+        var options = new AgentRunOptions { AdditionalProperties = new() { ["host.trace"] = "t-1" } }.With(retriever.Grant(AgentFixtures.Context()));
 
         await agent.RunAsync("How much leave?", options: options);
 
@@ -186,9 +196,9 @@ public sealed class AgentToolBoundaryTests
     public async Task RunWithInjectedChunksAsync_with_a_context_preloads_and_searches_as_that_caller()
     {
         var chat = new ScriptedToolCallingChatClient { ToolName = SmartDocsAgentTools.VectorSearch };
-        var retriever = new ContextFilteringRetriever(Corpus);
+        var retriever = new AuthorizedStoreRetriever(Corpus);
         var agent = SmartDocsAgent.Create(chat, retriever);
-        var context = AgentFixtures.Context(requestId: "req-injected");
+        var context = retriever.Grant(AgentFixtures.Context(requestId: "req-injected"));
 
         var answer = await SmartDocsAgent.RunWithInjectedChunksAsync(
             agent, "How much leave do I get?", new ChunkInjectorOptions(retriever, TopK: 3), context);
@@ -206,9 +216,9 @@ public sealed class AgentToolBoundaryTests
     {
         var chat = new ScriptedToolCallingChatClient { ToolName = SmartDocsAgentTools.WebSearch };
         chat.ToolArguments.Remove("topK");
-        var web = new ContextFilteringRetriever();
+        var web = new AuthorizedStoreRetriever();
         var audit = new ConcurrentQueue<AgentToolAuditRecord>();
-        var agent = SmartDocsAgent.Create(chat, new ContextFilteringRetriever(Corpus), webRetriever: new PublicWeb())
+        var agent = SmartDocsAgent.Create(chat, new AuthorizedStoreRetriever(Corpus), webRetriever: new PublicWeb())
             .AsBuilder().UseRetrievalToolGuard((r, _) => { audit.Enqueue(r); return ValueTask.CompletedTask; }).Build();
 
         await agent.RunAsync("Any news?");
@@ -232,7 +242,7 @@ public sealed class AgentToolBoundaryTests
         Assert.Null(RetrievalContextRunOptions.TryGet(null));
     }
 
-    private static AIAgent Guarded(ScriptedToolCallingChatClient chat, ContextFilteringRetriever retriever, ConcurrentQueue<AgentToolAuditRecord> audit) =>
+    private static AIAgent Guarded(ScriptedToolCallingChatClient chat, AuthorizedStoreRetriever retriever, ConcurrentQueue<AgentToolAuditRecord> audit) =>
         SmartDocsAgent.Create(chat, retriever)
             .AsBuilder()
             .UseRetrievalToolGuard((record, _) =>
