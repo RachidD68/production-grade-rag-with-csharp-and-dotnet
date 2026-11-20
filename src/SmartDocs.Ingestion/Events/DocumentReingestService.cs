@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Registry;
@@ -53,6 +54,14 @@ public sealed record DocumentReingestOptions
 
     /// <summary>The clock for the grace period and the revision stamps; the system clock by default.</summary>
     public TimeProvider? Time { get; init; }
+
+    /// <summary>
+    /// Receives the publication warnings, such as the one logged when a redelivered event is
+    /// re-chunked to another version and its pending revision is rejected
+    /// (<see cref="RejectionReasons.SupersededByRechunk"/>). <see langword="null"/> (the default)
+    /// discards them.
+    /// </summary>
+    public ILogger? Logger { get; init; }
 
     /// <summary>
     /// The tenant-aware re-chunk: given (tenant, document), produce that tenant's current chunks.
@@ -170,7 +179,7 @@ public sealed class DocumentReingestService : IDocumentReingestService
         _time = _options.Time ?? TimeProvider.System;
         _registry = registry ?? new InMemoryDocumentRegistry(_time);
         _publication = new DocumentPublicationService(
-            embedder, store, _registry, _options.IndexGeneration, _options.Publication, _options.Observers, _time);
+            embedder, store, _registry, _options.IndexGeneration, _options.Publication, _options.Observers, _time, _options.Logger);
     }
 
     /// <summary>The registry the service records into.</summary>

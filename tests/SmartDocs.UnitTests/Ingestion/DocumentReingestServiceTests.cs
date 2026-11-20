@@ -308,6 +308,32 @@ public sealed class DocumentReingestServiceTests
         Assert.Equal(new Dictionary<string, string> { ["doc-1#x"] = "x" }, await RowsAsync(inner));
     }
 
+    [Fact]
+    public async Task A_rechunked_redelivery_logs_the_superseded_warning_through_the_options_logger()
+    {
+        var logger = new CapturingLogger();
+        IReadOnlyList<DocumentChunk> source = [Chunk("doc-1", 0, "v1")];
+        var service = new DocumentReingestService(
+            (_, _) => Task.FromResult(source), new ControllableEmbedder(), new InMemoryVectorStore(),
+            options: new DocumentReingestOptions { Logger = logger });
+        await service.ReingestAsync(new DocumentChanged("doc-1", "default", 1));
+
+        // Sequence 2 is prepared, then the process dies before the publish.
+        var sha = ContentHash.Sha256Hex("chunked-once");
+        var parser = new ParserIdentity("rechunk", "1.0.0");
+        var pending = new DocumentRevision("default", "doc-1", 2,
+            RevisionFingerprint.VersionOf(sha, parser, "default", null, "Internal"),
+            sha, "rechunk:doc-1", parser, null, "Internal", DateTimeOffset.UnixEpoch);
+        await service.Publication.PrepareAsync(pending, [Chunk("doc-1", 0, "chunked-once")]);
+
+        // The same event is redelivered after a chunker change: same sequence, another version.
+        source = [Chunk("doc-1", 0, "chunked"), Chunk("doc-1", 1, "twice")];
+        Assert.True(await service.ReingestAsync(new DocumentChanged("doc-1", "default", 2)));
+
+        Assert.Contains(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning
+            && e.Message.Contains("superseded-by-rechunk", StringComparison.Ordinal));
+    }
+
     /// <summary>Options with a tenant-aware re-chunk that returns <paramref name="source"/> for every tenant.</summary>
     private static DocumentReingestOptions TenantAware(Func<IReadOnlyList<DocumentChunk>> source) =>
         new() { RechunkForTenant = (_, _, _) => Task.FromResult(source()) };
