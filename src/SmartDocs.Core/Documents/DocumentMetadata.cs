@@ -24,12 +24,20 @@ namespace SmartDocs.Core.Documents;
 /// because only <see cref="DocumentMetadata"/> members can be pre-filtered by the
 /// Qdrant, Azure AI Search and pgvector filter compilers.
 /// <para>
-/// A blank stamp (empty or whitespace) is stored as <see langword="null"/>. Store payloads
-/// can carry <c>tenant_id: ""</c> (an unset Qdrant payload field, an empty Azure AI Search or
-/// Postgres column), and <see cref="StorageKey"/> refuses a blank tenant or version, so
+/// A blank (empty or whitespace) <see cref="TenantId"/> or <see cref="DocumentVersion"/> is
+/// stored as <see langword="null"/>. Store payloads can carry <c>tenant_id: ""</c> (an unset
+/// Qdrant payload field, an empty Azure AI Search or Postgres column), and
+/// <see cref="StorageKey"/> refuses a blank tenant or version, so
 /// <see cref="DocumentChunk.StorageKey"/> would otherwise throw on every read of such a row.
-/// A blank stamp therefore reads exactly like a missing one: an unstamped row, which a
-/// <c>RetrievalContext</c> denies as unknown ownership.
+/// Both read like a missing stamp, and both fail closed: a <c>RetrievalContext</c> denies a
+/// row without a tenant as unknown ownership, and the disclosure guard denies a row without a
+/// version as unpublished.
+/// </para>
+/// <para>
+/// <see cref="AccessGroup"/> and <see cref="IndexGeneration"/> are kept as given. They do not
+/// feed <see cref="StorageKey"/>, and a missing access group means "every member of the
+/// tenant": a blank one is a group no caller holds, so it stays denied rather than becoming
+/// tenant-public.
 /// </para>
 /// </remarks>
 public sealed record DocumentMetadata(
@@ -54,7 +62,7 @@ public sealed record DocumentMetadata(
     /// The single ACL grant a caller needs to see the row. <see langword="null"/>
     /// means every member of the tenant (within their clearance).
     /// </summary>
-    public string? AccessGroup { get; init => field = NullIfBlank(value); }
+    public string? AccessGroup { get; init; }
 
     /// <summary>The <see cref="DocumentRevision.Version"/> of the indexed revision.</summary>
     public string? DocumentVersion { get; init => field = NullIfBlank(value); }
@@ -63,8 +71,8 @@ public sealed record DocumentMetadata(
     /// The index generation the row was written into. An evidence and audit stamp:
     /// readers are pinned to a generation's physical index, so it is never filtered on.
     /// </summary>
-    public string? IndexGeneration { get; init => field = NullIfBlank(value); }
+    public string? IndexGeneration { get; init; }
 
-    // A blank stamp would make StorageKey throw and would digest like a missing one.
+    // A blank tenant or version would make StorageKey throw; never widen AccessGroup this way.
     private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 }

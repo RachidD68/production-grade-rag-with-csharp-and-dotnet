@@ -1,4 +1,6 @@
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
+using static SmartDocs.UnitTests.Contracts.AuthorizationFixtures;
 
 namespace SmartDocs.UnitTests.Documents;
 
@@ -71,14 +73,22 @@ public sealed class DomainModelTests
         Assert.Null(meta.DocumentVersion);
     }
 
-    [Fact]
-    public void Blank_access_group_and_index_generation_normalize_to_null()
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void A_blank_access_group_stays_denied_under_a_retrieval_context(string blank)
     {
-        var meta = SampleMeta() with { AccessGroup = " ", IndexGeneration = "" };
+        // A blank group is not "no group": no caller holds the group "", so the row fails
+        // closed instead of becoming visible to every member of the tenant.
+        var meta = SampleMeta() with { TenantId = "tenant-a", DocumentVersion = "v1", AccessGroup = blank };
+        var withGroups = Context(tenant: "tenant-a", groups: ["hr"]);
+        var withoutGroups = Context(tenant: "tenant-a");
 
-        Assert.Null(meta.AccessGroup);
-        Assert.Null(meta.IndexGeneration);
-        Assert.Equal("tenant-a", (SampleMeta() with { TenantId = "tenant-a" }).TenantId);
+        Assert.Equal(blank, meta.AccessGroup);
+        Assert.Equal(DenialReason.GroupNotGranted, DenialClassifier.Classify(withGroups, meta));
+        Assert.False(withGroups.Permits(meta));
+        Assert.Equal(DenialReason.GroupNotGranted, DenialClassifier.Classify(withoutGroups, meta));
+        Assert.False(withoutGroups.Permits(meta));
     }
 
     [Fact]
