@@ -75,7 +75,7 @@ param apiAuthority string = '${az.environment().authentication.loginEndpoint}${t
 @description('App ID URI of the API registration (SmartDocs:Authentication:Audience). Entra ID v1.0 access tokens carry it as aud.')
 param apiAudience string = 'api://smartdocs-api-${environment}'
 
-@description('Application (client) id of the API registration in Entra ID. Entra ID v2.0 access tokens carry this GUID as aud, not the App ID URI: leave it empty and only v1.0 tokens are accepted.')
+@description('Application (client) id of the API registration in Entra ID. Entra ID v2.0 access tokens carry this GUID as aud, not the App ID URI. Left empty, every token is rejected: v2.0 tokens fail the audience, and v1.0 tokens fail the issuer of the default v2.0 apiAuthority.')
 param apiClientId string = ''
 
 var tags = {

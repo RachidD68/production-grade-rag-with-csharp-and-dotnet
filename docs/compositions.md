@@ -178,10 +178,18 @@ a GUID, not the App ID URI; v1.0 tokens carry the URI. The API accepts every
 audience in `SmartDocs:Authentication:Audience` plus the list
 `SmartDocs:Authentication:ValidAudiences` (`ValidAudiences:0`, `:1`, ...).
 The Bicep writes both forms: `ValidAudiences__0` is `apiAudience` (default
-`api://smartdocs-api-<env>`) and `ValidAudiences__1` is `apiClientId`. Pass
-`apiClientId` (a `main.bicep` parameter, empty by default) with the API's
-client id, or only v1.0 tokens are accepted. Clients request
-`api://<client-id>/.default`.
+`api://smartdocs-api-<env>`) and `ValidAudiences__1` is `apiClientId`.
+`apiClientId` is required in practice: left empty, the API rejects every
+Entra token, because v2.0 tokens fail the audience and v1.0 tokens fail the
+issuer (the default `apiAuthority` is the v2.0 endpoint, whose issuer is
+`https://login.microsoftonline.com/{tenant}/v2.0`, while v1.0 tokens carry
+`https://sts.windows.net/{tenant}/`). `staging.bicepparam` and
+`prod.bicepparam` therefore read it with
+`readEnvironmentVariable('SMARTDOCS_API_CLIENT_ID')` and no default, and the
+Provision step of `deploy-prod.yml` sets that variable from the repository
+variable of the same name and stops when it is empty. A missing value fails
+the deployment instead of shipping an API that refuses every caller. Clients
+request `api://<client-id>/.default`.
 
 **One writer.** The document and generation registries are written by one
 process, the reindex job, and read lock-free by every API instance over the

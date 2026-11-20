@@ -124,7 +124,7 @@ param storageSku string = 'Standard_LRS'
 @description('Enable the Key Vault private endpoint (off in dev).')
 param keyVaultPrivateEndpoint bool = false
 
-@description('Application (client) id of the SmartDocs API registration in Entra ID. Entra ID v2.0 access tokens carry it as aud; set it, or the API accepts only v1.0 tokens (aud = api://smartdocs-api-<env>).')
+@description('Application (client) id of the SmartDocs API registration in Entra ID. Entra ID v2.0 access tokens carry it as aud. Left empty, every token is rejected: v2.0 tokens fail the audience, and v1.0 tokens fail the issuer of the default v2.0 authority. staging/prod.bicepparam read it from SMARTDOCS_API_CLIENT_ID.')
 param apiClientId string = ''
 
 // Built-in role definition id: Key Vault Secrets User.

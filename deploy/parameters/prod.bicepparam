@@ -40,3 +40,9 @@ param storageSku = 'Standard_GZRS'
 
 // Private endpoint on; vault is not publicly reachable in prod.
 param keyVaultPrivateEndpoint = true
+
+// Entra ID: the application (client) id of the SmartDocs API registration. v2.0 access
+// tokens carry it as aud, and the v2.0 authority's issuer refuses v1.0 tokens, so without
+// it every token is rejected. deploy-prod.yml sets it from the repository variable
+// SMARTDOCS_API_CLIENT_ID; with no default, a missing variable fails the deployment.
+param apiClientId = readEnvironmentVariable('SMARTDOCS_API_CLIENT_ID')

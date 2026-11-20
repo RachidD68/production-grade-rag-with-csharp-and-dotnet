@@ -95,6 +95,12 @@ function Get-ContainerAppImages($resource) {
     return , @($resource.properties.template.containers | ForEach-Object { $_.image })
 }
 
+# prod/staging.bicepparam read the API's Entra client id from the pipeline with no default;
+# a placeholder GUID stands in for the repository variable here.
+if (-not $env:SMARTDOCS_API_CLIENT_ID) {
+    $env:SMARTDOCS_API_CLIENT_ID = '00000000-0000-0000-0000-0000000000a1'
+}
+
 foreach ($envName in 'prod', 'staging') {
     $snap = Invoke-Snapshot (Join-Path $deployDir "parameters/$envName.bicepparam")
     Assert-That "$envName snapshot succeeds" ($snap.ExitCode -eq 0) $snap.Output

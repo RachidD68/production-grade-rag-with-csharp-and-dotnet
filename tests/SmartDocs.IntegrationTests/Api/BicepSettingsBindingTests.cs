@@ -29,6 +29,7 @@ public sealed partial class BicepSettingsBindingTests
     private const string QdrantBackend = "qdrant";
     private const string ApiClientId = "11111111-2222-3333-4444-555555555555";
     private const string ReindexAlias = "smartdocs";
+    private const string ApiClientIdVariable = "SMARTDOCS_API_CLIENT_ID";
 
     // The App Service shared mount (/home/smartdocs/...) stands in for a temp folder here:
     // the readers create their folder when it is missing.
@@ -239,6 +240,52 @@ public sealed partial class BicepSettingsBindingTests
         Assert.Matches(@"apiClientId:\s*apiClientId", ReadDeployFile("main.bicep"));
     }
 
+    [Theory]
+    [InlineData("staging")]
+    [InlineData("prod")]
+    public void The_parameter_file_takes_the_api_client_id_from_the_pipeline(string environment)
+    {
+        // An empty apiClientId rejects every Entra token: v2.0 tokens carry the client id as
+        // aud, and the issuer of the v2.0 authority refuses v1.0 tokens. The parameter file
+        // reads it from the pipeline with no default, so a missing variable fails the deployment.
+        var parameters = ReadDeployFile("parameters", $"{environment}.bicepparam");
+
+        Assert.Matches(
+            @"(?m)^param apiClientId = readEnvironmentVariable\('" + ApiClientIdVariable + @"'\)\s*$",
+            parameters);
+    }
+
+    [Theory]
+    [InlineData("deploy-staging")]
+    [InlineData("deploy-prod")]
+    public void The_provision_step_passes_a_non_empty_api_client_id(string job)
+    {
+        var step = WorkflowStep(job, "Provision infrastructure (Bicep)");
+
+        Assert.Matches(ApiClientIdVariable + @":\s*\$\{\{\s*vars\." + ApiClientIdVariable + @"\s*\}\}", step);
+        Assert.Contains("test -n \"$" + ApiClientIdVariable + "\"", step, StringComparison.Ordinal);
+    }
+
+    /// <summary>The body of one job of <c>deploy-prod.yml</c>.</summary>
+    private static string WorkflowJob(string job)
+    {
+        var workflow = File.ReadAllText(FindRepoFile(Path.Combine(".github", "workflows", "deploy-prod.yml"))).ReplaceLineEndings("\n");
+        var start = workflow.IndexOf($"\n  {job}:", StringComparison.Ordinal);
+        Assert.True(start >= 0, $"deploy-prod.yml has no '{job}' job.");
+        var next = workflow.IndexOf("\n  deploy-", start + 1, StringComparison.Ordinal);
+        return next < 0 ? workflow[start..] : workflow[start..next];
+    }
+
+    /// <summary>One named step of a job of <c>deploy-prod.yml</c>, up to the next step.</summary>
+    private static string WorkflowStep(string job, string name)
+    {
+        var body = WorkflowJob(job);
+        var start = body.IndexOf($"- name: {name}", StringComparison.Ordinal);
+        Assert.True(start >= 0, $"The '{job}' job has no '{name}' step.");
+        var next = body.IndexOf("\n      - name:", start + 1, StringComparison.Ordinal);
+        return next < 0 ? body[start..] : body[start..next];
+    }
+
     private static Dictionary<string, string> BicepStateSettings() =>
         StateSetting().Matches(ReadDeployFile("modules", "appService.bicep"))
             .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value, StringComparer.Ordinal);
@@ -258,11 +305,7 @@ public sealed partial class BicepSettingsBindingTests
     [InlineData("deploy-prod")]
     public void The_deployment_runs_the_reindex_job_over_the_state_root_the_api_reads(string job)
     {
-        var workflow = File.ReadAllText(FindRepoFile(Path.Combine(".github", "workflows", "deploy-prod.yml")));
-        var start = workflow.IndexOf($"\n  {job}:", StringComparison.Ordinal);
-        Assert.True(start >= 0, $"deploy-prod.yml has no '{job}' job.");
-        var next = workflow.IndexOf("\n  deploy-", start + 1, StringComparison.Ordinal);
-        var body = next < 0 ? workflow[start..] : workflow[start..next];
+        var body = WorkflowJob(job);
 
         var run = ReindexJobRun().Match(body);
         Assert.True(run.Success, $"The '{job}' job does not run SmartDocs.Reindex with --state and --alias.");
