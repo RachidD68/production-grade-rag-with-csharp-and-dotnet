@@ -11,10 +11,14 @@
 // and append to the `models` list. The wiring works as long as the model
 // implements IEmbeddingGenerator<string, Embedding<float>> from
 // Microsoft.Extensions.AI.
+//
+// Needs a running Ollama with the models pulled: without one it prints why
+// and exits 2 instead of failing mid-run.
 
 using System.Diagnostics;
 using Microsoft.Extensions.AI;
 using OllamaSharp;
+using RagInDotNet.Samples.EmbeddingBenchmarks;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
 
@@ -35,6 +39,21 @@ var models = new (string Name, IEmbeddingGenerator<string, Embedding<float>> Gen
     ("nomic-embed-text", new OllamaApiClient(endpoint, "nomic-embed-text"), EmbeddingPrompt.Nomic),
     // ("mxbai-embed-large", new OllamaApiClient(endpoint, "mxbai-embed-large"), EmbeddingPrompt.Mxbai),
 };
+
+// The probe checks the server AND each model, so a missing Ollama or model is a clean exit 2.
+using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) })
+{
+    foreach (var (name, _, _) in models)
+    {
+        var probe = await OllamaProbe.CheckAsync(http, endpoint, name);
+        if (probe.Refusal is not null)
+        {
+            Console.Error.WriteLine($"Refused: {probe.Refusal}");
+            Console.Error.WriteLine($"Start Ollama and run 'ollama pull {name}', or set OLLAMA_ENDPOINT.");
+            return probe.ExitCode;
+        }
+    }
+}
 
 var passages = LoadPassages();
 var (similarPairs, dissimilarPairs) = LoadPairs();
@@ -80,6 +99,7 @@ if (compareNoPrefix)
 {
     Console.WriteLine("Compare the 'yes' and 'no' rows: removing the task prefixes shrinks the margin.");
 }
+return 0;
 
 async Task PrintQualityRowAsync(
     string name, string prefixFlag, int dim, double mean, long p50, long p95,
