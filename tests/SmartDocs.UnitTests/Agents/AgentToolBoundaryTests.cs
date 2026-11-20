@@ -183,6 +183,25 @@ public sealed class AgentToolBoundaryTests
     }
 
     [Fact]
+    public async Task RunWithInjectedChunksAsync_with_a_context_preloads_and_searches_as_that_caller()
+    {
+        var chat = new ScriptedToolCallingChatClient { ToolName = SmartDocsAgentTools.VectorSearch };
+        var retriever = new ContextFilteringRetriever(Corpus);
+        var agent = SmartDocsAgent.Create(chat, retriever);
+        var context = AgentFixtures.Context(requestId: "req-injected");
+
+        var answer = await SmartDocsAgent.RunWithInjectedChunksAsync(
+            agent, "How much leave do I get?", new ChunkInjectorOptions(retriever, TopK: 3), context);
+
+        // Once for the preamble, once for the model's tool call: both under the caller's context.
+        Assert.Equal([context, context], retriever.SeenContexts);
+        Assert.Contains("Annual leave is 25 days.", chat.AllText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Tenant B", chat.AllText, StringComparison.Ordinal);
+        Assert.Contains("Annual leave", answer, StringComparison.Ordinal);
+        Assert.Null(new AmbientRetrievalContextAccessor().Current);
+    }
+
+    [Fact]
     public async Task A_non_retrieval_tool_is_not_guarded()
     {
         var chat = new ScriptedToolCallingChatClient { ToolName = SmartDocsAgentTools.WebSearch };

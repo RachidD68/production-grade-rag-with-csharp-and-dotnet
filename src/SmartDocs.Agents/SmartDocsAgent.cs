@@ -3,6 +3,7 @@ using Microsoft.Extensions.AI;
 using SmartDocs.Agents.Guardrails;
 using SmartDocs.Agents.Memory;
 using SmartDocs.Core.Abstractions;
+using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Documents;
 
 namespace SmartDocs.Agents;
@@ -26,7 +27,7 @@ namespace SmartDocs.Agents;
 ///     first turn — the right primitive for "retrieval is upstream of the agent".
 ///   </description></item>
 ///   <item><description>
-///     <see cref="RunWithInjectedChunksAsync"/> is the from-scratch path: it
+///     <see cref="RunWithInjectedChunksAsync(ChatClientAgent, string, ChunkInjectorOptions, RetrievalContext?, CancellationToken)"/> is the from-scratch path: it
 ///     builds the same grounding by hand as a session preamble, with no
 ///     dependency on the provider abstraction. Kept for readers who want to see
 ///     the mechanics explicitly.
@@ -207,19 +208,39 @@ public static class SmartDocsAgent
     /// context BEFORE the first turn — unlike MAF's <c>IChatMessageInjector</c>,
     /// whose injection happens mid function-loop. See Ch 15.
     /// </summary>
+    public static Task<string> RunWithInjectedChunksAsync(
+        ChatClientAgent agent,
+        string question,
+        ChunkInjectorOptions injectorOptions,
+        CancellationToken cancellationToken = default) =>
+        RunWithInjectedChunksAsync(agent, question, injectorOptions, context: null, cancellationToken);
+
+    /// <summary>
+    /// <see cref="RunWithInjectedChunksAsync(ChatClientAgent, string, ChunkInjectorOptions, CancellationToken)"/>
+    /// as the caller <paramref name="context"/>: the pre-retrieval runs in an ambient scope of
+    /// <paramref name="context"/> (so an <c>AuthorizedVectorStore</c> reads as that caller), and
+    /// the agent runs with the context on its options (<see cref="RetrievalContextRunOptions"/>),
+    /// so its own retrieval tools search as the same caller. With a <see langword="null"/>
+    /// context it behaves like the overload without one.
+    /// </summary>
     public static async Task<string> RunWithInjectedChunksAsync(
         ChatClientAgent agent,
         string question,
         ChunkInjectorOptions injectorOptions,
+        RetrievalContext? context,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(agent);
         ArgumentException.ThrowIfNullOrWhiteSpace(question);
         ArgumentNullException.ThrowIfNull(injectorOptions);
 
-        var hits = await injectorOptions.Retriever
-            .RetrieveAsync(question, injectorOptions.TopK, cancellationToken)
-            .ConfigureAwait(false);
+        IReadOnlyList<RetrievalResult> hits;
+        using (context is null ? null : AmbientRetrievalContextAccessor.Begin(context))
+        {
+            hits = await injectorOptions.Retriever
+                .RetrieveAsync(question, injectorOptions.TopK, cancellationToken)
+                .ConfigureAwait(false);
+        }
 
         var preamble = string.Join(
             "\n",
@@ -234,7 +255,7 @@ public static class SmartDocsAgent
             $"Pre-retrieved context (use these as your [Source N] citations):\n{preamble}\n\nQuestion: {question}";
 
         var result = await agent
-            .RunAsync(firstTurn, session, options: null, cancellationToken: cancellationToken)
+            .RunAsync(firstTurn, session, options: context is null ? null : new AgentRunOptions().With(context), cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
         return result.Text ?? string.Empty;
@@ -277,7 +298,7 @@ public static class SmartDocsAgent
 }
 
 /// <summary>
-/// Options for <see cref="SmartDocsAgent.RunWithInjectedChunksAsync"/>.
+/// Options for <see cref="SmartDocsAgent.RunWithInjectedChunksAsync(ChatClientAgent, string, ChunkInjectorOptions, RetrievalContext?, CancellationToken)"/>.
 /// Pairs a retriever with the top-K count for the hand-built pre-turn
 /// preamble (see Ch 15; the framework-native equivalent is
 /// <see cref="RetrievedChunksContextProvider"/>).
