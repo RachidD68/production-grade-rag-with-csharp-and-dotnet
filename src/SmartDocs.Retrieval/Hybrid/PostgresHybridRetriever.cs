@@ -293,11 +293,16 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
     /// </para>
     /// <para>
     /// The legs are joined back to the table on <see cref="PostgresHybridOptions.RowKeyColumn"/>
-    /// when one is configured. Otherwise the key is the storage key,
-    /// <c>jsonb_build_array(tenant_id, chunk_id, document_version)</c> (a <c>jsonb</c>
-    /// value, so a <see langword="null"/> stamp compares equal to itself and the
-    /// <c>FULL OUTER JOIN</c> stays hash- and merge-joinable); a table with neither a
-    /// tenant nor a version column keys by the chunk id alone, as in the first edition.
+    /// when one is configured. Otherwise the key is the storage key (tenant, chunk id,
+    /// version), carried by the legs as three separate columns (<c>key_chunk_id</c>,
+    /// <c>key_tenant_id</c>, <c>key_document_version</c>). The <c>FULL OUTER JOIN</c> and the
+    /// join back to the table match the chunk id by plain equality and each stamp with
+    /// <c>IS NOT DISTINCT FROM</c>, so a <see langword="null"/> stamp (a pre-tenancy row)
+    /// matches itself and only itself. Plain equality on the chunk-id column is what lets
+    /// an index on it serve the join back (the stamp comparisons are residual filters on
+    /// the rows that index returns); a join on an expression built over the columns could
+    /// not use one. A table with neither a tenant nor a version column keys by the chunk
+    /// id alone, as in the first edition.
     /// </para>
     /// </remarks>
     internal static string BuildHybridSql(
@@ -312,7 +317,7 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
         // from user input, and are quoted.
         var table = Quote(tableName ?? o.TableName);
         var id = Quote(o.ChunkIdColumn);
-        var (rowKey, joinKey) = RowKey(o);
+        var key = RowKey(o);
         var docId = Quote(o.DocumentIdColumn);
         var idx = Quote(o.ChunkIndexColumn);
         var text = Quote(o.TextColumn);
@@ -341,14 +346,14 @@ public sealed class PostgresHybridRetriever : IRetriever, IAsyncDisposable
         var sb = new StringBuilder();
         sb.Append(CultureInfo.InvariantCulture, $@"
 WITH dense AS (
-    SELECT {rowKey} AS row_key,
+    SELECT {key.Leg},
            ROW_NUMBER() OVER (ORDER BY {emb} <=> @embedding::vector) AS rank
     FROM {table}{denseWhere}
     ORDER BY {emb} <=> @embedding::vector
     LIMIT (@topk * {o.CandidateMultiplier})
 ),
 sparse AS (
-    SELECT {rowKey} AS row_key,
+    SELECT {key.Leg},
            ROW_NUMBER() OVER (
                ORDER BY ts_rank_cd({ts}, websearch_to_tsquery('{cfg}', @query)) DESC
            ) AS rank
@@ -357,47 +362,84 @@ sparse AS (
     LIMIT (@topk * {o.CandidateMultiplier})
 ),
 fused AS (
-    SELECT COALESCE(d.row_key, s.row_key) AS row_key,
+    SELECT {key.Fused},
            COALESCE(1.0 / ({RrfConstant} + d.rank), 0.0)
          + COALESCE(1.0 / ({RrfConstant} + s.rank), 0.0) AS score
     FROM dense d
-    FULL OUTER JOIN sparse s ON d.row_key = s.row_key
+    FULL OUTER JOIN sparse s ON {key.LegJoin}
 )
 SELECT t.{id}, t.{docId}, t.{idx}, t.{text}, f.score,
        t.{silo}, t.{dept}, t.{office}, t.{conf}, t.{docType},
        t.{fy}, t.{author}, t.{modified}, t.{title}, t.{start}, t.{end},
        {stamps}
 FROM fused f
-JOIN {table} t ON {joinKey} = f.row_key{outerWhere}
+JOIN {table} t ON {key.TableJoin}{outerWhere}
 ORDER BY f.score DESC
 LIMIT @topk;");
         return sb.ToString();
     }
 
     /// <summary>
-    /// The row key the legs select and the expression the outer select joins it on:
-    /// the configured <see cref="PostgresHybridOptions.RowKeyColumn"/>, else the storage
-    /// key built from the tenant, chunk-id and version columns, else the chunk id.
+    /// The row key of the fusion: the configured <see cref="PostgresHybridOptions.RowKeyColumn"/>,
+    /// else the storage key built from the tenant, chunk-id and version columns, else the
+    /// chunk id.
     /// </summary>
-    private static (string Leg, string Join) RowKey(PostgresHybridOptions o)
+    /// <remarks>
+    /// The storage key is three separate columns, never one value computed from them, so
+    /// the join back to the table compares <c>t.{chunk_id}</c> by plain equality and an
+    /// index on that column can serve it. The stamps compare with <c>IS NOT DISTINCT FROM</c>
+    /// (a null stamp matches a null stamp). A stamp column the table does not have is
+    /// selected as <c>NULL::text</c> by the legs and left out of both joins.
+    /// </remarks>
+    private static RowKeyShape RowKey(PostgresHybridOptions o)
     {
         if (o.RowKeyColumn is { } column)
         {
-            var key = Quote(column);
-            return (key, "t." + key);
+            return SingleColumn(Quote(column));
         }
         var id = Quote(o.ChunkIdColumn);
         if (o.TenantIdColumn is null && o.DocumentVersionColumn is null)
         {
-            return (id, "t." + id);
+            return SingleColumn(id);
         }
+
         var tenant = o.TenantIdColumn is null ? null : Quote(o.TenantIdColumn);
         var version = o.DocumentVersionColumn is null ? null : Quote(o.DocumentVersionColumn);
-        return (StorageKeyExpression(tenant, id, version, string.Empty), StorageKeyExpression(tenant, id, version, "t."));
+        var leg = $"{id} AS {KeyChunkId}, {tenant ?? "NULL::text"} AS {KeyTenantId}, {version ?? "NULL::text"} AS {KeyDocumentVersion}";
+        var fused = string.Join(", ", new[] { KeyChunkId, KeyTenantId, KeyDocumentVersion }
+            .Select(k => $"COALESCE(d.{k}, s.{k}) AS {k}"));
+
+        var legJoin = new StringBuilder($"d.{KeyChunkId} = s.{KeyChunkId}");
+        var tableJoin = new StringBuilder($"t.{id} = f.{KeyChunkId}");
+        foreach (var (stamp, alias) in new[] { (tenant, KeyTenantId), (version, KeyDocumentVersion) })
+        {
+            if (stamp is null)
+            {
+                continue;
+            }
+            legJoin.Append(CultureInfo.InvariantCulture, $" AND d.{alias} IS NOT DISTINCT FROM s.{alias}");
+            tableJoin.Append(CultureInfo.InvariantCulture, $" AND t.{stamp} IS NOT DISTINCT FROM f.{alias}");
+        }
+        return new RowKeyShape(leg, fused, legJoin.ToString(), tableJoin.ToString());
     }
 
-    private static string StorageKeyExpression(string? tenant, string id, string? version, string qualifier) =>
-        $"jsonb_build_array({(tenant is null ? "NULL::text" : qualifier + tenant)}, {qualifier}{id}, {(version is null ? "NULL::text" : qualifier + version)})";
+    private static RowKeyShape SingleColumn(string column) => new(
+        $"{column} AS row_key",
+        "COALESCE(d.row_key, s.row_key) AS row_key",
+        "d.row_key = s.row_key",
+        $"t.{column} = f.row_key");
+
+    // Output names of the storage-key parts. Fixed, unquoted lower-case aliases: they never
+    // collide with a configured (quoted) column name of the outer select.
+    private const string KeyChunkId = "key_chunk_id";
+    private const string KeyTenantId = "key_tenant_id";
+    private const string KeyDocumentVersion = "key_document_version";
+
+    /// <summary>
+    /// The SQL fragments of a row key: what each leg selects, what the fused CTE selects,
+    /// the <c>FULL OUTER JOIN</c> condition between the legs, and the join back to the table.
+    /// </summary>
+    private readonly record struct RowKeyShape(string Leg, string Fused, string LegJoin, string TableJoin);
 
     /// <summary>
     /// Renders a dense vector as a pgvector text literal (<c>[v0,v1,...]</c>),

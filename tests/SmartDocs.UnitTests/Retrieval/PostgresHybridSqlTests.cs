@@ -141,9 +141,45 @@ public sealed class PostgresHybridSqlTests
 
         // Two versions of doc-1#0 are two rows: keyed by (tenant, chunk id, version), each
         // fused entry joins back to exactly its own row, never to every version of the chunk.
-        Assert.Equal(2, CountOf(sql, "SELECT jsonb_build_array(\"tenant_id\", \"chunk_id\", \"document_version\") AS row_key"));
-        Assert.Contains("ON jsonb_build_array(t.\"tenant_id\", t.\"chunk_id\", t.\"document_version\") = f.row_key", sql, StringComparison.Ordinal);
+        // The legs carry the three key parts as separate columns.
+        Assert.Equal(2, CountOf(sql, "SELECT \"chunk_id\" AS key_chunk_id, \"tenant_id\" AS key_tenant_id, \"document_version\" AS key_document_version,"));
+        Assert.Contains(
+            "FULL OUTER JOIN sparse s ON d.key_chunk_id = s.key_chunk_id "
+            + "AND d.key_tenant_id IS NOT DISTINCT FROM s.key_tenant_id "
+            + "AND d.key_document_version IS NOT DISTINCT FROM s.key_document_version",
+            sql, StringComparison.Ordinal);
         Assert.DoesNotContain("SELECT \"chunk_id\" AS row_key", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildHybridSql_joins_the_table_back_on_plain_chunk_id_equality_so_an_index_can_serve_it()
+    {
+        var sql = PostgresHybridRetriever.BuildHybridSql(new PostgresHybridOptions());
+
+        // The outer join compares the indexed column itself, never an expression built over
+        // it, so a btree on chunk_id (or the primary key) serves the lookup; the null-safe
+        // stamp comparisons are residual filters on the rows that index scan returns.
+        Assert.Contains(
+            "JOIN \"chunks\" t ON t.\"chunk_id\" = f.key_chunk_id "
+            + "AND t.\"tenant_id\" IS NOT DISTINCT FROM f.key_tenant_id "
+            + "AND t.\"document_version\" IS NOT DISTINCT FROM f.key_document_version",
+            sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("jsonb_build_array(t.", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("jsonb_build_array", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildHybridSql_keys_an_unmapped_stamp_as_a_null_key_part()
+    {
+        var sql = PostgresHybridRetriever.BuildHybridSql(new PostgresHybridOptions { DocumentVersionColumn = null });
+
+        // No version column: the legs select NULL for that key part and the outer join
+        // compares only the parts the table has.
+        Assert.Equal(2, CountOf(sql, "SELECT \"chunk_id\" AS key_chunk_id, \"tenant_id\" AS key_tenant_id, NULL::text AS key_document_version,"));
+        Assert.Contains(
+            "JOIN \"chunks\" t ON t.\"chunk_id\" = f.key_chunk_id AND t.\"tenant_id\" IS NOT DISTINCT FROM f.key_tenant_id\n",
+            sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"document_version\"", sql, StringComparison.Ordinal);
     }
 
     [Fact]
