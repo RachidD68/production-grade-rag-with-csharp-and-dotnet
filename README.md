@@ -99,7 +99,7 @@ dotnet build RAG-in-DotNet.slnx
 dotnet test
 ```
 
-Open `RAG-in-DotNet.slnx` once and every project loads together. On a clean clone with no local services, `dotnet test` reports **1721 passed and 24 skipped**: the ONNX real-model test, 21 live-service tests (Qdrant, Azure AI Search, PostgreSQL and Ollama) and the two version-pair failure-lab tests, which build a second project and run only with `RUN_BUILD_LABS=1`. Each skipped test names the `RUN_*_INTEGRATION=1` gate and the service it needs; see `docs/local-setup.md`.
+Open `RAG-in-DotNet.slnx` once and every project loads together. On a clean clone with no local services, `dotnet test` reports **1992 passed and 33 skipped** (the D7 freeze run, ADR-0019): the ONNX real-model test, which stays skipped until you supply the bge-reranker-v2-m3 model files and remove its `Skip`; 30 live-service tests (Qdrant, Azure AI Search, PostgreSQL and Ollama), each naming the `RUN_*_INTEGRATION=1` gate and the service it needs; and the two version-pair failure-lab tests, which build a second project and run only with `RUN_BUILD_LABS=1`; see `docs/local-setup.md`.
 
 ### Run a sample
 
