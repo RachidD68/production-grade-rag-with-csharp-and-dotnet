@@ -42,6 +42,18 @@ Outside OfflineDemo, `/api/ask` and `/api/ask/stream` require an
 authenticated caller. Every request runs inside a `RetrievalContext` that
 `RetrievalScopeMiddleware` begins; see [authorization.md](authorization.md).
 
+**SSE wire format (second edition).** `/api/ask/stream` sends `sources`,
+`token`*, `citations` and `done`, with `error` in place of the last two
+when the stream fails. Two payloads changed shape for parity with
+`/api/ask`: `citations` was a bare JSON array and is now an object
+`{ "citations": [...], "requestId": "...", "indexGeneration": "..." }`, and
+`done` was empty and is now `{ "requestId", "indexGeneration", "queryId",
+"strategy" }`. A client written against the first edition must read
+`citations.citations` instead of the array. Nothing in this repository
+parses the old shapes: `tools/SmartDocs.SmokeTest` checks only the event
+names (`sources`, `done`) and the token data, `tools/SmartDocs.LoadTest` does
+not read the payloads, and no sample calls the stream.
+
 ## Revocation SLA
 
 How long a revoked grant can still be served, per composition. The
@@ -163,7 +175,11 @@ Three things must line up with the reindex job (`tools/SmartDocs.Reindex`):
   pointer some other writer moves;
 - tokens must carry `tid` and `sub` claims (inbound claim mapping is off).
   With a signing key, `SmartDocs:Authentication:Issuer` is required and every
-  token's `iss` must equal it.
+  token's `iss` must equal it. The key is accepted in Staging as well as
+  Development by design: LocalReference is the self-hosted rehearsal of the
+  full contract, and it runs only in those two environments, so the key can
+  never reach Production. The Azure staging slot runs AzureReference, which
+  refuses a signing key in every environment.
 
 ### AzureReference
 

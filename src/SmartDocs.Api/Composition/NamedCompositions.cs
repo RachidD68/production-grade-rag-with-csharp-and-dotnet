@@ -308,6 +308,8 @@ public static class CompositionValidator
         {
             missing.Add($"{CompositionKeys.Audience} is required.");
         }
+        // A symmetric key is accepted by LocalReference only. That it also runs in Staging is by
+        // design: LocalReference is refused in Production, so the key never reaches it.
         var hasKey = !string.IsNullOrWhiteSpace(choices.SigningKey);
         if (hasKey && profile.Name != SmartDocsComposition.LocalReference)
         {
