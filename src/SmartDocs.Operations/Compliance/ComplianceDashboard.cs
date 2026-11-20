@@ -67,6 +67,8 @@ public sealed record ComplianceMetrics(
 /// recorded (<see cref="AuditEntry.RetrievedEvidence"/>). A cited row erased since, or one
 /// the reviewer may not see, withholds its citation and the answer text; a source in the
 /// answer's context that is gone now withholds the answer text even when it was not cited.
+/// Such a source is listed in <see cref="AuditReplay.AnsweredFrom"/> without its document id
+/// and section path.
 /// </remarks>
 public sealed class ComplianceDashboard
 {
@@ -131,7 +133,7 @@ public sealed class ComplianceDashboard
             Response: withheld ? CitationReauthorizer.WithheldAnswer : row.Response,
             AnswerWithheld: withheld,
             Citations: citations,
-            AnsweredFrom: row.RetrievedEvidence ?? [],
+            AnsweredFrom: [.. (row.RetrievedEvidence ?? []).Select(e => replay.Visible.Contains(e.StorageKey) ? e : Conceal(e))],
             IndexGeneration: row.IndexGeneration,
             AclChangedSinceAnswer: row.AclPolicyVersion is { } then && !string.Equals(then, reviewer.AclPolicyVersion, StringComparison.Ordinal),
             WithheldCount: citations.Count(c => c.Status == CitationStatus.Withheld),
@@ -140,6 +142,16 @@ public sealed class ComplianceDashboard
             MissingEvidenceCount = missing,
         };
     }
+
+    // A source the reviewer may not see now (denied, or gone so it cannot be checked)
+    // keeps its pin (key, hash, offsets, generation) but not where it sits: the document
+    // id and the section path are metadata of the source, not identity.
+    private static EvidenceIdentity Conceal(EvidenceIdentity evidence) =>
+        evidence with
+        {
+            DocumentId = string.Empty,
+            Locator = evidence.Locator with { SectionPath = null },
+        };
 
     // The keys the answer saw: the recorded evidence identities, plus the keys the
     // citations pinned (a row written before RetrievedEvidence existed has only those).
@@ -200,7 +212,13 @@ public sealed class ComplianceDashboard
 /// <param name="Response">The answer text, or <see cref="CitationReauthorizer.WithheldAnswer"/> when <paramref name="AnswerWithheld"/>.</param>
 /// <param name="AnswerWithheld">True when a cited row is withheld, a supplied row is denied, or a source of the answer's context is gone (fail closed).</param>
 /// <param name="Citations">The replayed citations (withheld, changed since the answer, or as recorded).</param>
-/// <param name="AnsweredFrom">The evidence identity the row recorded for each source in context.</param>
+/// <param name="AnsweredFrom">
+/// The evidence identity the row recorded for each source in context. A source the reviewer
+/// may see now (found under its pinned key and permitted by the guard) is shown as recorded;
+/// any other one (denied, erased or replaced) keeps its pin (storage key, text hash, offsets,
+/// generation) with its document id blanked and no section path. The chunk id stays as part
+/// of the pin; a chunk id built from the document id still names it.
+/// </param>
 /// <param name="IndexGeneration">The generation the answer was pinned to.</param>
 /// <param name="AclChangedSinceAnswer">True when the reviewer's entitlements digest differs from the one the answer was produced under.</param>
 /// <param name="WithheldCount">How many citations were withheld.</param>

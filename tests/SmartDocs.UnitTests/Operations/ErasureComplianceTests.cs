@@ -265,11 +265,56 @@ public sealed class ErasureComplianceTests
         Assert.Equal(row.Response, before.Response);
         Assert.False(before.AclChangedSinceAnswer);
         Assert.Equal(AuthorizationWorld.Generation, before.IndexGeneration);
-        Assert.Equal(row.RetrievedEvidence, before.AnsweredFrom);
+        Assert.Equal(row.RetrievedEvidence, before.AnsweredFrom);   // every row still visible: shown as recorded
+        Assert.Equal(string.Empty, after.AnsweredFrom[0].DocumentId); // the budget row is denied now
+        Assert.Equal(row.RetrievedEvidence![1], after.AnsweredFrom[1]);
         Assert.True(after.AnswerWithheld);
         Assert.Equal(CitationReauthorizer.WithheldAnswer, after.Response);
         Assert.True(after.AclChangedSinceAnswer);
         Assert.Equal(1, after.WithheldCount);
+    }
+
+    private static DocumentChunk InSection(DocumentChunk chunk, string sectionPath) =>
+        chunk with { Locator = new EvidenceLocator(chunk.StartCharOffset, chunk.EndCharOffset, SectionPath: sectionPath) };
+
+    [Fact]
+    public async Task The_dashboard_hides_the_document_and_section_of_a_source_the_reviewer_is_denied()
+    {
+        var (world, alice, budget, leave, answer) = await AnsweredAsync();
+        budget = InSection(budget, "Finance > Budget 2026 > Freeze");
+        leave = InSection(leave, "HR > Leave");
+        var row = AuditRow(alice, answer, budget, leave);
+        world.Entitlements.Revoke("tenant-a", "alice", "finance");
+        var reviewer = world.Grant("tenant-a", "alice", "Internal");
+
+        var replay = await new ComplianceDashboard(reauthorizer: new CitationReauthorizer(world.Guard))
+            .ReplayAsync(reviewer, row, new InMemoryChunkLookup([budget, leave]));
+
+        Assert.True(replay.AnswerWithheld);
+        var denied = replay.AnsweredFrom[0];
+        Assert.Equal(string.Empty, denied.DocumentId);
+        Assert.Null(denied.Locator.SectionPath);
+        Assert.Equal(budget.StorageKey, denied.StorageKey);
+        Assert.Equal(row.RetrievedEvidence![1], replay.AnsweredFrom[1]);
+    }
+
+    [Fact]
+    public async Task The_dashboard_hides_the_document_and_section_of_an_erased_source_of_a_withheld_answer()
+    {
+        var (world, alice, budget, leave, _) = await AnsweredAsync();
+        budget = InSection(budget, "Finance > Budget 2026 > Freeze");
+        const string text = "Leave is 25 days [Source 1].";
+        var answer = new ExplanationContext(text, 0.9, CitationPipeline.ExtractCitations(text, [Hit(leave), Hit(budget)]), [], "chat-model", "1");
+        var row = AuditRow(alice, answer, leave, budget);
+
+        var replay = await new ComplianceDashboard(reauthorizer: new CitationReauthorizer(world.Guard))
+            .ReplayAsync(alice, row, new InMemoryChunkLookup([leave]));
+
+        Assert.True(replay.AnswerWithheld);
+        Assert.Equal(row.RetrievedEvidence![0], replay.AnsweredFrom[0]);
+        Assert.Equal(string.Empty, replay.AnsweredFrom[1].DocumentId);
+        Assert.Null(replay.AnsweredFrom[1].Locator.SectionPath);
+        Assert.DoesNotContain(replay.AnsweredFrom, e => e.DocumentId == "doc-fin");
     }
 
     [Fact]

@@ -251,7 +251,8 @@ public sealed class ExplanationPanel
 /// <summary>The replay steps the explanation panel and the compliance dashboard share.</summary>
 internal static class CitationReplays
 {
-    public sealed record Result(IReadOnlyList<Citation> Citations, bool AnswerWithheld);
+    /// <summary>The replayed citations, whether the answer is withheld, and the keys of the supplied rows the viewer may still see.</summary>
+    public sealed record Result(IReadOnlyList<Citation> Citations, bool AnswerWithheld, IReadOnlySet<StorageKey> Visible);
 
     /// <summary>
     /// Reauthorize <paramref name="citations"/> against <paramref name="evidence"/>, then
@@ -275,7 +276,7 @@ internal static class CitationReplays
             c.Status is CitationStatus.Withheld or CitationStatus.InvalidMarker || c.ContentSha256 is null
                 ? c
                 : CheckAgainst(c, permitted.GetValueOrDefault(new StorageKey(c.TenantId, c.ChunkId, c.DocumentVersion))))];
-        return new Result(rechecked, replay.AnyDenied);
+        return new Result(rechecked, replay.AnyDenied, permitted.Keys.ToHashSet());
     }
 
     private static Citation CheckAgainst(Citation citation, DocumentChunk? current) =>
