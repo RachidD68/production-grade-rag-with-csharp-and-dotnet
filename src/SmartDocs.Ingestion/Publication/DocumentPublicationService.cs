@@ -443,7 +443,19 @@ public sealed partial class DocumentPublicationService
                     && !string.Equals(e.Revision.Version, revision.Version, StringComparison.Ordinal))
                 .Select(e => e.Revision.Version)
                 .ToList();
-            var result = await _registry.RecordRechunkedAsync(key, entry, record.Revision, cancellationToken).ConfigureAwait(false);
+            RegistryWriteResult result;
+            try
+            {
+                result = await _registry.RecordRechunkedAsync(key, entry, record.Revision, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                // The rows are already upserted but in no manifest: a registry that does not
+                // override RecordRechunkedAsync (its default body throws NotSupportedException),
+                // or one that fails, must not leave them behind.
+                await DeleteUnrecordedAsync(key, revision, rows).ConfigureAwait(false);
+                throw;
+            }
             if (result.Succeeded)
             {
                 Log.SupersededByRechunk(_logger, key.TenantId, key.DocumentId, revision.SourceSequence, string.Join(", ", superseded), revision.Version);

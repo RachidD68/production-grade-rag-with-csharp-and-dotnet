@@ -34,8 +34,14 @@ var reingest = new DocumentReingestService(
     {
         IndexGeneration = "gen-0",
         RechunkForTenant = (tenantId, documentId, ct) => LoadAndChunkAsync(tenantId, documentId, ct),
+        Logger = loggerFactory.CreateLogger<DocumentReingestService>(),
     });
 ```
+
+Set `DocumentReingestOptions.Logger` to receive the publication warnings. The one to watch
+is `superseded-by-rechunk`: a redelivered event was re-chunked to another version (after a
+chunker change, say), so its pending revision was rejected and the new version published in
+its place. Left `null` (the default), the warnings are discarded.
 
 ## Reading erasure tombstones from another process
 

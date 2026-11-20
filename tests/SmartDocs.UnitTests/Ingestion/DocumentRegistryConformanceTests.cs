@@ -1,6 +1,8 @@
 using SmartDocs.Core.Documents;
 using SmartDocs.Core.Registry;
+using SmartDocs.Ingestion.Publication;
 using SmartDocs.Ingestion.Registry;
+using SmartDocs.Retrieval.VectorStores;
 using static SmartDocs.UnitTests.Ingestion.RegistryFixtures;
 
 namespace SmartDocs.UnitTests.Ingestion;
@@ -305,6 +307,76 @@ public sealed class DocumentRegistryDefaultMemberTests
 
         Assert.Contains(nameof(MinimalRegistry), ex.Message, StringComparison.Ordinal);
         Assert.Contains(nameof(IDocumentRegistry.RecordRechunkedAsync), ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_rechunk_on_a_registry_without_RecordRechunkedAsync_deletes_the_rows_it_upserted()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 11, 19, 8, 0, 0, TimeSpan.Zero));
+        var registry = new FirstEditionRegistry(new InMemoryDocumentRegistry(clock));
+        var store = new InMemoryVectorStore();
+        var service = new DocumentPublicationService(
+            new DocumentReingestServiceTests.ControllableEmbedder(), store, registry, "gen-0", time: clock);
+        var key = Key();
+        var pending = Revision(key, 1, "chunked-once");
+        await service.PrepareAsync(pending, Chunks("chunked-once", 1));
+
+        // The same event is redelivered after a chunker change: same sequence, another version.
+        var rechunked = Revision(key, 1, "chunked-twice");
+        await Assert.ThrowsAsync<NotSupportedException>(() => service.PrepareAsync(rechunked, Chunks("chunked-twice", 2)));
+
+        // The re-chunked rows were upserted before the registry refused them: none is left behind.
+        var rows = (await store.SearchAsync(new ReadOnlyMemory<float>([1f, 1f]), topK: 100)).Select(h => h.Chunk).ToList();
+        var row = Assert.Single(rows);
+        Assert.Equal(pending.Version, row.Metadata.DocumentVersion);
+    }
+
+    private static IReadOnlyList<DocumentChunk> Chunks(string content, int count) =>
+        [.. Enumerable.Range(0, count).Select(i => new DocumentChunk(
+            $"doc-1#{i}", "doc-1", i, $"{content}-{i}", i * 10, i * 10 + 5,
+            new DocumentMetadata("doc-1", "hr-policies", "HR", "Paris", "Internal", "Policy",
+                2026, "x", new DateOnly(2026, 1, 1), "x")))];
+
+    /// <summary>A working registry written against the first-edition interface: it does not override the new member.</summary>
+    private sealed class FirstEditionRegistry(IDocumentRegistry inner) : IDocumentRegistry
+    {
+        public RegistryDurability Durability => inner.Durability;
+
+        public Task<DocumentRecord?> GetAsync(DocumentKey key, CancellationToken cancellationToken = default) =>
+            inner.GetAsync(key, cancellationToken);
+
+        public Task<IReadOnlyDictionary<DocumentKey, string?>> GetPublishedVersionsAsync(
+            IReadOnlyCollection<DocumentKey> keys, CancellationToken cancellationToken = default) =>
+            inner.GetPublishedVersionsAsync(keys, cancellationToken);
+
+        public Task<IReadOnlyDictionary<StorageKey, string?>> GetOwnersAsync(
+            string indexGeneration, IReadOnlyCollection<StorageKey> keys, CancellationToken cancellationToken = default) =>
+            inner.GetOwnersAsync(indexGeneration, keys, cancellationToken);
+
+        public IAsyncEnumerable<DocumentRecord> ListAsync(
+            string indexGeneration, string? tenantId = null, CancellationToken cancellationToken = default) =>
+            inner.ListAsync(indexGeneration, tenantId, cancellationToken);
+
+        public Task<RegistryWriteResult> RecordPreparedAsync(
+            DocumentKey key, RevisionEntry prepared, long expectedRevision, CancellationToken cancellationToken = default) =>
+            inner.RecordPreparedAsync(key, prepared, expectedRevision, cancellationToken);
+
+        public Task<RegistryWriteResult> AcknowledgeSequenceAsync(
+            DocumentKey key, long sourceSequence, long expectedRevision, CancellationToken cancellationToken = default) =>
+            inner.AcknowledgeSequenceAsync(key, sourceSequence, expectedRevision, cancellationToken);
+
+        public Task<RegistryWriteResult> SetStateAsync(
+            DocumentKey key, string version, PublicationState state, long expectedRevision,
+            string? reason = null, CancellationToken cancellationToken = default) =>
+            inner.SetStateAsync(key, version, state, expectedRevision, reason, cancellationToken);
+
+        public Task<RegistryWriteResult> PublishAsync(
+            DocumentKey key, string version, long expectedRevision, CancellationToken cancellationToken = default) =>
+            inner.PublishAsync(key, version, expectedRevision, cancellationToken);
+
+        public Task<RegistryWriteResult> TombstoneAsync(
+            DocumentKey key, long expectedRevision, CancellationToken cancellationToken = default) =>
+            inner.TombstoneAsync(key, expectedRevision, cancellationToken);
     }
 
     private sealed class MinimalRegistry : IDocumentRegistry

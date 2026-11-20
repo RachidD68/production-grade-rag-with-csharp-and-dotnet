@@ -72,7 +72,9 @@ public interface IDocumentRegistry : IDocumentRegistryReader
     /// first-edition interface still compiles. The default throws
     /// <see cref="NotSupportedException"/>: such a registry cannot take a redelivered event that
     /// re-chunks to another version, and <c>DocumentPublicationService</c> surfaces that as the
-    /// exception instead of silently recording a second pending revision. Override it, in one
+    /// exception instead of silently recording a second pending revision. Before rethrowing, it
+    /// deletes the re-chunked rows it had already upserted, so no unrecorded row is left in the
+    /// store. Override it, in one
     /// atomic compare-and-swap like the other writes, to support re-chunked redeliveries;
     /// <see cref="InMemoryDocumentRegistry"/> and the file registry both do.
     /// </remarks>
