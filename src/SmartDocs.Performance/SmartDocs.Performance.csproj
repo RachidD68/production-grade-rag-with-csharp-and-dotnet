@@ -11,11 +11,11 @@
     <!-- IDistributedCache (response/retrieval caches, Ch 21) + MemoryDistributedCache
          (the in-memory IDistributedCache used by the unit tests and the dev inner
          loop). The Redis-backed implementation comes from this same package; the
-         version is pinned centrally at 10.0.9 — no new pin. -->
+         version is pinned centrally — no new pin. -->
     <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <!-- Binds the dated per-deployment price table (Cost/TokenPriceTable, Ch 21).
-         Already pinned centrally at 10.0.14 — no new pin. -->
+         Already pinned centrally — no new pin. -->
     <PackageReference Include="Microsoft.Extensions.Configuration.Binder" />
     <PackageReference Include="Microsoft.Extensions.Http" />
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" />

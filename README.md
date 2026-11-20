@@ -68,8 +68,8 @@ Nine appendices follow: worked exercise solutions, a design-pattern quick refere
 
 - **.NET 10** (LTS) / **C# 14**
 - **Microsoft Agent Framework 1.28.0**
-- **Microsoft.Extensions.AI 10.11.0**, **ModelContextProtocol 2.4.0**
-- .NET runtime **10.0.14** or later (October 2026 security servicing)
+- **Microsoft.Extensions.AI 10.11.1**, **ModelContextProtocol 2.4.0**
+- .NET runtime **10.0.15** or later (November 2026 servicing)
 - Visual Studio 2026, or VS Code with the C# Dev Kit
 
 Every package version is pinned centrally in `Directory.Packages.props` (Central Package Management); individual `.csproj` files reference packages without version numbers.

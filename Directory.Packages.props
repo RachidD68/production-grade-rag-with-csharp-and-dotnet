@@ -20,7 +20,8 @@
       bumps deliberately, not by floating on a range. Verify against the
       release notes when upgrading.
       Release notes: https://github.com/microsoft/agent-framework/releases/tag/dotnet-1.28.0
-      Bump rationale: docs/decisions/0019-maf-1.28-mcp-2.4.md (rehearsal; 0018 is the 1.27 record)
+      Bump rationale: docs/decisions/0019-maf-1.28-mcp-2.4.md (the D7 freeze cohort,
+      accepted 2026-11-20; supersedes 0018, which stays the record of the 1.27 bump)
     -->
     <PackageVersion Include="Microsoft.Agents.AI" Version="1.28.0" />
     <PackageVersion Include="Microsoft.Agents.AI.Abstractions" Version="1.28.0" />
@@ -42,30 +43,31 @@
   <ItemGroup Label="Microsoft.Extensions.AI — unified IChatClient / IEmbeddingGenerator">
     <!-- MAF 1.28.0 and ModelContextProtocol 2.4.0 both declare MEAI (and
          .Abstractions) >= 10.11.0 as their floor, and MAF.OpenAI 1.28.0 declares
-         MEAI.OpenAI >= 10.11.0; the whole family stays on 10.11.0 together. -->
-    <PackageVersion Include="Microsoft.Extensions.AI" Version="10.11.0" />
-    <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.0" />
-    <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.0" />
+         MEAI.OpenAI >= 10.11.0. The whole family takes the 10.11.1 servicing patch
+         together (ADR-0019); 11.0.0 is not adopted (decision D-B). -->
+    <PackageVersion Include="Microsoft.Extensions.AI" Version="10.11.1" />
+    <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.1" />
+    <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.1" />
   </ItemGroup>
 
   <ItemGroup Label="Microsoft.Extensions.AI.Evaluation — first-party .NET eval (Ch 20)">
-    <!-- Evaluation / Quality / Reporting ship stable on the 10.11.0 line; Safety
+    <!-- Evaluation / Quality / Reporting ship stable on the 10.11.1 line; Safety
          and NLP are preview-only on that line (user-approved). Some evaluators
          (RTC, the 10.9 agent-quality trio, etc.) are gated behind the AIEVAL001
          experimental diagnostic — the eval sample projects add
          <NoWarn>$(NoWarn);AIEVAL001</NoWarn>. -->
-    <PackageVersion Include="Microsoft.Extensions.AI.Evaluation" Version="10.11.0" />
-    <PackageVersion Include="Microsoft.Extensions.AI.Evaluation.Quality" Version="10.11.0" />
-    <PackageVersion Include="Microsoft.Extensions.AI.Evaluation.Reporting" Version="10.11.0" />
-    <PackageVersion Include="Microsoft.Extensions.AI.Evaluation.Safety" Version="10.11.0-preview.1.26513.7" />
-    <PackageVersion Include="Microsoft.Extensions.AI.Evaluation.NLP" Version="10.11.0-preview.1.26513.7" />
+    <PackageVersion Include="Microsoft.Extensions.AI.Evaluation" Version="10.11.1" />
+    <PackageVersion Include="Microsoft.Extensions.AI.Evaluation.Quality" Version="10.11.1" />
+    <PackageVersion Include="Microsoft.Extensions.AI.Evaluation.Reporting" Version="10.11.1" />
+    <PackageVersion Include="Microsoft.Extensions.AI.Evaluation.Safety" Version="10.11.1-preview.1.26569.2" />
+    <PackageVersion Include="Microsoft.Extensions.AI.Evaluation.NLP" Version="10.11.1-preview.1.26569.2" />
   </ItemGroup>
 
   <ItemGroup Label="LLM provider SDKs">
     <!-- Azure.AI.OpenAI is not used: MAF dropped it in 1.21 and Azure OpenAI is reached
          through the OpenAI SDK on the resource's /openai/v1/ endpoint (ADR-0018). -->
-    <!-- OpenAI 2.14.0 is the floor of both MAF 1.28.0 and MEAI.OpenAI 10.11.0, and the
-         version they were built against. Never pair OpenAI 2.14+ with MEAI.OpenAI
+    <!-- OpenAI 2.14.0 is the floor of both MAF 1.28.0 and MEAI.OpenAI 10.11.1, and the
+         version they were built against; 2.15 is not qualified, so it stays on 2.14.0. Never pair OpenAI 2.14+ with MEAI.OpenAI
          below 10.10.1: OpenAI 2.14 renamed a type MEAI.OpenAI 10.10.0 loads, which
          compiles but throws TypeLoadException on tool-carrying Responses calls. -->
     <PackageVersion Include="OpenAI" Version="2.14.0" />
@@ -88,8 +90,8 @@
   </ItemGroup>
 
   <ItemGroup Label="Microsoft.Extensions.VectorData — abstractions">
-    <!-- 10.10.0 is the floor MAF 1.28.0 declares; 10.11.0 matches the MEAI line. -->
-    <PackageVersion Include="Microsoft.Extensions.VectorData.Abstractions" Version="10.11.0" />
+    <!-- 10.10.0 is the floor MAF 1.28.0 declares; 10.11.1 matches the MEAI line. -->
+    <PackageVersion Include="Microsoft.Extensions.VectorData.Abstractions" Version="10.11.1" />
     <!-- SmartDocs implements its own IVectorStore adapters over the vendor SDKs. The one
          CommunityToolkit connector pinned here is the in-memory MEVD VectorStore: MAF's
          TextSearchProvider and ChatHistoryMemoryProvider take a
@@ -101,25 +103,27 @@
   </ItemGroup>
 
   <ItemGroup Label="Microsoft.Extensions.* — hosting, configuration, DI, resilience">
-    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Json" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Console" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="10.11.0" />
-    <PackageVersion Include="Microsoft.Extensions.Resilience" Version="10.11.0" />
-    <PackageVersion Include="Microsoft.Extensions.Caching.Memory" Version="10.0.14" />
-    <PackageVersion Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="10.0.14" />
+    <!-- The 10.0.x runtime-aligned packages ride the November 2026 servicing release
+         (10.0.15); Http.Resilience / Resilience follow the 10.11.1 MEAI line (ADR-0019). -->
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.Json" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Console" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="10.11.1" />
+    <PackageVersion Include="Microsoft.Extensions.Resilience" Version="10.11.1" />
+    <PackageVersion Include="Microsoft.Extensions.Caching.Memory" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="10.0.15" />
     <!-- Entra ID (managed identity) auth for Azure Cache for Redis: redis.bicep sets
          aad-enabled, so the API signs in with a token instead of an access key. -->
     <PackageVersion Include="Microsoft.Azure.StackExchangeRedis" Version="3.3.1" />
@@ -148,7 +152,7 @@
     <PackageVersion Include="Microsoft.ML.Tokenizers.Data.O200kBase" Version="2.0.1" />
     <!-- Pin the patched Microsoft.Bcl.Memory transitive: M.ML.Tokenizers 2.0.x
          pulls 9.0.4 which has GHSA-73j8-2gch-69rq (high severity). -->
-    <PackageVersion Include="Microsoft.Bcl.Memory" Version="10.0.14" />
+    <PackageVersion Include="Microsoft.Bcl.Memory" Version="10.0.15" />
     <PackageVersion Include="OllamaSharp" Version="5.5.2" />
     <!-- ONNX Runtime for the self-hosted cross-encoder reranker (Ch 9). Pulls
          native binaries, so it is referenced ONLY by the opt-in
@@ -192,7 +196,8 @@
     <!-- 2.x is stateless-by-default (no initialize handshake, no Mcp-Session-Id).
          2.3.0 made McpClient.ServerInfo nullable; 2.3.1 fixed GHSA-x863-g495-4cjc
          (authenticated stateful sessions). 2.4.0 requires Microsoft.Extensions.AI.Abstractions
-         >= 10.11.0 and Microsoft.Extensions.* >= 10.0.14. See ADR-0019. -->
+         >= 10.11.0 and Microsoft.Extensions.* >= 10.0.14 (met by the 10.0.15 pins).
+         See ADR-0019. -->
     <PackageVersion Include="ModelContextProtocol" Version="2.4.0" />
     <PackageVersion Include="ModelContextProtocol.Core" Version="2.4.0" />
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
@@ -203,17 +208,17 @@
   </ItemGroup>
 
   <ItemGroup Label="ASP.NET Core 10 — first-class OpenAPI 3.1 (no Swashbuckle needed)">
-    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14" />
-    <!-- Transitive of AspNetCore.OpenApi 10.0.14, which requires [2.12.2, 3.0.0).
+    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
+    <!-- Transitive of AspNetCore.OpenApi 10.0.15, which requires [2.13.0, 3.0.0).
          Pinned explicitly so CPM transitive pinning keeps it on a version clear of
          GHSA-v5pm-xwqc-g5wc (fixed in 2.7.5). Microsoft.OpenApi 3.x is for ASP.NET Core 11. -->
     <PackageVersion Include="Microsoft.OpenApi" Version="2.13.0" />
-    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.14" />
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
     <!-- JWT bearer auth for the Ch 18 Streamable-HTTP MCP host (OAuth 2.0
          resource-server model): MapMcp().RequireAuthorization() over a JWT.
          Microsoft.IdentityModel.* / System.IdentityModel.Tokens.Jwt come in
          transitively and are auto-pinned by CPM transitive pinning. -->
-    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.14" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
   </ItemGroup>
 
   <ItemGroup Label="Testing">
