@@ -140,6 +140,69 @@ the book must describe the code, not the design.
   paired comparison and the refusal, then passes K=5 against its re-run.
   `WordOverlapJudge` and `HrCorpus` are local copies in the sample.
 - **pgvector** has a CAS pointer and no provisioner (Q12).
+- **Digest input order.** `RetrievalContext.PartitionKey` hashes (tenant,
+  clearance, office, silo, `AclPolicyVersion`, `IndexGeneration`, sorted
+  groups): the groups come last. `Entitlements.PolicyVersion` hashes
+  (clearance, office, silo, disabled, sorted groups): `disabled` comes before
+  the groups. The design listed the groups earlier in both. Both encodings
+  are injective (the groups carry a count prefix), and reordering them would
+  move every cache partition and policy version, so the code order stands;
+  `Contracts/DigestOrderTests` pins it with golden digests.
+- **`RequiresEnvFactAttribute`** moved to `tests/SmartDocs.TestSupport` in the
+  `SmartDocs.TestSupport` namespace (the design kept the old namespace);
+  IntegrationTests reach it through `global using SmartDocs.TestSupport;`.
+- **Document registry.** `TombstoneAsync` also moves every `Prepared` or
+  `Validated` revision to `Rejected` (reason "tombstoned"), so a revision
+  still pending at a delete or an erasure can never publish. Of two
+  concurrent `PublishAsync` calls from the same registry revision, the loser
+  gets `PublishOutcome` with `Unchanged = true`, not a conflict.
+  `FileDocumentRegistry.OpenWriterAsync` has a second overload that takes an
+  `ILogger` for the torn-line recovery warning.
+- **Graph provenance is tenant-qualified.** Per-source keys are
+  `sd_src:{tenantId}/{chunkId}`, community ids `{tenantId}/community-{n}` for a
+  tenant-scoped read, `GraphRetriever` takes an optional
+  `IRetrievalContextAccessor`, and `GraphRagPipeline.IndexAsync` summarizes one
+  tenant at a time. The target, which the graph follow-up completes, is a
+  tenant-aware `TraverseAsync` and tenant-namespaced entity ids (today two
+  tenants that extract the same id write one mixed node, which is denied for
+  both).
+- **Physical index names differ per backend.** Qdrant and pgvector use
+  `{alias}__{id}`; Azure AI Search uses `{alias}-{id}`. Code compares
+  generations by `GenerationId`, never by `PhysicalIndexName`, and the Azure
+  pointer's CAS is `CreateOrUpdateAliasAsync(alias, onlyIfUnchanged: true)`
+  (ADR-0021).
+- **Citation replay fails closed.** When the guard denies any supplied row or
+  withholds a citation (`CitationReplay.AnyDenied`), every `ClaimText` is
+  blanked and the `RagResponse` overload replaces the answer with
+  `CitationReauthorizer.WithheldAnswer` and sets `RagResponse.AnswerWithheld`.
+  Match a citation against evidence with the public `CitationEvidence.Pins`,
+  never by record equality with `Citation.Evidence` (that also compares the
+  locator). The internal `AnswerStamps.GenerationOf` treats an empty generation as
+  unpinned. `CitationAuditor` looks chunks up by id only (`IChunkLookup`), so
+  another tenant's row under the cited id is traced as gone: a false
+  `ChangedSinceAnswer` when the caller's own row still exists.
+- **MCP scope is a filter.** `WithSmartDocsRetrievalScope` begins one
+  `RetrievalContext` per tool call and resource read; without a context the
+  call gets `McpRetrievalScopeExtensions.AccessDeniedMessage`. `get_chunk` reads
+  through `ITenantChunkLookup` (tenant-qualified), and `graph_search` takes a
+  `GraphSummaryGuard`. Section 5.4 of the design is read this way: a
+  cross-tenant `get_chunk` returns `NotFoundOrDenied` like an unknown id, and an
+  incident is raised only when the lookup returns a row stamped with another
+  tenant.
+- **`ContextualRetrievalDemo`.** In configured mode the report title names the
+  client ("configured client: Ollama {model}") and rungs 2 to 4 record
+  `PromptTemplateVersion = "contextual-chunker"`; the probe checks that
+  `OLLAMA_CHAT_MODEL` is installed (`GET /api/tags`) and exits 2 otherwise.
+- **`FailureLabs` is a single Exe project**: the labs and the runner in one
+  assembly, the lab types internal, exposed to
+  `SmartDocs.FailureLabs.Tests` with `InternalsVisibleTo`.
+- **Version-pair lab (pending author approval).** The lab reproduces the
+  failure only through `GetResponsesClient().AsIChatClient()` with a
+  `HostedMcpServerTool`: `TypeLoadException` on
+  `OpenAI.Responses.GlobalMcpToolCallApprovalPolicy` (MEAI.OpenAI 10.10.0
+  beside OpenAI 2.14.0). A plain chat-completions call runs on both pin sets.
+  The design described a chat-client call; the plan's pair rule (OpenAI row)
+  and the Ch28 text must follow once the author approves.
 
 ## Open gaps
 
@@ -161,6 +224,19 @@ These are known and are not fixed by this record:
   `AgentSessionErasureStore` (design Q7) rather than a shared keyed store.
 - Two metric tests (`DisclosureGuardTests` and `McpBoundaryTests`) share a
   process-wide `MeterListener` and can interfere when run in parallel.
+
+## Threat notes
+
+- **A forged payload can restamp tenant and version.** `TenantGuard` checks the
+  `StorageKey` a hit carries (tenant, chunk id and document version, read from
+  the row's payload) against the owners the document registry records. A row
+  written to the vector store outside `DocumentPublicationService`, whose
+  payload restamps the tenant and the version to a key the registry attributes
+  to the caller's tenant, is read as the caller's own row: the guard proves
+  that the key is owned, not that the row's text is the owned text. Write
+  access to the store is the boundary. Content hashes on citations
+  (`ContentSha256`) and provenance signatures detect the mismatch on a later
+  replay or audit; they do not stop the first disclosure.
 
 ## Consequences
 

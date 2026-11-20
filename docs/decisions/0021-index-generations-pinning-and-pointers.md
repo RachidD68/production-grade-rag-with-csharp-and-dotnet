@@ -34,7 +34,15 @@ index under the alias name.
 
 `IndexGeneration` (`SmartDocs.Core.Generations`) names one physical index:
 a Qdrant collection, an Azure AI Search index or a pgvector table. Its id is
-`g-{yyyyMMdd}-{seq:000}` and its physical name is `{alias}__{id}`. The spec
+`g-{yyyyMMdd}-{seq:000}` and its registry physical name
+(`IndexGeneration.PhysicalIndexName`) is `{alias}__{id}`. The service name is
+per backend: `{alias}__{id}` for a Qdrant collection and a pgvector table, but
+`{alias}-{id}` for an Azure AI Search index, because Azure index names forbid
+consecutive underscores (`AzureSearchGenerationIndexProvisioner.ServiceIndexName`).
+The Azure pointer reports the service name in
+`ActiveGeneration.PhysicalIndexName`, so the two names of one generation differ:
+**compare generations across a pointer and the registry by `GenerationId`,
+never by `PhysicalIndexName`.** The spec
 of a generation (`IndexGenerationSpec`) records what makes two indexes
 incompatible: the `EmbeddingProfile` (model, dimensions, distance), the
 chunker id, the parser identities and an `IndexFormatVersion`. A change to any
@@ -82,7 +90,7 @@ which is which:
 | `InMemoryActiveGenerationPointer` (`in-memory`) | Core | Interlocked CAS. Samples and OfflineDemo. |
 | `FileActiveGenerationPointer` (`file`) | Ingestion | `pointer.json` with a counter revision, swapped under the directory's writer lock. LocalReference default. |
 | `QdrantAliasGenerationPointer` (`qdrant-alias`) | Retrieval | **No CAS on aliases in Qdrant.** It re-reads the alias, refuses on a mismatch, then sends one `UpdateAliasesAsync([delete, create])`, which is atomic and idempotent. A concurrent writer between the read and the update is excluded only by the registry revision check. |
-| `AzureSearchAliasGenerationPointer` (`azure-search-alias`) | Retrieval | True CAS: `CreateOrUpdateAliasAsync` with `If-Match` on the alias ETag (412 → `false`); an unset alias uses `CreateAliasAsync` (409 → `false`). |
+| `AzureSearchAliasGenerationPointer` (`azure-search-alias`) | Retrieval | True CAS: it re-reads the alias, refuses at once when the ETag is not the expected revision, then sends that alias object back with `CreateOrUpdateAliasAsync(alias, onlyIfUnchanged: true)`, so the `If-Match` header is the expected ETag (412 or 404 → `false`); an unset alias uses `CreateAliasAsync` (409 → `false`). |
 | `PostgresGenerationPointer` (`postgres-row`) | Retrieval | True CAS: `UPDATE … WHERE name = @n AND revision = @expected` on `smartdocs_active_generation`; an unset pointer uses `INSERT … ON CONFLICT DO NOTHING`. |
 
 `CachingActiveGenerationPointer` caches reads for at most
@@ -136,7 +144,13 @@ erased document, with a sequence number. Each generation carries an
 
 The document registry, the generation registry and the erasure log are
 written by one process: the reindex job (`tools/SmartDocs.Reindex`, a thin
-CLI over `SmartDocs.Operations.Generations.ReindexCommands`). It takes the
+CLI over `SmartDocs.Operations.Generations.ReindexCommands`: `ReindexOptions`,
+`ReindexBuildResult` and `ReindexStatus` beside it, `ReindexCli` for the command
+line, `ReindexSources.FromDirectory` for `build --source`, and
+`RetrievalEvaluationGate` / `RetrievalGateOptions` as the Ch25 release gate over
+the Ch23 retrieval metrics; a build is a generation backfill
+(`GenerationBackfillOptions`, `BackfillDocument`, `GenerationBackfillReport` in
+`SmartDocs.Operations`). It takes the
 single-writer lock of each journal under `--state`:
 `{state}/documents`, `{state}/generations` and `{state}/erasures`. The API
 and the MCP hosts read the first two lock-free (`FileDocumentRegistryReader`,
@@ -172,8 +186,9 @@ one writer is left as an exercise (design Q6).
   `/home/smartdocs/generations`, while the job writes `{state}/documents`
   and `{state}/generations`: run it with `--state /home/smartdocs` and set
   the registry directory to `/home/smartdocs/documents`, or change one side.
-  `docs/runbooks/reindex-cutover.md` still describes the first-edition
-  shadow / dual-write cut-over, not the generation commands.
+  `docs/runbooks/reindex-cutover.md` describes the generation commands
+  (`discover`, `build`, `validate`, `publish`, `rollback`, `retire`, `collect`,
+  `status`) and repeats this gap under its Known gaps.
 - **The reindex job writes Qdrant only.** With `--qdrant` the pointer is the
   Qdrant alias and each generation a collection; without it only `discover`,
   `retire` and `status` run. There is no Azure AI Search writer yet, so an
