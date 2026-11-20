@@ -29,6 +29,15 @@ namespace SmartDocs.Mcp;
 /// hosted service), and the output is a subset of it.
 /// </para>
 /// <para>
+/// <strong>The pinned generation.</strong> The tool searches the physical index the request
+/// was pinned to (<see cref="RetrievalContext.PhysicalIndexName"/>). Hosts register the
+/// authorized reader path (<c>AddSmartDocsAuthorizedRetrieval</c>: <c>AuthorizedVectorStore</c>
+/// over a <c>GenerationRoutingVectorStore</c>), whose collection name inside a request is that
+/// index. A store whose <see cref="IVectorStore.CollectionName"/> is another index (a raw
+/// store bound to the generation that was active at start-up) is refused with an
+/// <see cref="InvalidOperationException"/> rather than read after a cutover.
+/// </para>
+/// <para>
 /// <strong>Rerank-count contract.</strong> <c>search</c> never reranks and
 /// <c>search_and_rerank</c> reranks exactly once with the registered
 /// <see cref="IReranker"/>. The tool therefore reads the store directly instead
@@ -54,7 +63,7 @@ public sealed class SearchTool
 
     /// <summary>Create the tool over the vector index, the reranker, the request context and the guard.</summary>
     /// <param name="embeddings">Embeds the query (with the model's query prefix) for the store search.</param>
-    /// <param name="store">The pinned physical index; searched with the context's filter as a pre-filter.</param>
+    /// <param name="store">The reader store (usually the authorized reader path over a <c>GenerationRoutingVectorStore</c>); it must read the request's pinned physical index and is searched with the context's filter as a pre-filter.</param>
     /// <param name="reranker">Used once by <c>search_and_rerank</c>, never by <c>search</c>.</param>
     /// <param name="context">The ambient request context (one scope per tool call).</param>
     /// <param name="guard">Authorizes the hits at <see cref="DisclosureBoundary.McpTool"/>.</param>
@@ -133,6 +142,7 @@ public sealed class SearchTool
     private async Task<IReadOnlyList<RetrievalResult>> SearchAuthorizedAsync(
         string query, int want, RetrievalContext context, CancellationToken cancellationToken)
     {
+        RequirePinnedIndex(context);
         var vector = await _embeddings.EmbedQueryAsync(query, cancellationToken).ConfigureAwait(false);
         var filter = context.ToFilter();
         var ask = want;
@@ -146,6 +156,20 @@ public sealed class SearchTool
                 return [.. result.Permitted.Take(want)];
             }
             ask = Math.Min(ask * OverFetchFactor, MaxCandidates);
+        }
+    }
+
+    // The store must read the request's pinned physical index: a GenerationRoutingVectorStore
+    // (or the authorized reader path over it) reports ctx.PhysicalIndexName inside the scope.
+    // A store bound to another index (a raw store left over from before a cutover) is refused.
+    private void RequirePinnedIndex(RetrievalContext context)
+    {
+        if (!string.Equals(_store.CollectionName, context.PhysicalIndexName, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Request '{context.RequestId}' is pinned to '{context.PhysicalIndexName}' (generation '{context.IndexGeneration}'), " +
+                $"but the search store reads '{_store.CollectionName}'. Register the authorized reader path " +
+                "(AddSmartDocsAuthorizedRetrieval over a GenerationRoutingVectorStore).");
         }
     }
 }
