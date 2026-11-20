@@ -31,6 +31,13 @@ namespace SmartDocs.Mcp;
 /// (resources), and the tool never runs. The tools also refuse a call that reaches them with
 /// no context, so a host that forgets this filter fails closed.
 /// </para>
+/// <para>
+/// Only <see cref="RetrievalContextRequiredException"/> is mapped to that access-denied
+/// result. Any other failure of the scope factory (an entitlement source that throws, no
+/// active generation, a cancelled call) is not caught: it propagates out of the filter, so
+/// the SDK turns it into an error response and the tool never runs. That is still fail-closed,
+/// but the client sees the SDK's error, not <see cref="AccessDeniedMessage"/>.
+/// </para>
 /// </remarks>
 public static class McpRetrievalScopeExtensions
 {

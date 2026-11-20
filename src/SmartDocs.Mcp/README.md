@@ -19,6 +19,25 @@ context, refuse a call without one, and pass their output through the host's
 `(tenant, chunk id, published version)`, so an id is never ambiguous across tenants,
 and `ingest` stamps the caller's tenant, never one from the arguments.
 
+`search` and `search_and_rerank` read the physical index the request was pinned to
+(`RetrievalContext.PhysicalIndexName`). Register the authorized reader path
+(`AddSmartDocsAuthorizedRetrieval`: `AuthorizedVectorStore` over a
+`GenerationRoutingVectorStore`) as the `IVectorStore`; a store bound to another index is
+refused with an `InvalidOperationException` instead of being read after a cutover.
+
+### When no scope can be begun
+
+`WithSmartDocsRetrievalScope()` maps exactly one failure to the access-denied result:
+`RetrievalContextRequiredException` (no scope factory, an anonymous principal, a principal
+without a tenant or subject, an unknown or disabled subject). A tool call then gets an
+error result with the text `Access denied: this call has no authenticated retrieval
+context.`, and a resource read gets an `McpException` with the same text.
+
+Any other exception from the scope factory (an entitlement source that throws, no active
+generation, a cancelled call) is not caught. It leaves the filter, the SDK returns its own
+error response, and the tool never runs. The behaviour is still fail-closed; only the
+message differs.
+
 ## Install
 
 ```bash
