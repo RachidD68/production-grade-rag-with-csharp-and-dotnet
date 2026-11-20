@@ -316,6 +316,42 @@ public sealed class AskEndpointCompositionTests
     }
 
     [Fact]
+    public async Task An_entitled_caller_of_another_tenant_is_answered_with_none_of_the_demo_tenant()
+    {
+        using var host = new ApiTestHost(configureServices: services =>
+            services.AddSingleton<IRetrievalScopeFactory>(sp =>
+            {
+                // fabrikam has an entitled subject with the highest clearance, and owns nothing.
+                var entitlements = sp.GetRequiredService<InMemoryEntitlementSource>();
+                entitlements.Set("fabrikam", HeaderAuthHandler.SubjectFor("Confidential"),
+                    new Entitlements(new SecurityContext("Confidential"), ImmutableHashSet<string>.Empty));
+                return new ClaimsRetrievalScopeFactory(
+                    entitlements, sp.GetRequiredService<IActiveGenerationPointer>(), new ClaimsRetrievalContextOptions());
+            }));
+        using var client = host.CreateClient();
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/ask", UriKind.Relative))
+        {
+            Content = JsonContent.Create(new { question = Question }),
+        };
+        request.Headers.Add(HeaderAuthHandler.ClearanceHeader, "Confidential");
+        request.Headers.Add(HeaderAuthHandler.TenantHeader, "fabrikam");
+        using var response = await client.SendAsync(request);
+
+        // A context is begun (200), but every contoso-demo row is denied before the prompt.
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(0, body.RootElement.GetProperty("sources").GetArrayLength());
+        // The test double always answers "[Source 1]": with no source it resolves to nothing.
+        Assert.All(body.RootElement.GetProperty("citations").EnumerateArray(), c =>
+        {
+            Assert.Equal("InvalidMarker", c.GetProperty("status").GetString());
+            Assert.Equal(string.Empty, c.GetProperty("chunkId").GetString());
+        });
+        Assert.DoesNotContain(HeaderAuthHandler.DefaultTenant, body.RootElement.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Retrieval_cache_is_composed_and_reported()
     {
         using var host = new ApiTestHost(settings: new Dictionary<string, string?>
