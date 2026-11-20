@@ -319,6 +319,38 @@ public sealed partial class BicepSettingsBindingTests
         Assert.Equal(settings["SmartDocs__Generations__Alias"], run.Groups["alias"].Value);
     }
 
+    [Theory]
+    [InlineData("deploy-staging")]
+    [InlineData("deploy-prod")]
+    public void The_reindex_job_moves_the_azure_search_alias_the_api_reads(string job)
+    {
+        // AzureReference reads the azure-search-alias pointer. Without --azure-search the tool
+        // would move a file pointer no AzureReference instance reads.
+        using (var host = new ApiTestHost("Production", AppServiceSettings(AzureSearchBackend), headerAuth: false))
+        {
+            var pointer = Assert.Single(host.Services.GetRequiredService<CompositionReport>().Checks, c => c.Name == "generation-pointer");
+            Assert.StartsWith("'azure-search-alias' over the alias", pointer.Detail, StringComparison.Ordinal);
+        }
+
+        var step = WorkflowStep(job, "Run the reindex job on the shared /home mount");
+        var line = Assert.Single(step.Split('\n'), l => ReindexJobRun().IsMatch(l));
+        Assert.Matches(@"--azure-search\s+""?\$\{?SEARCH_ENDPOINT\}?", line);
+        Assert.Contains("properties.outputs.searchEndpoint.value", step, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("deploy-staging")]
+    [InlineData("deploy-prod")]
+    public void The_reindex_job_fails_the_deployment_on_a_non_zero_exit_code(string job)
+    {
+        // Kudu's /api/command answers 200 with the command's ExitCode in the body.
+        var step = WorkflowStep(job, "Run the reindex job on the shared /home mount");
+
+        Assert.Contains("set -euo pipefail", step, StringComparison.Ordinal);
+        Assert.Matches(@"jq -r '\.ExitCode'", step);
+        Assert.Matches(@"\[ ""\$exit_code"" = ""0"" \] \|\| exit 1", step);
+    }
+
     [Fact]
     public void Appservice_bicep_runs_the_AzureReference_composition()
     {

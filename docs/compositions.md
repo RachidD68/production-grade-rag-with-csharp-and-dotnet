@@ -193,17 +193,29 @@ request `api://<client-id>/.default`.
 
 **One writer.** The document and generation registries are written by one
 process, the reindex job, and read lock-free by every API instance over the
-App Service `/home` mount (design Q6). `deploy-prod.yml` runs the job after
-each API deployment (staging and prod): it publishes `tools/SmartDocs.Reindex`
+App Service `/home` mount (design Q6). After each API deployment (staging
+and prod), `deploy-prod.yml` publishes `tools/SmartDocs.Reindex`
 self-contained for linux-x64, ships it to `/home/site/tools/reindex` and runs
-it through the Kudu command API with `--state /home/smartdocs --alias
-smartdocs`. The agreed layout is `{state}/registry` and `{state}/generations`,
-the two directories the Bicep gives the API, and the Bicep sets
+one command through the Kudu command API:
+`<verb> --state /home/smartdocs --azure-search <searchEndpoint> --alias
+smartdocs`. The verb is the dispatch input `reindex_command` (default
+`status`, which only reports; building and publishing a generation are
+operator decisions, see the reindex cutover runbook). Kudu answers HTTP 200
+whatever the command did, so the step reads `ExitCode` from the response and
+fails the deployment when it is not 0. The Bicep sets
 `SmartDocs__Generations__Alias=smartdocs`, the tool's default `--alias`
-(without it the API falls back to the index name, `smartdocs-chunks`).
-`BicepSettingsBindingTests` pins all three. The job runs `status`, which opens
-the registries as their writer; a build or a publish needs a backend the tool
-writes (Qdrant today).
+(without it the API falls back to the index name, `smartdocs-chunks`), and
+gives the API `{state}/registry` and `{state}/generations`.
+`BicepSettingsBindingTests` pins the deployment side: the state root, the
+alias, `--azure-search` and the exit-code check.
+
+The tool side is not in place yet. The reindex tool still writes its
+document registry to `{state}/documents` and has no `--azure-search` option:
+the layout change to `{state}/registry` and the Azure AI Search backend are
+the reindex tool's own change. Until it lands, the API reads a registry the
+tool does not write, and the deployment step fails on the tool's non-zero
+exit code instead of passing silently. No test yet pins the tool's folders
+against the Bicep settings.
 
 ## Known limits
 
