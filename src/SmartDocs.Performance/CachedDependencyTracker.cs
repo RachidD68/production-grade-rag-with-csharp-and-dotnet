@@ -29,6 +29,21 @@ namespace SmartDocs.Performance;
 /// document change.
 /// </para>
 /// <para>
+/// <b>Generations are ignored.</b> Neither a row (<see cref="StorageKey"/>) nor a document
+/// (tenant, document id) names an index generation, and <c>DocumentKey.IndexGeneration</c>
+/// is dropped when a publication is resolved. A publish of a document in one generation
+/// therefore also evicts the entries that cited the same document (or the same row) in
+/// another generation: it over-evicts across generations, never under-evicts.
+/// </para>
+/// <para>
+/// <b>In-process only.</b> The maps live in this process. When several instances share one
+/// Redis-backed <see cref="Microsoft.Extensions.Caching.Distributed.IDistributedCache"/>, a
+/// publication observed by one instance evicts only the keys that instance registered; an
+/// entry a sibling instance stored is not in this index, so it stays until its TTL. A
+/// deployment that needs cross-instance eviction persists the index (or uses Redis key tags
+/// or keyspace notifications) instead.
+/// </para>
+/// <para>
 /// The index is <b>bounded</b>. Each registration carries the cache entry's
 /// time-to-live; once it has passed (plus <see cref="ExpiryGrace"/> for clock
 /// skew) the cache itself has dropped the entry, so the tracker prunes it too.
