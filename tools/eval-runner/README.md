@@ -1,6 +1,6 @@
 # eval-runner
 
-The offline eval gate for SmartDocs (Chapter 20). It runs the SmartDocs HR
+The offline eval gate for SmartDocs (Chapter 23). It runs the SmartDocs HR
 gold set over a fixed corpus of 19 single-chunk HR policy documents
 (`EvalCorpus.cs`) and reports two things.
 
@@ -140,7 +140,7 @@ place. It **blocks** (exit 1) when:
 `--recall-threshold` and `--faithfulness-threshold` are deprecated aliases of
 the first two (the old name compared hit-rate, not recall).
 
-**Why absolute tolerances at all, and why these.** Chapter 20 argues against
+**Why absolute tolerances at all, and why these.** Chapter 23 argues against
 gating on absolute thresholds, and the significance tests above are the main
 gate. The absolute drops are a backstop for a set this small, where a paired
 test has little power. Read them against the set size: with 36 answerable
