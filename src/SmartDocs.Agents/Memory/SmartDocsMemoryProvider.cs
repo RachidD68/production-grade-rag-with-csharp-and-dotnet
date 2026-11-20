@@ -273,7 +273,7 @@ public sealed class SmartDocsMemoryProvider : AIContextProvider
         // Carry the userId on the chunk in two places: the chunk id (uniqueness +
         // scoping) and the Author marker (the field recall filters on, with the tenant stamp).
         var tenantId = AgentRetrievalContext.Current()?.TenantId;
-        var chunkId = $"{MemoryDocumentId}#{tenantId ?? "-"}#{userId}#{StableHash(fact).ToString(CultureInfo.InvariantCulture)}";
+        var chunkId = $"{MemoryDocumentId}#{ChunkIdPartition(userId, tenantId)}#{StableHash(fact).ToString(CultureInfo.InvariantCulture)}";
         var metadata = new DocumentMetadata(
             Id: MemoryDocumentId,
             Silo: "smartdocs-memory",
@@ -301,6 +301,17 @@ public sealed class SmartDocsMemoryProvider : AIContextProvider
 
         return await _embeddings.EmbedAsync(chunk, cancellationToken).ConfigureAwait(false);
     }
+
+    // The partition segment of a memory chunk id. It keeps the first-edition id
+    // ("{doc}#{userId}#{hash}") wherever that id is unambiguous, so a persistent store that
+    // already holds a fact upserts it instead of storing a duplicate. A context partition is
+    // "{tenant}/{subject}" (a tenant id never contains '/'). A session-bound id that contains
+    // '/' or '%' is escaped ('%' -> %25, '/' -> %2F) so it never spells a context partition;
+    // only such ids get a new chunk id.
+    private static string ChunkIdPartition(string userId, string? tenantId) =>
+        tenantId is not null || !userId.AsSpan().ContainsAny('/', '%')
+            ? userId
+            : userId.Replace("%", "%25", StringComparison.Ordinal).Replace("/", "%2F", StringComparison.Ordinal);
 
     // The partition of the caller. A RetrievalContext (ambient, or on the run's options) is
     // trusted host input and wins over the id bound on the session: the partition is then

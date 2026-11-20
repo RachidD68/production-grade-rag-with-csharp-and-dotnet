@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using SmartDocs.Agents;
@@ -112,6 +113,41 @@ public sealed class MemoryBoundaryTests
             var session = SmartDocsMemoryProvider.WithUserId(await agent.CreateSessionAsync(), "acme/x/y");
             await agent.RunAsync(question, session, context is null ? null : new AgentRunOptions().With(context));
             return string.Join("\n", chat.Requests.Skip(before).SelectMany(r => r).Select(m => m.Text));
+        }
+    }
+
+    [Fact]
+    public async Task SmartDocsMemory_chunk_ids_keep_the_first_edition_format_and_never_collide_across_partitions()
+    {
+        // The same fact stored under five partitions (a tenant id never contains '/'). Plain ids keep the format a persistent
+        // store already holds ("smartdocs-memory#{partition}#{hash}", so a re-stored fact is
+        // upserted, not duplicated), and partitions that spell the same "a/b/c" get distinct ids.
+        var store = new InMemoryVectorStore("mem-ids");
+        await store.EnsureCollectionExistsAsync();
+        var embeddings = new EmbeddingService(new HashingEmbeddingGenerator(), HashingEmbeddingGenerator.ModelId,
+            HashingEmbeddingGenerator.Dimensions, NullLogger<EmbeddingService>.Instance);
+        var summarizer = new ScriptedToolCallingChatClient { Answer = _ => "The user's locker code is 4711." };
+        var provider = new SmartDocsMemoryProvider(store, embeddings, summarizer);
+        var agent = SmartDocsAgent.CreateWithMemory(new ScriptedToolCallingChatClient(), provider, new AuthorizedStoreRetriever());
+
+        await StoreAsync("alice", context: null);
+        await StoreAsync("ignored", AgentFixtures.Context("tenant-a", "bob"));
+        await StoreAsync("acme/x/y", context: null);
+        await StoreAsync("ignored", AgentFixtures.Context("acme", "x/y"));
+        await StoreAsync("acme%2Fx%2Fy", context: null);
+
+        var probe = await embeddings.EmbedQueryAsync("The user's locker code is 4711.");
+        var ids = (await store.SearchAsync(probe, 50, filter: null)).Select(r => r.Chunk.ChunkId).ToList();
+
+        Assert.Equal(5, ids.Count);
+        Assert.Equal(5, ids.Distinct(StringComparer.Ordinal).Count());
+        Assert.Contains(ids, id => Regex.IsMatch(id, "^smartdocs-memory#alice#[0-9]+$"));
+        Assert.Contains(ids, id => Regex.IsMatch(id, "^smartdocs-memory#tenant-a/bob#[0-9]+$"));
+
+        async Task StoreAsync(string boundUserId, RetrievalContext? context)
+        {
+            var session = SmartDocsMemoryProvider.WithUserId(await agent.CreateSessionAsync(), boundUserId);
+            await agent.RunAsync("Where is my locker?", session, context is null ? null : new AgentRunOptions().With(context));
         }
     }
 
