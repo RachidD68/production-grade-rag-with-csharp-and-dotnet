@@ -1,12 +1,17 @@
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
+using Azure;
+using Azure.Search.Documents.Indexes;
 using Microsoft.Extensions.AI;
+using Qdrant.Client;
 using SmartDocs.Core.Generations;
 using SmartDocs.Core.Offline;
 using SmartDocs.Ingestion.Chunking;
 using SmartDocs.Ingestion.Generations;
 using SmartDocs.Operations;
 using SmartDocs.Operations.Generations;
+using SmartDocs.Retrieval.Generations;
+using SmartDocs.Retrieval.VectorStores;
 using SmartDocs.UnitTests.Generations;
 
 namespace SmartDocs.UnitTests.Operations;
@@ -393,5 +398,107 @@ public sealed class ReindexCliTests
         var ex = Assert.Throws<InvalidOperationException>(() => ReindexEmbedders.CreateGenerator(host, "text-embedding-3-large", _ => null));
 
         Assert.Contains(variable, ex.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class RecordingClients
+    {
+        public List<string> Calls { get; } = [];
+
+        public ReindexClients Clients => new(
+            (host, port) =>
+            {
+                Calls.Add($"qdrant {host}:{port}");
+                return new QdrantClient(host, port);   // never called: the client connects lazily
+            },
+            endpoint =>
+            {
+                Calls.Add($"azure-search {endpoint}");
+                return new SearchIndexClient(endpoint, new AzureKeyCredential("test-only"));   // never called either
+            });
+    }
+
+    private static ReindexHostOptions Host(params string[] args)
+    {
+        Assert.True(ReindexHostOptions.TrySplit(args, out _, out var host, out var error), error);
+        return host;
+    }
+
+    [Fact]
+    public void Azure_search_selects_the_generation_index_provisioner_and_the_alias_pointer()
+    {
+        using var dir = new TempFolder();
+        var fake = new RecordingClients();
+
+        using var backend = ReindexBackend.Select(
+            Host("publish", "g-1", "--azure-search", "https://search-smartdocs.search.windows.net", "--alias", "smartdocs"),
+            ReindexStateLayout.Of(dir.Path), fake.Clients);
+
+        Assert.Equal(["azure-search https://search-smartdocs.search.windows.net/"], fake.Calls);
+        Assert.Equal("smartdocs", Assert.IsType<AzureSearchAliasGenerationPointer>(backend.ActivePointer).AliasName);
+        Assert.IsType<AzureSearchGenerationIndexProvisioner>(backend.Provisioner);
+        Assert.Equal(("azure-search/hnsw/v1", true), (backend.IndexFormat, backend.HasIndex));
+    }
+
+    [Fact]
+    public void Qdrant_selects_the_collection_provisioner_and_the_alias_pointer()
+    {
+        using var dir = new TempFolder();
+        var fake = new RecordingClients();
+
+        using var backend = ReindexBackend.Select(Host("publish", "g-1", "--qdrant", "qdrant.internal:6400", "--alias", "docs"), ReindexStateLayout.Of(dir.Path), fake.Clients);
+
+        Assert.Equal(["qdrant qdrant.internal:6400"], fake.Calls);
+        Assert.Equal("docs", Assert.IsType<QdrantAliasGenerationPointer>(backend.ActivePointer).AliasName);
+        Assert.IsType<QdrantGenerationIndexProvisioner>(backend.Provisioner);
+        Assert.Equal(("qdrant/hnsw/v1", true), (backend.IndexFormat, backend.HasIndex));
+    }
+
+    [Theory]
+    [InlineData("pass --qdrant or --azure-search, not both", "status", "--qdrant", "localhost:6334", "--azure-search", "https://s.search.windows.net")]
+    [InlineData("--azure-search must be an absolute https endpoint", "status", "--azure-search", "search-smartdocs")]
+    [InlineData("--pointer must be file or alias", "status", "--pointer", "postgres")]
+    [InlineData("--pointer alias needs --qdrant or --azure-search", "status", "--pointer", "alias")]
+    public void Bad_backend_options_are_a_usage_error(string expected, params string[] args)
+    {
+        Assert.False(ReindexHostOptions.TrySplit(args, out _, out _, out var error));
+        Assert.Contains(expected, error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_a_backend_publish_moves_the_file_pointer_that_the_api_reads()
+    {
+        using var dir = new TempFolder();
+        var fake = new RecordingClients();
+        using var backend = ReindexBackend.Select(Host("publish", "g-1"), ReindexStateLayout.Of(dir.Path), fake.Clients);
+        Assert.IsType<FileActiveGenerationPointer>(backend.ActivePointer);
+        Assert.Equal(("none", false), (backend.IndexFormat, backend.HasIndex));
+        Assert.Empty(fake.Calls);
+
+        // The tool refuses an index command without a backend, so an in-memory index stands in for one.
+        var harness = new ReindexHarness();
+        var provisioner = new InMemoryGenerationIndexProvisioner(name => new InMemoryVectorStore(name));
+        var lifecycle = new IndexGenerationLifecycle(harness.Generations, backend.ActivePointer, provisioner, harness.Erasures, harness.Documents, time: harness.Time);
+        var commands = new ReindexCommands(lifecycle, harness.Generations, backend.ActivePointer, provisioner, harness.Documents, _ => ReindexFixtures.Embedder(), time: harness.Time);
+        var generation = await commands.DiscoverAsync(ReindexFixtures.Spec);
+        await commands.BuildAsync(generation.Id, ReindexFixtures.Source(ReindexFixtures.Corpus));
+        await commands.ValidateAsync(generation.Id);
+        await commands.PublishAsync(generation.Id);
+
+        // CompositionRegistration: PointerKinds.File => new FileActiveGenerationPointer(SmartDocs:Generations:Directory).
+        var api = new FileActiveGenerationPointer(Path.Combine(dir.Path, "generations"));
+        Assert.Equal((generation.Id, generation.PhysicalIndexName), ((await api.ReadAsync())!.Value.GenerationId, (await api.ReadAsync())!.Value.PhysicalIndexName));
+    }
+
+    [Fact]
+    public void Pointer_file_keeps_the_file_pointer_beside_a_qdrant_index_as_the_local_reference_reads_it()
+    {
+        using var dir = new TempFolder();
+        var fake = new RecordingClients();
+
+        using var backend = ReindexBackend.Select(Host("publish", "g-1", "--qdrant", "localhost:6334", "--pointer", "file"), ReindexStateLayout.Of(dir.Path), fake.Clients);
+
+        Assert.IsType<FileActiveGenerationPointer>(backend.ActivePointer);
+        Assert.IsType<QdrantGenerationIndexProvisioner>(backend.Provisioner);
+        Assert.True(Directory.Exists(Path.Combine(dir.Path, "generations")));
     }
 }

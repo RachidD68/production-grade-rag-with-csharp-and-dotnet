@@ -9,7 +9,8 @@ The tool is `tools/SmartDocs.Reindex` (assembly `smartdocs-reindex`). It is the 
 ## The command line
 
 ```text
-smartdocs-reindex <command> [options]   [--state <dir>] [--qdrant host:port] [--alias <name>] [--tenant <id>]
+smartdocs-reindex <command> [options]   [--state <dir>] [--qdrant host:port | --azure-search <https endpoint>] [--pointer file|alias]
+                                        [--alias <name>] [--tenant <id>]
                                         [--embedder offline|ollama|openai|azure-openai] [--model <id>] [--dimensions <n>] [--endpoint <url>]
   discover --model <id> --dimensions <n> [--distance cosine|dot|euclid] [--chunker <id>]
            [--parser <name>/<version>] [--format <index-format>] [--reason <text>]
@@ -26,6 +27,8 @@ smartdocs-reindex <command> [options]   [--state <dir>] [--qdrant host:port] [--
 |---|---|---|
 | `--state` | `./.smartdocs-reindex` | Folder that holds `generations/` (the generation registry and the `file` pointer), `registry/` (the document registry) and `erasures/` |
 | `--qdrant` | none | Qdrant gRPC endpoint. Each generation is the collection `{alias}__{id}`; the active pointer is the Qdrant alias `{alias}` |
+| `--azure-search` | none | Azure AI Search endpoint (`https://<service>.search.windows.net`). Each generation is the index `{alias}-{id}`; the active pointer is the search alias `{alias}`. The tool signs in with `AZURE_SEARCH_API_KEY` or, when it is not set, with Entra ID (`DefaultAzureCredential`). Not with `--qdrant` |
+| `--pointer` | `alias` with a backend, `file` without | The pointer that `publish` and `rollback` move. `alias` is the backend's alias (API pointer `qdrant-alias` or `azure-search-alias`). `file` is `{state}/generations/pointer.json`, which the API's `file` pointer reads from `SmartDocs:Generations:Directory` |
 | `--alias` | `smartdocs` | Logical index name. It must equal the API's `SmartDocs:Generations:Alias` |
 | `--tenant` | `default` | Tenant stamped on the documents that `build --source` reads |
 | `--embedder` | `offline` | The embedder of `build`. `offline` is the deterministic bag-of-words model **`bag-of-words-256`** (256 dimensions, no network): it can only build a generation discovered with `--model bag-of-words-256 --dimensions 256`. `ollama`, `openai` and `azure-openai` embed with the generation's model through the same client factory as the API |
@@ -34,7 +37,7 @@ smartdocs-reindex <command> [options]   [--state <dir>] [--qdrant host:port] [--
 
 Keys never go on the command line: `--embedder openai` reads `OPENAI_API_KEY`, and `--embedder azure-openai` reads `AZURE_OPENAI_API_KEY` or, when it is not set, signs in with Entra ID (`DefaultAzureCredential`).
 
-`build`, `validate`, `publish`, `rollback` and `collect` need a vector backend. Without `--qdrant` the tool refuses them, because an in-memory index would not outlive the process. Only `discover`, `retire` and `status` run without one.
+`build`, `validate`, `publish`, `rollback` and `collect` need a vector backend. Without `--qdrant` or `--azure-search` the tool refuses them, because an in-memory index would not outlive the process. Only `discover`, `retire` and `status` run without one.
 
 The `--state` folders are the API's own settings: `SmartDocs:Generations:Directory` must name `{state}/generations` and `SmartDocs:Registry:Directory` must name `{state}/registry`. On App Service, run the tool with `--state /home/smartdocs`: the Bicep settings are `/home/smartdocs/generations` and `/home/smartdocs/registry`. A state folder written by an earlier version of the tool holds `documents/` instead of `registry/`; the tool refuses it (exit `1`) and names the move to make (`documents/` to `registry/`).
 
@@ -68,7 +71,15 @@ Discovered -> Preparing -> Validating -> Ready -> Published -> Retired -> Collec
 
 - Pin the new embedding model to an explicit version (no floating alias). See `faithfulness-degraded.md` for why.
 - Confirm the eval baseline (Chapter 23, `eval-baseline.json`) is current for the live generation. It is the gate the new generation must pass.
-- Confirm that the API runs with `SmartDocs:Generations:Pointer = qdrant-alias` and that `SmartDocs:Generations:Alias` equals the `--alias` you pass the tool. With `--qdrant` the tool moves the Qdrant alias and nothing else. `LocalReference` defaults to the `file` pointer, which the tool never moves in that mode, so an API left on `file` keeps reading the old generation.
+- Match the tool's pointer to the API's `SmartDocs:Generations:Pointer`, and confirm that `SmartDocs:Generations:Alias` equals the `--alias` you pass the tool:
+
+| API composition and pointer | Tool options |
+|---|---|
+| `LocalReference` (default pointer `file`) over Qdrant | `--qdrant host:port --pointer file`, with `--state` the parent of `SmartDocs:Generations:Directory` |
+| any composition with `qdrant-alias` | `--qdrant host:port` |
+| `AzureReference` over Azure AI Search (default pointer `azure-search-alias`) | `--azure-search https://<service>.search.windows.net` |
+
+  A pointer the API does not read is a silent failure: the publish succeeds and the API keeps reading the old generation.
 - Record the current state:
 
 ```bash
@@ -159,7 +170,7 @@ rolled back to g-20261119-001: pointer -> smartdocs__g-20261119-001 (rolled back
 
 ## Known gaps
 
-- There is no Azure AI Search generation writer yet. The tool provisions generations on Qdrant only.
+- None known.
 
 ## Escalation
 

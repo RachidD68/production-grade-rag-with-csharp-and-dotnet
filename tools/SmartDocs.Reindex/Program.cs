@@ -14,13 +14,17 @@
 // ({state}/erasures) are file journals with a single-writer lock, so
 // this tool is THE writer and the API and MCP hosts read beside it. With --qdrant, each
 // generation is a Qdrant collection "{alias}__{id}" and the active pointer is the Qdrant
-// alias; without it only discover, retire and status run (an in-memory index would not
+// alias; with --azure-search, an Azure AI Search index "{alias}-{id}" and the search alias;
+// --pointer file (or no backend) moves the file pointer in {state}/generations instead.
+// Without a backend only discover, retire and status run (an in-memory index would not
 // outlive the process). A build chunks with the chunker the generation spec names, stamps
 // the parsers it lists, and embeds with --embedder (default offline: bag-of-words-256/256;
 // or ollama, openai, azure-openai with the spec's model). See ReindexHostOptions.Usage.
 
 using System.ClientModel;
+using Azure;
 using Azure.Identity;
+using Azure.Search.Documents.Indexes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Qdrant.Client;
 using SmartDocs.Core.Abstractions;
@@ -49,14 +53,6 @@ if (cli.Count == 0 || cli[0] == "demo")
     return await DemoAsync();
 }
 
-var needsIndex = cli[0] is "build" or "validate" or "publish" or "rollback" or "collect";
-if (needsIndex && host.Qdrant is null)
-{
-    await Console.Error.WriteLineAsync(
-        $"error: '{cli[0]}' needs a vector backend: pass --qdrant host:port. An in-memory index would not outlive this process; run without arguments for the offline demo.");
-    return 1;
-}
-
 ReindexState opened;
 try
 {
@@ -68,43 +64,47 @@ catch (InvalidOperationException ex)
     return 1;
 }
 await using var state = opened;
-var (generations, documents, erasures) = (state.Generations, state.Documents, state.Erasures);
 
-IActiveGenerationPointer pointer;
-IGenerationIndexProvisioner provisioner;
-string indexFormat;
-QdrantClient? qdrant = null;
-if (host.Qdrant is { } endpoint)
+// The index backend and the pointer: Qdrant or Azure AI Search with their alias, or the
+// file pointer in {state}/generations (the API's "file" pointer reads that folder).
+// Azure AI Search signs in with AZURE_SEARCH_API_KEY, or with Entra ID without it.
+const string AzureSearchKeyVariable = "AZURE_SEARCH_API_KEY";
+using var backend = ReindexBackend.Select(host, state.Layout, new ReindexClients(
+    (qdrantHost, port) => new QdrantClient(qdrantHost, port),
+    endpoint => Environment.GetEnvironmentVariable(AzureSearchKeyVariable) is { Length: > 0 } key
+        ? new SearchIndexClient(endpoint, new AzureKeyCredential(key))
+        : new SearchIndexClient(endpoint, new DefaultAzureCredential())));
+
+var needsIndex = cli[0] is "build" or "validate" or "publish" or "rollback" or "collect";
+if (needsIndex && !backend.HasIndex)
 {
-    var parts = endpoint.Split(':', 2);
-    qdrant = new QdrantClient(parts[0], parts.Length == 2 ? int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture) : 6334);
-    pointer = new QdrantAliasGenerationPointer(qdrant, host.Alias);
-    provisioner = new QdrantGenerationIndexProvisioner(qdrant);
-    indexFormat = "qdrant/hnsw/v1";
-}
-else
-{
-    pointer = new FileActiveGenerationPointer(Path.Combine(state.Layout.Root, "pointer"));
-    provisioner = new NoIndexProvisioner();
-    indexFormat = "none";
+    await Console.Error.WriteLineAsync(
+        $"error: '{cli[0]}' needs a vector backend: pass --qdrant host:port or --azure-search https://<service>.search.windows.net. An in-memory index would not outlive this process; run without arguments for the offline demo.");
+    return 1;
 }
 
-using (qdrant)
+var lifecycle = new IndexGenerationLifecycle(state.Generations, backend.ActivePointer, backend.Provisioner, state.Erasures, state.Documents);
+// The embedder of a build: offline by default, or Ollama / OpenAI / Azure OpenAI
+// (keys from the environment; Azure OpenAI without a key signs in with Entra ID).
+AuthenticationTokenProvider? azureCredential =
+    host.Embedder == ReindexEmbedders.AzureOpenAI && Environment.GetEnvironmentVariable(ReindexEmbedders.AzureOpenAIKeyVariable) is null
+        ? new DefaultAzureCredential()
+        : null;
+var commands = new ReindexCommands(lifecycle, state.Generations, backend.ActivePointer, backend.Provisioner, state.Documents,
+    ReindexEmbedders.For(host, Environment.GetEnvironmentVariable, azureCredential));
+// The build reads --source with the chunker the generation's spec names and the parsers it lists.
+try
 {
-    var lifecycle = new IndexGenerationLifecycle(generations, pointer, provisioner, erasures, documents);
-    // The embedder of a build: offline by default, or Ollama / OpenAI / Azure OpenAI
-    // (keys from the environment; Azure OpenAI without a key signs in with Entra ID).
-    AuthenticationTokenProvider? azureCredential =
-        host.Embedder == ReindexEmbedders.AzureOpenAI && Environment.GetEnvironmentVariable(ReindexEmbedders.AzureOpenAIKeyVariable) is null
-            ? new DefaultAzureCredential()
-            : null;
-    var commands = new ReindexCommands(lifecycle, generations, pointer, provisioner, documents,
-        ReindexEmbedders.For(host, Environment.GetEnvironmentVariable, azureCredential));
-    // The build reads --source with the chunker the generation's spec names and the parsers it lists.
     return await ReindexCli.RunAsync(
         cli, commands, Console.Out, Console.Error,
         source => (chunker, parsers) => ReindexSources.FromDirectory(source, host.Tenant, chunker, parsers),
-        indexFormat);
+        backend.IndexFormat);
+}
+catch (Exception ex) when (ex is RequestFailedException or AuthenticationFailedException)
+{
+    // The search service refused the call, or no Entra ID credential could sign in.
+    await Console.Error.WriteLineAsync("error: Azure AI Search: " + ex.Message.Split('\n')[0].Trim());
+    return 1;
 }
 
 // --- The offline demo: every verb, in one process, over in-memory parts. -----------
@@ -165,18 +165,6 @@ static async Task<int> DemoAsync()
 static IEmbeddingService OfflineEmbedder() =>
     new EmbeddingService(new HashingEmbeddingGenerator(), HashingEmbeddingGenerator.ModelId,
         HashingEmbeddingGenerator.Dimensions, NullLogger<EmbeddingService>.Instance);
-
-/// <summary>Refuses every index operation: without --qdrant there is no index that outlives the process.</summary>
-internal sealed class NoIndexProvisioner : IGenerationIndexProvisioner
-{
-    private const string Message = "No vector backend is configured: pass --qdrant host:port.";
-
-    public Task<IVectorStore> CreateAsync(IndexGeneration generation, CancellationToken cancellationToken = default) => throw new InvalidOperationException(Message);
-
-    public IVectorStore Open(IndexGeneration generation) => throw new InvalidOperationException(Message);
-
-    public Task DropAsync(IndexGeneration generation, CancellationToken cancellationToken = default) => throw new InvalidOperationException(Message);
-}
 
 /// <summary>The demo corpus (two versions) and its gold set.</summary>
 internal static class DemoCorpus
