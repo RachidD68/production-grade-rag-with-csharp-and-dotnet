@@ -64,7 +64,9 @@ public sealed record ReindexHostOptions
     /// <summary>
     /// Split <paramref name="args"/> into the command line of <see cref="ReindexCli"/> and the
     /// host options. <c>--model</c> and <c>--dimensions</c> belong to <c>discover</c> (the
-    /// spec) on a discover, and to the embedder on every other command.
+    /// spec) when they follow the <c>discover</c> verb, and to the embedder otherwise. The
+    /// verb is the first argument that is neither a host option nor a host option's value,
+    /// so host options may come before it.
     /// </summary>
     /// <param name="args">The process arguments.</param>
     /// <param name="cli">The arguments left for <see cref="ReindexCli"/>.</param>
@@ -77,16 +79,12 @@ public sealed record ReindexHostOptions
         cli = [];
         host = new ReindexHostOptions();
         error = null;
-        var discover = args.Count > 0 && args[0] == "discover";
+        var verb = VerbIndex(args);
+        var discover = verb < args.Count && args[verb] == "discover";
         for (var i = 0; i < args.Count; i++)
         {
             var name = args[i];
-            var isHostOption = name switch
-            {
-                "--state" or "--qdrant" or "--azure-search" or "--pointer" or "--alias" or "--tenant" or "--embedder" or "--endpoint" => true,
-                "--model" or "--dimensions" => !discover,
-                _ => false,
-            };
+            var isHostOption = IsHostOption(name) || (IsEmbedderModelOption(name) && !(discover && i > verb));
             if (!isHostOption)
             {
                 cli.Add(name);
@@ -121,6 +119,22 @@ public sealed record ReindexHostOptions
         }
         error = host.Validate();
         return error is null;
+    }
+
+    private static bool IsHostOption(string name) => name is
+        "--state" or "--qdrant" or "--azure-search" or "--pointer" or "--alias" or "--tenant" or "--embedder" or "--endpoint";
+
+    private static bool IsEmbedderModelOption(string name) => name is "--model" or "--dimensions";
+
+    /// <summary>The index of the verb: the first argument that is not a host option or its value.</summary>
+    private static int VerbIndex(IReadOnlyList<string> args)
+    {
+        var i = 0;
+        while (i < args.Count && (IsHostOption(args[i]) || IsEmbedderModelOption(args[i])))
+        {
+            i += 2;
+        }
+        return i;
     }
 
     private string? Validate()

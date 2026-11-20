@@ -26,7 +26,7 @@ public static class ReindexCli
     /// <summary>The usage text printed on a usage error.</summary>
     public const string Usage = """
         usage: smartdocs-reindex <command> [options]
-          discover --model <id> --dimensions <n> [--distance cosine|dot|euclid] [--chunker <id>]
+          discover --model <id> --dimensions <n> [--distance cosine|dot|euclid] [--chunker recursive-<n>|sentence-<n>]
                    [--parser <name>/<version>] [--format <index-format>] [--reason <text>]
           build <generation-id> --source <path> [--allow-partial]
           validate <generation-id>
@@ -114,6 +114,12 @@ public static class ReindexCli
                     {
                         return await UsageAsync(error).ConfigureAwait(false);
                     }
+                    if (UnknownChunker(spec.ChunkerId) is { } chunkerError)
+                    {
+                        // Refused here, before anything is registered, rather than at build.
+                        await error.WriteLineAsync("error: " + chunkerError).ConfigureAwait(false);
+                        return await UsageAsync(error).ConfigureAwait(false);
+                    }
                     var discovered = await commands.DiscoverAsync(spec, cancellationToken).ConfigureAwait(false);
                     await output.WriteLineAsync(
                         $"discovered {discovered.Id} ({discovered.PhysicalIndexName}) {spec.Embedding.ModelId}/{spec.Embedding.Dimensions} {spec.Embedding.Distance}, chunker {spec.ChunkerId}").ConfigureAwait(false);
@@ -145,6 +151,7 @@ public static class ReindexCli
                     var published = await commands.PublishAsync(positional[0], cancellationToken).ConfigureAwait(false);
                     await output.WriteLineAsync(
                         $"published {published.Id}: pointer -> {published.PhysicalIndexName} ({published.History[^1].Reason})").ConfigureAwait(false);
+                    await output.WriteLineAsync("  pointer moved: " + commands.ActivePointerDescription).ConfigureAwait(false);
                     return 0;
 
                 case "rollback" when positional.Count <= 1:
@@ -227,6 +234,20 @@ public static class ReindexCli
             options.GetValueOrDefault("format", defaultIndexFormat),
             options.GetValueOrDefault("reason"));
         return true;
+    }
+
+    /// <summary>Why <paramref name="chunkerId"/> is not an id <see cref="ReindexChunkers"/> knows; <see langword="null"/> when it is one.</summary>
+    private static string? UnknownChunker(string chunkerId)
+    {
+        try
+        {
+            _ = ReindexChunkers.Resolve(chunkerId);
+            return null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            return ex.Message;
+        }
     }
 
     private static bool TryParse(

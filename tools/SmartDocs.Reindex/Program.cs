@@ -87,11 +87,12 @@ var lifecycle = new IndexGenerationLifecycle(state.Generations, backend.ActivePo
 // The embedder of a build: offline by default, or Ollama / OpenAI / Azure OpenAI
 // (keys from the environment; Azure OpenAI without a key signs in with Entra ID).
 AuthenticationTokenProvider? azureCredential =
-    host.Embedder == ReindexEmbedders.AzureOpenAI && Environment.GetEnvironmentVariable(ReindexEmbedders.AzureOpenAIKeyVariable) is null
+    host.Embedder == ReindexEmbedders.AzureOpenAI && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ReindexEmbedders.AzureOpenAIKeyVariable))
         ? new DefaultAzureCredential()
         : null;
 var commands = new ReindexCommands(lifecycle, state.Generations, backend.ActivePointer, backend.Provisioner, state.Documents,
-    ReindexEmbedders.For(host, Environment.GetEnvironmentVariable, azureCredential));
+    ReindexEmbedders.For(host, Environment.GetEnvironmentVariable, azureCredential),
+    new ReindexOptions { FilePointerDirectory = state.Layout.Generations });   // publish prints the pointer it moved
 // The build reads --source with the chunker the generation's spec names and the parsers it lists.
 try
 {

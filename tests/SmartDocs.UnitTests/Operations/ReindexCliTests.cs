@@ -53,7 +53,7 @@ public sealed class ReindexCliTests
         Assert.Equal((0, $"built {id} into docs__{id}: 4 published, 0 unchanged, 0 rejected, 0 stale, 0 skipped (4 documents)\n"), (build.Exit, build.Out));
         Assert.Equal((0, $"validated {id}: Ready (docs=4 chunks=4)\n"), (validate.Exit, validate.Out));
         Assert.Equal(0, publish.Exit);
-        Assert.Equal($"published {id}: pointer -> docs__{id} (published; erasures re-applied: 0 document(s); after erasure: 4 document(s), 4 chunk(s))\n", publish.Out);
+        Assert.Equal($"published {id}: pointer -> docs__{id} (published; erasures re-applied: 0 document(s); after erasure: 4 document(s), 4 chunk(s))\n  pointer moved: in-memory\n", publish.Out);
         Assert.StartsWith($"active: {id} -> docs__{id} (pointer revision 1)\n* {id}  Published", status.Out, StringComparison.Ordinal);
     }
 
@@ -97,6 +97,19 @@ public sealed class ReindexCliTests
         Assert.Equal(1, exit);
         Assert.Empty(output);
         Assert.Equal($"error: Generation '{id}' cannot move from Discovered to Published.\n", error);
+    }
+
+    [Fact]
+    public async Task Discover_refuses_an_unknown_chunker_and_registers_nothing()
+    {
+        var harness = new ReindexHarness();
+
+        var (exit, output, error) = await RunAsync(harness, "discover", "--model", "bag-of-words-256", "--dimensions", "256", "--chunker", "bogus");
+
+        Assert.Equal(2, exit);
+        Assert.Empty(output);
+        Assert.StartsWith("error: Unknown chunker id 'bogus'. Known ids: recursive-", error, StringComparison.Ordinal);
+        Assert.Empty((await harness.Commands.StatusAsync()).Generations);
     }
 
     [Theory]
@@ -325,6 +338,28 @@ public sealed class ReindexCliTests
         Assert.Null(host.Model);
     }
 
+    [Fact]
+    public void Host_options_before_discover_leave_model_and_dimensions_for_the_spec()
+    {
+        var ok = ReindexHostOptions.TrySplit(
+            ["--state", "./s", "--qdrant", "h:6334", "discover", "--model", "m", "--dimensions", "256"], out var cli, out var host, out var error);
+
+        Assert.True(ok, error);
+        Assert.Equal(["discover", "--model", "m", "--dimensions", "256"], cli);
+        Assert.Equal(new ReindexHostOptions { State = "./s", Qdrant = "h:6334" }, host);
+    }
+
+    [Fact]
+    public void Model_and_dimensions_before_another_verb_stay_embedder_options()
+    {
+        var ok = ReindexHostOptions.TrySplit(
+            ["--embedder", "ollama", "--model", "nomic-embed-text", "--dimensions", "768", "build", "g-1", "--source", "./docs"], out var cli, out var host, out var error);
+
+        Assert.True(ok, error);
+        Assert.Equal(["build", "g-1", "--source", "./docs"], cli);
+        Assert.Equal(("nomic-embed-text", 768), (host.Model, host.Dimensions));
+    }
+
     [Theory]
     [InlineData("unknown embedder 'word2vec'", "build", "g-1", "--embedder", "word2vec")]
     [InlineData("--dimensions must be a positive integer", "build", "g-1", "--embedder", "openai", "--dimensions", "many")]
@@ -500,5 +535,43 @@ public sealed class ReindexCliTests
         Assert.IsType<FileActiveGenerationPointer>(backend.ActivePointer);
         Assert.IsType<QdrantGenerationIndexProvisioner>(backend.Provisioner);
         Assert.True(Directory.Exists(Path.Combine(dir.Path, "generations")));
+    }
+
+    [Fact]
+    public async Task Publish_prints_the_file_pointer_folder_it_moved()
+    {
+        using var dir = new TempFolder();
+        var layout = ReindexStateLayout.Of(dir.Path);
+        using var backend = ReindexBackend.Select(Host("publish", "g-1"), layout, new RecordingClients().Clients);
+        var harness = new ReindexHarness();
+        var provisioner = new InMemoryGenerationIndexProvisioner(name => new InMemoryVectorStore(name));
+        var lifecycle = new IndexGenerationLifecycle(harness.Generations, backend.ActivePointer, provisioner, harness.Erasures, harness.Documents, time: harness.Time);
+        var commands = new ReindexCommands(lifecycle, harness.Generations, backend.ActivePointer, provisioner, harness.Documents, _ => ReindexFixtures.Embedder(),
+            new ReindexOptions { FilePointerDirectory = layout.Generations }, harness.Time);
+        var generation = await commands.DiscoverAsync(ReindexFixtures.Spec);
+        await commands.BuildAsync(generation.Id, ReindexFixtures.Source(ReindexFixtures.Corpus));
+        await commands.ValidateAsync(generation.Id);
+
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var exit = await ReindexCli.RunAsync(["publish", generation.Id], commands, output, error, _ => ReindexFixtures.Source(ReindexFixtures.Corpus));
+
+        Assert.Equal(0, exit);
+        Assert.EndsWith($"\n  pointer moved: file {layout.Generations}\n", output.ToString().ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_alias_pointer_is_described_by_its_alias_name_and_kind()
+    {
+        using var dir = new TempFolder();
+        using var backend = ReindexBackend.Select(
+            Host("publish", "g-1", "--qdrant", "localhost:6334", "--alias", "docs"), ReindexStateLayout.Of(dir.Path), new RecordingClients().Clients);
+        var harness = new ReindexHarness();
+        var lifecycle = new IndexGenerationLifecycle(harness.Generations, backend.ActivePointer, backend.Provisioner, harness.Erasures, harness.Documents, time: harness.Time);
+
+        var commands = new ReindexCommands(lifecycle, harness.Generations, backend.ActivePointer, backend.Provisioner, harness.Documents, _ => ReindexFixtures.Embedder(),
+            new ReindexOptions { FilePointerDirectory = "ignored-for-an-alias" }, harness.Time);
+
+        Assert.Equal("alias docs (qdrant-alias)", commands.ActivePointerDescription);
     }
 }

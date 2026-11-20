@@ -6,6 +6,7 @@ using SmartDocs.Core.Generations;
 using SmartDocs.Core.Registry;
 using SmartDocs.Ingestion.Generations;
 using SmartDocs.Ingestion.Publication;
+using SmartDocs.Retrieval.Generations;
 
 namespace SmartDocs.Operations.Generations;
 
@@ -20,6 +21,12 @@ public sealed record ReindexOptions
 
     /// <summary>Told after every document publish inside a build (cache invalidation).</summary>
     public IReadOnlyList<IPublicationObserver> Observers { get; init; } = [];
+
+    /// <summary>
+    /// The folder of a file pointer (<c>{state}/generations</c>), printed by <c>publish</c> as
+    /// the pointer it moved; ignored for an alias pointer, which is described by its alias name.
+    /// </summary>
+    public string? FilePointerDirectory { get; init; }
 }
 
 /// <summary>
@@ -143,6 +150,20 @@ public sealed class ReindexCommands
         _options = options ?? new ReindexOptions();
         _time = time ?? TimeProvider.System;
     }
+
+    /// <summary>
+    /// The pointer <c>publish</c> and <c>rollback</c> move, as <c>publish</c> prints it:
+    /// <c>alias {name} ({kind})</c> for a Qdrant or Azure AI Search alias,
+    /// <c>file {directory}</c> for the file pointer (with <see cref="ReindexOptions.FilePointerDirectory"/>),
+    /// otherwise the pointer's <see cref="IActiveGenerationPointer.Kind"/>.
+    /// </summary>
+    public string ActivePointerDescription => _pointer switch
+    {
+        QdrantAliasGenerationPointer qdrant => $"alias {qdrant.AliasName} ({qdrant.Kind})",
+        AzureSearchAliasGenerationPointer search => $"alias {search.AliasName} ({search.Kind})",
+        _ when _pointer.Kind == "file" && _options.FilePointerDirectory is { } directory => $"file {directory}",
+        _ => _pointer.Kind,
+    };
 
     /// <summary><c>discover</c>: register a new generation (state Discovered).</summary>
     public Task<IndexGeneration> DiscoverAsync(IndexGenerationSpec spec, CancellationToken cancellationToken = default) =>

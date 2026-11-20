@@ -31,8 +31,8 @@ namespace SmartDocs.Operations.Generations;
 /// </para>
 /// <para>
 /// Keys are read from the environment, never from the command line:
-/// <see cref="OpenAIKeyVariable"/> and <see cref="AzureOpenAIKeyVariable"/>. Without an
-/// Azure key, a token provider (for example <c>DefaultAzureCredential</c>) is used when the
+/// <see cref="OpenAIKeyVariable"/> and <see cref="AzureOpenAIKeyVariable"/>; a variable that is
+/// set but empty or blank counts as unset. Without an Azure key, a token provider (for example <c>DefaultAzureCredential</c>) is used when the
 /// host supplies one.
 /// </para>
 /// </remarks>
@@ -115,7 +115,7 @@ public static class ReindexEmbedders
                 }, credential: null);
 
             case OpenAI:
-                var openAIKey = environment(OpenAIKeyVariable)
+                var openAIKey = KeyOf(environment, OpenAIKeyVariable)
                     ?? throw new InvalidOperationException($"--embedder openai needs the API key in the environment variable {OpenAIKeyVariable}.");
                 var options = new OpenAIClientOptions();
                 if (host.Endpoint is { } openAIEndpoint)
@@ -127,7 +127,7 @@ public static class ReindexEmbedders
             case AzureOpenAI:
                 var endpoint = host.Endpoint ?? environment(AzureOpenAIEndpointVariable)
                     ?? throw new InvalidOperationException($"--embedder azure-openai needs --endpoint <resource url> (or {AzureOpenAIEndpointVariable}).");
-                var azureKey = environment(AzureOpenAIKeyVariable);
+                var azureKey = KeyOf(environment, AzureOpenAIKeyVariable);
                 if (azureKey is null && azureCredential is null)
                 {
                     throw new InvalidOperationException(
@@ -146,6 +146,13 @@ public static class ReindexEmbedders
                 throw new InvalidOperationException($"Unknown embedder '{host.Embedder}': use one of {string.Join(", ", Kinds)}.");
         }
     }
+
+    /// <summary>
+    /// The key in <paramref name="variable"/>, or <see langword="null"/> when it is unset, empty
+    /// or blank: a blank key is no key, so it neither reaches the SDK nor disables Entra ID.
+    /// </summary>
+    private static string? KeyOf(Func<string, string?> environment, string variable) =>
+        environment(variable) is { } key && !string.IsNullOrWhiteSpace(key) ? key : null;
 
     /// <summary>The embedding generator <see cref="ServiceCollectionExtensions.AddSmartDocsCore"/> builds for these settings.</summary>
     private static ProviderOwnedGenerator FromCoreFactory(
