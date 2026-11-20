@@ -166,10 +166,12 @@ public sealed class KeyedErasureStore : IErasureStore
 /// also restricted to <see cref="SubjectDataFootprint.TenantId"/>: on a shared
 /// multi-tenant store, erasing one tenant's subject leaves another tenant's document
 /// that reuses the id. When the footprint carries no tenant, only unstamped rows
-/// (no <c>TenantId</c>) match, so an inventory that does not record tenants erases
-/// nothing on a tenant-stamped store; record the tenant
-/// (<see cref="InMemorySubjectDataInventory.SetTenant"/>) for every subject of a
-/// multi-tenant deployment. This store sees one index generation only; for a
+/// (no <c>TenantId</c>) match, and the store fails closed: if any tenant-stamped row
+/// of the named documents exists, <see cref="EraseAsync"/> and
+/// <see cref="CountRemainingAsync"/> throw <see cref="InvalidOperationException"/>
+/// instead of erasing nothing and verifying zero while the rows are still served.
+/// Record the tenant (<see cref="InMemorySubjectDataInventory.SetTenant"/>) for every
+/// subject of a multi-tenant deployment. This store sees one index generation only; for a
 /// generation-aware deployment use <see cref="GenerationAwareErasureStore"/>.
 /// </para>
 /// <para>
@@ -283,6 +285,10 @@ public sealed class VectorStoreErasureStore : IErasureStore
         // tenant's document with the same id out of the match. A footprint with no
         // tenant matches only unstamped rows (TenantId == null compiles to is_empty).
         var tenant = footprint.TenantId;
+        if (tenant is null)
+        {
+            await ThrowIfStampedRowsAsync(docIds, cancellationToken).ConfigureAwait(false);
+        }
         var filter = MetadataFilter.Where(m => docIds.Contains(m.Id) && m.TenantId == tenant);
         var hits = await _vector.SearchAsync(_probeVector, _pageSize, filter, cancellationToken).ConfigureAwait(false);
         return [.. hits
@@ -291,6 +297,22 @@ public sealed class VectorStoreErasureStore : IErasureStore
             .Where(c => ownedDocs.Contains(c.DocumentId) || listedChunks.Contains(c.ChunkId))
             .Select(c => c.StorageKey)
             .Distinct()];
+    }
+
+    // A footprint without a tenant can address only unstamped rows. A stamped row of a
+    // named document may be the subject's (an inventory that never recorded the tenant)
+    // or another tenant's document that reuses the id: the store cannot tell, so it
+    // refuses rather than report a verified erasure of rows it never looked at.
+    private async Task ThrowIfStampedRowsAsync(string[] docIds, CancellationToken cancellationToken)
+    {
+        var stamped = MetadataFilter.Where(m => docIds.Contains(m.Id) && m.TenantId != null);
+        var hits = await _vector.SearchAsync(_probeVector, 1, stamped, cancellationToken).ConfigureAwait(false);
+        if (hits.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "The subject's tenant is unknown and the store holds tenant-stamped rows of the subject's documents: " +
+                "a document id is unique only within a tenant, so the erasure cannot address them. Record the tenant in the inventory.");
+        }
     }
 }
 
