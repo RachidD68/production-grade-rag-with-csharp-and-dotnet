@@ -74,10 +74,15 @@ Tests by assembly:
 | SmartDocs.IntegrationTests | 137 | 30 (`RUN_*_INTEGRATION` gates) | 0 |
 | SmartDocs.SecurityTests | 73 | 0 | 0 |
 | SmartDocs.EvalTests | 89 | 0 | 0 |
-| SmartDocs.FailureLabs.Tests | 30 | 2 | 0 |
+| SmartDocs.FailureLabs.Tests | 30 | 2 (`VersionPairLabTests`, gated by `RUN_BUILD_LABS`) | 0 |
 
 The counts equal those of `edition-2` at `f99842a`: no test was added or
 changed, because no code or test refers to a renamed span or attribute.
+
+Because the freeze moves the MEAI.OpenAI / OpenAI pair, the two gated version-pair
+tests were also run on their own (`RUN_BUILD_LABS=1`, `--filter VersionPairLabTests`):
+2 passed. The broken pair still fails with `TypeLoadException` on the 10.10.0
+override, and the fixed pair loads every type.
 
 ### Samples (`dotnet run -c Release --no-build`, stdin closed, 120 s timeout)
 
