@@ -263,6 +263,35 @@ public sealed class DisclosureGuardTests
     }
 
     [Fact]
+    public async Task A_full_entitlement_cache_admits_a_new_subject_once_the_oldest_entry_expires()
+    {
+        var world = new AuthorizationWorld();
+        var counting = new CountingEntitlementSource(world.Entitlements);
+        var sink = new CapturingAlertSink();
+        var time = new MutableTimeProvider(DateTimeOffset.UnixEpoch);
+        var guard = new DisclosureGuard(counting, world.Registry, new TenantGuard(sink), sink,
+            new DisclosureGuardOptions { EntitlementCacheTtl = TimeSpan.FromMinutes(5), EntitlementCacheSizeLimit = 1 },
+            time);
+        var alice = world.Grant("tenant-a", "alice");
+        var bob = world.Grant("tenant-a", "bob");
+        var chunk = await world.PublishAsync("tenant-a", "doc-1", "text", Axis(0));
+
+        await guard.AuthorizeAsync(DisclosureBoundary.VectorSearch, alice, [Hit(chunk)]);
+        time.Advance(TimeSpan.FromMinutes(4));
+        await guard.AuthorizeAsync(DisclosureBoundary.VectorSearch, bob, [Hit(chunk)]);
+        await guard.AuthorizeAsync(DisclosureBoundary.VectorSearch, bob, [Hit(chunk)]);
+        Assert.Equal(2, counting.Reads("tenant-a", "bob"));     // full, alice not expired: bob is not cached
+
+        time.Advance(TimeSpan.FromMinutes(1));                   // alice's entry expires now
+        await guard.AuthorizeAsync(DisclosureBoundary.VectorSearch, bob, [Hit(chunk)]);
+        await guard.AuthorizeAsync(DisclosureBoundary.VectorSearch, bob, [Hit(chunk)]);
+        Assert.Equal(3, counting.Reads("tenant-a", "bob"));     // the sweep made room: bob is cached
+
+        await guard.AuthorizeAsync(DisclosureBoundary.VectorSearch, alice, [Hit(chunk)]);
+        Assert.Equal(2, counting.Reads("tenant-a", "alice"));   // alice was swept and is read again
+    }
+
+    [Fact]
     public void Without_a_registry_and_RequireOwnershipIndex_the_guard_refuses_to_build()
     {
         var sink = new CapturingAlertSink();

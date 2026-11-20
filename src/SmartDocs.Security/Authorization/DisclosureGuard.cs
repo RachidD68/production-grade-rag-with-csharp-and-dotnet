@@ -81,6 +81,7 @@ public sealed partial class DisclosureGuard : IDisclosureGuard
     private readonly TimeProvider _time;
     private readonly ILogger<DisclosureGuard>? _logger;
     private readonly ConcurrentDictionary<(string Tenant, string Subject), CachedEntitlements> _cache = new();
+    private long _nextSweepUtcTicks;
 
     /// <summary>Create the guard.</summary>
     /// <param name="entitlements">Where the subject's current entitlements are read.</param>
@@ -261,6 +262,8 @@ public sealed partial class DisclosureGuard : IDisclosureGuard
 
     // Bounded cache: when full, drop the expired entries; a subject that still does not fit
     // is simply not cached (read from the source on every call), never an eviction storm.
+    // The sweep is amortized: it records when the oldest surviving entry expires, and until
+    // then a full cache answers "no room" without scanning (nothing can have expired yet).
     private bool HasRoom(DateTimeOffset now, TimeSpan ttl)
     {
         var limit = _options.EntitlementCacheSizeLimit;
@@ -268,13 +271,26 @@ public sealed partial class DisclosureGuard : IDisclosureGuard
         {
             return true;
         }
+        if (now.UtcTicks < Interlocked.Read(ref _nextSweepUtcTicks))
+        {
+            return false;
+        }
+        var oldest = DateTimeOffset.MaxValue;
         foreach (var entry in _cache)
         {
             if (now - entry.Value.ReadAtUtc >= ttl)
             {
                 _cache.TryRemove(entry);
             }
+            else if (entry.Value.ReadAtUtc < oldest)
+            {
+                oldest = entry.Value.ReadAtUtc;
+            }
         }
+        var nextSweep = oldest == DateTimeOffset.MaxValue ? 0L
+            : ttl >= DateTimeOffset.MaxValue - oldest ? long.MaxValue
+            : (oldest + ttl).UtcTicks;
+        Interlocked.Exchange(ref _nextSweepUtcTicks, nextSweep);
         return _cache.Count < limit;
     }
 
