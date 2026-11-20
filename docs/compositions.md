@@ -185,10 +185,17 @@ client id, or only v1.0 tokens are accepted. Clients request
 
 **One writer.** The document and generation registries are written by one
 process, the reindex job, and read lock-free by every API instance over the
-App Service `/home` mount (design Q6). Nothing in `deploy/` runs that job
-yet, it writes Qdrant only, and its folder layout (`{state}/documents`)
-differs from the Bicep setting (`/home/smartdocs/registry`); ADR-0021 lists
-these gaps.
+App Service `/home` mount (design Q6). `deploy-prod.yml` runs the job after
+each API deployment (staging and prod): it publishes `tools/SmartDocs.Reindex`
+self-contained for linux-x64, ships it to `/home/site/tools/reindex` and runs
+it through the Kudu command API with `--state /home/smartdocs --alias
+smartdocs`. The agreed layout is `{state}/registry` and `{state}/generations`,
+the two directories the Bicep gives the API, and the Bicep sets
+`SmartDocs__Generations__Alias=smartdocs`, the tool's default `--alias`
+(without it the API falls back to the index name, `smartdocs-chunks`).
+`BicepSettingsBindingTests` pins all three. The job runs `status`, which opens
+the registries as their writer; a build or a publish needs a backend the tool
+writes (Qdrant today).
 
 ## Known limits
 

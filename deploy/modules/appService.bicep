@@ -112,7 +112,9 @@ var appSettings = [
     value: 'AzureReference'
   }
   // The durable document and generation registries the reindex job writes (one writer, Q6);
-  // the API reads them lock-free over the App Service shared /home mount.
+  // the API reads them lock-free over the App Service shared /home mount. Both live under the
+  // job's state root (--state /home/smartdocs, deploy-prod.yml): {state}/registry and
+  // {state}/generations.
   {
     name: 'WEBSITES_ENABLE_APP_SERVICE_STORAGE'
     value: 'true'
@@ -124,6 +126,12 @@ var appSettings = [
   {
     name: 'SmartDocs__Generations__Directory'
     value: '/home/smartdocs/generations'
+  }
+  // The alias the reindex job publishes under: its --alias, whose default is 'smartdocs'.
+  // Without it the API would fall back to the index or collection name ('smartdocs-chunks').
+  {
+    name: 'SmartDocs__Generations__Alias'
+    value: 'smartdocs'
   }
   // Entra ID JWT bearer: /api/ask and /api/ask/stream need a token carrying 'tid' and 'sub'.
   {

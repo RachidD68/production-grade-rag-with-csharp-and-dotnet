@@ -28,6 +28,7 @@ public sealed partial class BicepSettingsBindingTests
     private const string AzureSearchBackend = "azure-search";
     private const string QdrantBackend = "qdrant";
     private const string ApiClientId = "11111111-2222-3333-4444-555555555555";
+    private const string ReindexAlias = "smartdocs";
 
     // The App Service shared mount (/home/smartdocs/...) stands in for a temp folder here:
     // the readers create their folder when it is missing.
@@ -47,6 +48,8 @@ public sealed partial class BicepSettingsBindingTests
                 sp => ((FileDocumentRegistryReader)sp.GetRequiredService<IDocumentRegistryReader>()).Directory),
             ["SmartDocs__Generations__Directory"] = (Path.Combine(MountRoot, "generations"),
                 sp => ((FileIndexGenerationRegistryReader)sp.GetRequiredService<IIndexGenerationRegistry>()).Directory),
+            // The alias the reindex job publishes under (its --alias, default 'smartdocs').
+            ["SmartDocs__Generations__Alias"] = (ReindexAlias, PointerAlias),
             ["SmartDocs__Authentication__Authority"] = ("https://login.microsoftonline.com/00000000-0000-0000-0000-000000000001/v2.0", sp => Jwt(sp).Authority),
             ["SmartDocs__Authentication__Audience"] = ("api://smartdocs-api-prod", sp => Jwt(sp).Audience),
             // v1.0 tokens carry the App ID URI as 'aud', v2.0 tokens the client id: both are accepted.
@@ -93,6 +96,27 @@ public sealed partial class BicepSettingsBindingTests
     /// <summary><paramref name="audience"/> when the JWT bearer options accept it as an <c>aud</c>; null otherwise.</summary>
     private static string? ValidAudience(IServiceProvider sp, string audience) =>
         Jwt(sp).TokenValidationParameters.ValidAudiences?.Contains(audience, StringComparer.Ordinal) == true ? audience : null;
+
+    /// <summary>The alias the composed generation pointer reads, from its startup check.</summary>
+    private static string? PointerAlias(IServiceProvider sp) =>
+        sp.GetRequiredService<CompositionReport>().Checks
+            .Where(c => c.Name == "generation-pointer")
+            .Select(c => PointerAliasDetail().Match(c.Detail))
+            .Where(m => m.Success)
+            .Select(m => m.Groups[1].Value)
+            .FirstOrDefault();
+
+    [GeneratedRegex(@"over the alias '([^']*)'", RegexOptions.CultureInvariant)]
+    private static partial Regex PointerAliasDetail();
+
+    [GeneratedRegex(@"name:\s*'(SmartDocs__(?:Registry|Generations)__(?:Directory|Alias))'\s*value:\s*'([^']*)'", RegexOptions.CultureInvariant)]
+    private static partial Regex StateSetting();
+
+    [GeneratedRegex(@"SmartDocs\.Reindex\S*\s+[^\n]*--state\s+(?<state>\S+)[^\n]*--alias\s+(?<alias>[^\s""']+)", RegexOptions.CultureInvariant)]
+    private static partial Regex ReindexJobRun();
+
+    [GeneratedRegex(@"string Alias = ""([^""]+)""", RegexOptions.CultureInvariant)]
+    private static partial Regex ReindexToolDefaultAlias();
 
     [GeneratedRegex(@"name:\s*'SmartDocs__Composition'\s*value:\s*'([^']*)'", RegexOptions.CultureInvariant)]
     private static partial Regex CompositionSetting();
@@ -176,9 +200,9 @@ public sealed partial class BicepSettingsBindingTests
         Assert.IsAssignableFrom<RedisCache>(services.GetRequiredService<IDistributedCache>());
         Assert.NotNull(services.GetRequiredService<IOptions<RedisCacheOptions>>().Value.ConnectionMultiplexerFactory);
 
-        // The backend keys reach the composed store.
+        // The reader store is named after the alias, the logical index the reindex job publishes.
         var store = services.GetRequiredService<IVectorStore>();
-        Assert.Equal("smartdocs-chunks", store.CollectionName);
+        Assert.Equal(ReindexAlias, store.CollectionName);
     }
 
     [Theory]
@@ -213,6 +237,43 @@ public sealed partial class BicepSettingsBindingTests
         Assert.Matches(@"name:\s*'SmartDocs__Authentication__ValidAudiences__1'\s*value:\s*apiClientId", bicep);
         Assert.Matches(@"param apiAudience string = 'api://smartdocs-api-\$\{environment\}'", bicep);
         Assert.Matches(@"apiClientId:\s*apiClientId", ReadDeployFile("main.bicep"));
+    }
+
+    private static Dictionary<string, string> BicepStateSettings() =>
+        StateSetting().Matches(ReadDeployFile("modules", "appService.bicep"))
+            .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value, StringComparer.Ordinal);
+
+    [Fact]
+    public void Appservice_bicep_reads_the_alias_the_reindex_tool_publishes_by_default()
+    {
+        var toolDefault = ReindexToolDefaultAlias().Match(File.ReadAllText(FindRepoFile(Path.Combine("tools", "SmartDocs.Reindex", "Program.cs"))));
+
+        Assert.True(toolDefault.Success, "tools/SmartDocs.Reindex/Program.cs no longer declares its default --alias.");
+        Assert.Equal(ReindexAlias, toolDefault.Groups[1].Value);
+        Assert.Equal(ReindexAlias, BicepStateSettings()["SmartDocs__Generations__Alias"]);
+    }
+
+    [Theory]
+    [InlineData("deploy-staging")]
+    [InlineData("deploy-prod")]
+    public void The_deployment_runs_the_reindex_job_over_the_state_root_the_api_reads(string job)
+    {
+        var workflow = File.ReadAllText(FindRepoFile(Path.Combine(".github", "workflows", "deploy-prod.yml")));
+        var start = workflow.IndexOf($"\n  {job}:", StringComparison.Ordinal);
+        Assert.True(start >= 0, $"deploy-prod.yml has no '{job}' job.");
+        var next = workflow.IndexOf("\n  deploy-", start + 1, StringComparison.Ordinal);
+        var body = next < 0 ? workflow[start..] : workflow[start..next];
+
+        var run = ReindexJobRun().Match(body);
+        Assert.True(run.Success, $"The '{job}' job does not run SmartDocs.Reindex with --state and --alias.");
+        var state = run.Groups["state"].Value;
+        Assert.Equal("/home/smartdocs", state);
+
+        // The agreed layout: {state}/registry and {state}/generations, read by the API.
+        var settings = BicepStateSettings();
+        Assert.Equal($"{state}/registry", settings["SmartDocs__Registry__Directory"]);
+        Assert.Equal($"{state}/generations", settings["SmartDocs__Generations__Directory"]);
+        Assert.Equal(settings["SmartDocs__Generations__Alias"], run.Groups["alias"].Value);
     }
 
     [Fact]

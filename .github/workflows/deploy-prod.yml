@@ -225,6 +225,41 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      - name: Publish the reindex job (linux-x64, self-contained)
+        run: >-
+          dotnet publish tools/SmartDocs.Reindex -c Release
+          -r linux-x64 --self-contained -o publish/reindex
+
+      - name: Package the reindex job zip
+        run: |
+          cd publish/reindex
+          zip -r ../../reindex.zip .
+
+      # The reindex job is the single writer of the durable registries (design Q6). It runs
+      # on the App Service's shared /home mount, the folder every API instance reads:
+      # --state /home/smartdocs holds {state}/registry and {state}/generations, the two
+      # directories appService.bicep gives the API, and --alias matches
+      # SmartDocs__Generations__Alias. The tool ships beside wwwroot and runs through the
+      # Kudu command API, whose container mounts the same /home. `status` opens the
+      # registries as their writer and reports the active generation; a build or a publish
+      # is the same command with that verb (see docs/runbooks/reindex-cutover.md).
+      - name: Run the reindex job on the shared /home mount
+        uses: azure/cli@v2
+        with:
+          azcliversion: latest
+          inlineScript: |
+            az webapp deploy \
+              -g rg-smartdocs-staging \
+              -n app-smartdocs-staging \
+              --type zip \
+              --src-path reindex.zip \
+              --target-path /home/site/tools/reindex \
+              --restart false
+            az rest --method post \
+              --resource "https://management.azure.com/" \
+              --url "https://app-smartdocs-staging.scm.azurewebsites.net/api/command" \
+              --body '{"command": "/home/site/tools/reindex/SmartDocs.Reindex status --state /home/smartdocs --alias smartdocs", "dir": "/home/site/tools/reindex"}'
+
       - name: Post-deploy smoke test
         run: >-
           dotnet run --project tools/SmartDocs.SmokeTest --
@@ -293,6 +328,41 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Publish the reindex job (linux-x64, self-contained)
+        run: >-
+          dotnet publish tools/SmartDocs.Reindex -c Release
+          -r linux-x64 --self-contained -o publish/reindex
+
+      - name: Package the reindex job zip
+        run: |
+          cd publish/reindex
+          zip -r ../../reindex.zip .
+
+      # The reindex job is the single writer of the durable registries (design Q6). It runs
+      # on the App Service's shared /home mount, the folder every API instance reads:
+      # --state /home/smartdocs holds {state}/registry and {state}/generations, the two
+      # directories appService.bicep gives the API, and --alias matches
+      # SmartDocs__Generations__Alias. The tool ships beside wwwroot and runs through the
+      # Kudu command API, whose container mounts the same /home. `status` opens the
+      # registries as their writer and reports the active generation; a build or a publish
+      # is the same command with that verb (see docs/runbooks/reindex-cutover.md).
+      - name: Run the reindex job on the shared /home mount
+        uses: azure/cli@v2
+        with:
+          azcliversion: latest
+          inlineScript: |
+            az webapp deploy \
+              -g rg-smartdocs-prod \
+              -n app-smartdocs-prod \
+              --type zip \
+              --src-path reindex.zip \
+              --target-path /home/site/tools/reindex \
+              --restart false
+            az rest --method post \
+              --resource "https://management.azure.com/" \
+              --url "https://app-smartdocs-prod.scm.azurewebsites.net/api/command" \
+              --body '{"command": "/home/site/tools/reindex/SmartDocs.Reindex status --state /home/smartdocs --alias smartdocs", "dir": "/home/site/tools/reindex"}'
 
       - name: Post-deploy smoke test
         run: >-
