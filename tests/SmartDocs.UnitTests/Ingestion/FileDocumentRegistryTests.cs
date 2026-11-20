@@ -224,4 +224,34 @@ public sealed class FileDocumentRegistryTests
         Assert.Equal((PublicationState.Rejected, RejectionReasons.SupersededByRechunk), (old.State, old.RejectionReason));
         Assert.Equal(2, record.Revisions.Single(r => r.Revision.Version == rechunked.Version).Chunks.Count);
     }
+
+    [Fact]
+    public async Task A_reader_on_a_missing_folder_leaves_it_missing_and_returns_no_records()
+    {
+        using var dir = new TempDirectory();
+        var missing = Path.Combine(dir.Path, "not-yet");
+
+        await using var reader = await FileDocumentRegistryReader.OpenAsync(missing);
+
+        Assert.False(Directory.Exists(missing));
+        Assert.Null(await reader.GetAsync(Key()));
+        Assert.Empty(await reader.ListAsync("gen-0").ToListAsync());
+        Assert.False(Directory.Exists(missing));
+    }
+
+    [Fact]
+    public async Task A_reader_on_a_missing_folder_sees_the_writer_once_the_folder_appears()
+    {
+        using var dir = new TempDirectory();
+        var later = Path.Combine(dir.Path, "later");
+        var clock = new MutableTimeProvider(Start);
+        await using var reader = await FileDocumentRegistryReader.OpenAsync(later, TimeSpan.FromSeconds(2), clock);
+        Assert.Null(await reader.GetAsync(Key()));
+
+        await using var writer = await FileDocumentRegistry.OpenWriterAsync(later);
+        await PublishAsync(writer, Key(), sequence: 1, "v1");
+        clock.Advance(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(Revision(Key(), 1, "v1").Version, (await reader.GetAsync(Key()))!.PublishedVersion);
+    }
 }

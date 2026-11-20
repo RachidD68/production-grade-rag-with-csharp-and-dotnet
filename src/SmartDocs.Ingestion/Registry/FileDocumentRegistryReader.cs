@@ -16,7 +16,9 @@ namespace SmartDocs.Ingestion.Registry;
 /// lines past its own last sequence, and ignores a line the writer has not finished. It
 /// reloads when a <see cref="FileSystemWatcher"/> reports a change, or when
 /// <c>reloadInterval</c> (default 2 s) has passed since the last reload, whichever comes
-/// first; the reload happens lazily, on the next read.
+/// first; the reload happens lazily, on the next read. A missing directory reads as empty
+/// and is never created by the reader; once a writer creates it, the next read starts the
+/// watcher and loads what the writer has written.
 /// </para>
 /// <para>
 /// Reads are therefore at most <c>reloadInterval</c> stale. The disclosure guard's
@@ -32,7 +34,8 @@ public sealed class FileDocumentRegistryReader : IDocumentRegistryReader, IAsync
     private readonly string _snapshotPath;
     private readonly TimeSpan _reloadInterval;
     private readonly TimeProvider _time;
-    private readonly FileSystemWatcher? _watcher;
+    private FileSystemWatcher? _watcher;
+    private bool _awaitingDirectory;
     private readonly Lock _lock = new();
     private DocumentRegistryState _state = new();
     private long _lastSeq;
@@ -48,24 +51,12 @@ public sealed class FileDocumentRegistryReader : IDocumentRegistryReader, IAsync
         _snapshotPath = Path.Combine(directory, FileDocumentRegistry.SnapshotFileName);
         _reloadInterval = reloadInterval;
         _time = time;
-        try
+        // The reader never creates the writer's directory. A missing one reads as empty, and
+        // the watcher starts on the first read after a writer has created it.
+        _awaitingDirectory = !System.IO.Directory.Exists(directory);
+        if (!_awaitingDirectory)
         {
-            _watcher = new FileSystemWatcher(directory)
-            {
-                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName | NotifyFilters.CreationTime,
-                IncludeSubdirectories = false,
-            };
-            _watcher.Changed += OnChanged;
-            _watcher.Created += OnChanged;
-            _watcher.Renamed += OnChanged;
-            _watcher.EnableRaisingEvents = true;
-        }
-        catch (Exception ex) when (ex is IOException or ArgumentException or PlatformNotSupportedException or UnauthorizedAccessException)
-        {
-            // Some file systems (network shares, containers) have no change notifications;
-            // the reload interval alone bounds staleness then.
-            _watcher?.Dispose();
-            _watcher = null;
+            _watcher = StartWatcher(directory);
         }
     }
 
@@ -76,8 +67,9 @@ public sealed class FileDocumentRegistryReader : IDocumentRegistryReader, IAsync
     public RegistryDurability Durability => RegistryDurability.Durable;
 
     /// <summary>
-    /// Open a reader over <paramref name="directory"/>. The directory may be empty (no writer
-    /// has run yet); the reader then sees no records until one does.
+    /// Open a reader over <paramref name="directory"/>. The directory may be empty or missing
+    /// (no writer has run yet); the reader then sees no records until one does. The reader never
+    /// creates the directory: only <see cref="FileDocumentRegistry.OpenWriterAsync(string, TimeProvider?, CancellationToken)"/> does.
     /// </summary>
     /// <param name="directory">The registry directory.</param>
     /// <param name="reloadInterval">The maximum staleness of a read; 2 s by default.</param>
@@ -95,7 +87,6 @@ public sealed class FileDocumentRegistryReader : IDocumentRegistryReader, IAsync
         cancellationToken.ThrowIfCancellationRequested();
 
         var full = Path.GetFullPath(directory);
-        System.IO.Directory.CreateDirectory(full);
         var reader = new FileDocumentRegistryReader(full, interval, time ?? TimeProvider.System);
         lock (reader._lock)
         {
@@ -179,9 +170,42 @@ public sealed class FileDocumentRegistryReader : IDocumentRegistryReader, IAsync
 
     private void OnChanged(object sender, FileSystemEventArgs e) => _changed = true;
 
+    private FileSystemWatcher? StartWatcher(string directory)
+    {
+        FileSystemWatcher? watcher = null;
+        try
+        {
+            watcher = new FileSystemWatcher(directory)
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName | NotifyFilters.CreationTime,
+                IncludeSubdirectories = false,
+            };
+            watcher.Changed += OnChanged;
+            watcher.Created += OnChanged;
+            watcher.Renamed += OnChanged;
+            watcher.EnableRaisingEvents = true;
+            return watcher;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or PlatformNotSupportedException or UnauthorizedAccessException)
+        {
+            // Some file systems (network shares, containers) have no change notifications;
+            // the reload interval alone bounds staleness then.
+            watcher?.Dispose();
+            return null;
+        }
+    }
+
     private void Refresh()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_awaitingDirectory && System.IO.Directory.Exists(Directory))
+        {
+            // A writer created the directory after this reader opened: watch it from now on and
+            // read whatever it has written so far.
+            _awaitingDirectory = false;
+            _watcher = StartWatcher(Directory);
+            _changed = true;
+        }
         if (_changed || _time.GetUtcNow() - _lastReload >= _reloadInterval)
         {
             Reload(full: SnapshotStamp() != _snapshotStamp);
