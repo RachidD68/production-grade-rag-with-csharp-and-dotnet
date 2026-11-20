@@ -24,11 +24,23 @@ public sealed class McpStdioServerTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(3);
 
+    // The client probes with server/discover and, after DiscoverProbeTimeout (5 s by default),
+    // falls back to initialize. A child process that starts slowly on a loaded machine answers
+    // the probe late, the fallback then reaches a 2026-07-28 server that refuses initialize,
+    // and the test fails. Waiting for the probe on the overall handshake timeout instead
+    // keeps the negotiation the same on a fast machine and a slow one.
+    private static readonly McpClientOptions ClientOptions = new()
+    {
+        DiscoverProbeTimeout = System.Threading.Timeout.InfiniteTimeSpan,
+        InitializationTimeout = Timeout,
+    };
+
     [Fact]
     public async Task The_stdio_host_lists_its_tools_and_search_returns_only_the_demo_tenants_rows()
     {
         using var cts = new CancellationTokenSource(Timeout);
-        await using var client = await McpClient.CreateAsync(new StdioClientTransport(ServerProcess()), cancellationToken: cts.Token);
+        await using var client = await McpClient.CreateAsync(
+            new StdioClientTransport(ServerProcess()), ClientOptions, cancellationToken: cts.Token);
 
         var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
         var result = await client.CallToolAsync(
