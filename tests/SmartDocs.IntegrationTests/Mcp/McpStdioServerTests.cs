@@ -5,14 +5,15 @@ namespace SmartDocs.IntegrationTests.Mcp;
 
 /// <summary>
 /// End-to-end test of the stdio MCP host (<c>samples/McpServer</c>): the server runs as a
-/// child process, exactly as Claude Desktop or VS Code launch it, and a real
+/// child process, exactly as a desktop MCP client or an editor launches it, and a real
 /// <see cref="McpClient"/> talks JSON-RPC to it over <see cref="StdioClientTransport"/>.
 /// </summary>
 /// <remarks>
 /// The test runs the sample's built <c>McpServer.dll</c> of the same configuration
 /// (<c>samples/McpServer/bin/{Configuration}/net10.0</c>), which a solution build produces.
-/// When it is missing, it falls back to <c>dotnet run --project samples/McpServer</c>, which
-/// builds it first (slower, same result).
+/// When it is missing, or older than any source file under <c>samples/McpServer</c> or
+/// <c>src</c> (a build of this test project alone does not rebuild the sample), it falls back
+/// to <c>dotnet run --project samples/McpServer</c>, which builds it first (slower, same result).
 /// <para>
 /// It runs in its own serial collection: starting a child .NET process is heavy enough to
 /// push the in-process HTTP MCP tests past their connect timeout when both run at once.
@@ -64,13 +65,35 @@ public sealed class McpStdioServerTests
         {
             Name = "smartdocs-stdio",
             Command = "dotnet",
-            Arguments = File.Exists(dll)
+            Arguments = IsCurrent(dll, root.FullName)
                 ? [dll]
                 : ["run", "--project", project, "-c", configuration, "--no-launch-profile"],
             WorkingDirectory = project,
             ShutdownTimeout = TimeSpan.FromSeconds(10),
         };
     }
+
+    // The built server is current when it exists and no source it is built from is newer.
+    private static bool IsCurrent(string dll, string root)
+    {
+        if (!File.Exists(dll))
+        {
+            return false;
+        }
+        var builtAt = File.GetLastWriteTimeUtc(dll);
+        string[] sourceRoots = [Path.Combine(root, "samples", "McpServer"), Path.Combine(root, "src")];
+        return !sourceRoots
+            .SelectMany(dir => Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories))
+            .Where(file => file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) ||
+                           file.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) ||
+                           file.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+            .Where(file => !IsBuildOutput(file))
+            .Any(file => File.GetLastWriteTimeUtc(file) > builtAt);
+    }
+
+    private static bool IsBuildOutput(string file) =>
+        file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) ||
+        file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>Runs the stdio host test alone (see <see cref="McpStdioServerTests"/>).</summary>
