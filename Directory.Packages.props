@@ -25,7 +25,6 @@
     -->
     <PackageVersion Include="Microsoft.Agents.AI" Version="1.28.0" />
     <PackageVersion Include="Microsoft.Agents.AI.Abstractions" Version="1.28.0" />
-    <PackageVersion Include="Microsoft.Agents.AI.OpenAI" Version="1.28.0" />
     <PackageVersion Include="Microsoft.Agents.AI.Workflows" Version="1.28.0" />
     <!-- Foundry, A2A and Hosting.* are not pinned: no project consumes them, and a
          pin nothing references is untested. Add one only beside a sample that
@@ -58,7 +57,6 @@
          <NoWarn>$(NoWarn);AIEVAL001</NoWarn>. -->
     <PackageVersion Include="Microsoft.Extensions.AI.Evaluation" Version="10.11.1" />
     <PackageVersion Include="Microsoft.Extensions.AI.Evaluation.Quality" Version="10.11.1" />
-    <PackageVersion Include="Microsoft.Extensions.AI.Evaluation.Reporting" Version="10.11.1" />
     <PackageVersion Include="Microsoft.Extensions.AI.Evaluation.Safety" Version="10.11.1-preview.1.26569.2" />
     <PackageVersion Include="Microsoft.Extensions.AI.Evaluation.NLP" Version="10.11.1-preview.1.26569.2" />
   </ItemGroup>
@@ -150,9 +148,6 @@
          only pay disk space for the encodings they actually use. -->
     <PackageVersion Include="Microsoft.ML.Tokenizers.Data.Cl100kBase" Version="2.0.1" />
     <PackageVersion Include="Microsoft.ML.Tokenizers.Data.O200kBase" Version="2.0.1" />
-    <!-- Pin the patched Microsoft.Bcl.Memory transitive: M.ML.Tokenizers 2.0.x
-         pulls 9.0.4 which has GHSA-73j8-2gch-69rq (high severity). -->
-    <PackageVersion Include="Microsoft.Bcl.Memory" Version="10.0.15" />
     <PackageVersion Include="OllamaSharp" Version="5.5.2" />
     <!-- ONNX Runtime for the self-hosted cross-encoder reranker (Ch 9). Pulls
          native binaries, so it is referenced ONLY by the opt-in
