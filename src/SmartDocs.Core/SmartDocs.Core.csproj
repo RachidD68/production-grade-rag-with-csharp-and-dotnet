@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <!-- TODO (Ch 25 strong AOT): the *abstractions and document model* in this
+    <!-- TODO (Ch 29 strong AOT): the *abstractions and document model* in this
          package are trim/AOT-clean, but AddSmartDocsCore in
          DependencyInjection/ServiceCollectionExtensions.cs binds
          LlmClientOptions from IConfiguration and runs ValidateDataAnnotations —

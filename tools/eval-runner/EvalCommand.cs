@@ -109,7 +109,17 @@ internal static class EvalCommand
                     return ExitCodes.Invalid;
                 }
                 exitCode = GateReport.Compare(baseline, report.Record, options.Thresholds, output);
+                if (exitCode == ExitCodes.Invalid)
+                {
+                    return exitCode;
+                }
             }
+        }
+
+        // The floor is absolute: a run that matches its baseline can still be below it.
+        if (options.Floor.IsSet)
+        {
+            exitCode = Math.Max(exitCode, options.Floor.Report(report.Record, output));
         }
 
         if (options.WriteBaselinePath is { } writePath)

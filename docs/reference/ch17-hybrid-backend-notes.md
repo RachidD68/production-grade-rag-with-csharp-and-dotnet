@@ -1,0 +1,92 @@
+# Hybrid backends: row keys, tuning knobs, live-test status and the roads not taken
+
+Companion reference for the book chapter *Hybrid Backends in Practice*. The chapter keeps the
+decision (single-store hybrid behind the `IRetriever` port, and which engine), the failure modes
+(a leg that ignores the tenant, an inner join that drops one-leg hits, a hybrid retriever over a
+single-vector generation) and the code-reading path (`PostgresHybridRetriever`,
+`QdrantHybridRetriever`, `AzureAiSearchHybridRetriever`, `AddSmartDocsHybridRetriever`). This page
+keeps the detail it points to. The adapters live in `src/SmartDocs.Retrieval/Hybrid/`.
+
+## Row keys in the PostgreSQL fusion
+
+`chunk_id` alone is not a safe row key in a shared table: two tenants can both own `doc-1#0`, and
+one tenant can hold two versions of it, so a join on the chunk id alone repeats the chunk.
+
+- With `PostgresHybridOptions.RowKeyColumn` left `null` (the default), the fusion keys by the
+  storage key. Each leg carries it as three columns (`key_chunk_id`, `key_tenant_id`,
+  `key_document_version`). Both joins compare the chunk id by plain equality, which an index on
+  `chunk_id` can serve, and each stamp with `IS NOT DISTINCT FROM`, so a `null` pre-tenancy stamp
+  matches only another `null`.
+- A table with its own unique key column, for example one holding `StorageKey.ToPointKey()`,
+  names it in `RowKeyColumn`; the `key_*` columns then give way to a single `row_key`.
+
+Other `PostgresHybridOptions` defaults: `CandidateMultiplier = 4` (each leg fetches
+`topK * 4`), `RrfConstant = 60` on the retriever, and the stamp columns `tenant_id`,
+`access_group`, `document_version`, `index_generation` (set one to `null` if your table lacks it).
+PostgreSQL truncates identifiers past 63 bytes, so keep generation table names short enough not to
+collide.
+
+## pgvector HNSW knobs
+
+| Knob | When | Effect |
+|---|---|---|
+| `m` | Build time | Graph neighbors per node. Higher means better recall and a bigger, slower-to-build index. |
+| `ef_construction` | Build time | Search width while inserting. Raise it when recall plateaus. |
+| `hnsw.ef_search` | Query time, per session | Candidates the query explores; moves recall and p95 latency against each other on a live system. |
+
+pgvector 0.8.0 added iterative index scans, which address the filtered-recall cliff a tenant
+predicate can cause.
+
+## True BM25 and larger indexes in PostgreSQL
+
+`ts_rank_cd` is cover-density ranking, not BM25: no IDF, no term-frequency saturation, no length
+normalization. Extensions that provide BM25 include ParadeDB's `pg_search` (Tantivy),
+VectorChord-bm25 (a `bm25vector` type with Block-WeakAnd scoring) and TigerData's
+`pg_textsearch` (preview). When HNSW stops scaling, VectorChord and pgvectorscale offer a
+quantized, disk-friendly index behind the same vector column; because `PostgresHybridRetriever`
+issues raw SQL, that is a DDL change rather than an adapter rewrite. None of these is used or
+tested by the repository.
+
+## Learned sparse vectors
+
+Learned sparse models (SPLADE, BM42, miniCOIL) produce sparse vectors whose term weights a
+transformer learns rather than counts. Qdrant accepts them in the same sparse slot the hashed
+term-frequency leg uses, so adopting one is a corpus-side change. The repository does not ship
+one.
+
+## Azure AI Search knowledge bases (agentic retrieval)
+
+Microsoft's direction for new RAG on Azure is agentic retrieval: a knowledge base where a model
+plans the query, fans out subqueries, reranks each and returns grounded results. The richer
+options have arrived through preview API versions first, and the .NET client surface for them is
+in preview releases of `Azure.Search.Documents`, while the repository pins the GA package. Tier
+choices (Serverless versus Dedicated) constrain features such as indexers over private endpoints,
+so check the service documentation for your API version and pick the tier at creation. A pilot
+belongs in its own project, measured against the classic adapter on the same cases.
+
+## Live-test status of the hybrid adapters
+
+| Adapter | Offline tests (every build) | Live test | Recorded live run |
+|---|---|---|---|
+| `PostgresHybridRetriever` | `tests/SmartDocs.UnitTests/Retrieval/PostgresHybridSqlTests.cs` (SQL text and bound parameters) | `tests/SmartDocs.IntegrationTests/Postgres/PostgresHybridRetrieverTests.cs`, `RUN_POSTGRES_INTEGRATION=1` plus `POSTGRES_CONNECTION_STRING` | None. |
+| `QdrantHybridRetriever` | `tests/SmartDocs.UnitTests/VectorStores/QdrantHybridRetrieverContextTests.cs` (a fake gRPC server records the request) | `tests/SmartDocs.IntegrationTests/Qdrant/QdrantGenerationIntegrationTests.cs`, `RUN_QDRANT_INTEGRATION=1` | The 2026-11-05 Qdrant record (ADR-0018, MAF 1.27.0 cohort) predates the hybrid case, which arrived in `911743c` (2026-11-19) and `fd63bdd` (2026-11-20). One local run on 2026-11-22, 1.28.0 cohort, against Qdrant 1.19.1: every Qdrant-named integration test passed, 26/26 ([ch08-vector-store-notes.md](ch08-vector-store-notes.md)). No run against a Qdrant 1.20 server. |
+| `AzureAiSearchHybridRetriever` | `tests/SmartDocs.UnitTests/VectorStores/AzureAiSearchHybridContextTests.cs` | None for the hybrid adapter. `AzureAiSearchConformanceTests` covers the plain vector store behind `RUN_AZURE_SEARCH_INTEGRATION=1`. | None. |
+
+`tests/SmartDocs.UnitTests/Routing/AuthorizedRetrievalWiringTests.cs` checks offline that every
+backend registered through `AddSmartDocsHybridRetriever` is wrapped in `AuthorizingRetriever` and
+receives the context accessor. See [production-readiness.md](../production-readiness.md)
+(level 4) for the current record of every gate.
+
+## Known gaps that touch hybrid backends
+
+Both are in the limitations table of [production-readiness.md](../production-readiness.md).
+
+- **No pgvector generation provisioner.** `PostgresHybridRetriever` reads the pinned table name
+  from `RetrievalContext.PhysicalIndexName`, but nothing creates or drops a table per generation,
+  so the reindex job cannot build, publish or collect a pgvector generation. Create and drop the
+  per-generation table yourself, or implement `IGenerationIndexProvisioner` for PostgreSQL.
+- **The reindex job builds single-vector Qdrant generations.** `ReindexBackend.Select` constructs
+  `QdrantGenerationIndexProvisioner` without `QdrantHybridVectors`, and `IndexGenerationSpec`
+  does not record the layout. A hybrid retriever pinned to such a generation fails loudly on the
+  missing named vectors. Build hybrid generations from a composition that registers
+  `QdrantHybridVectors` (`AddSmartDocsQdrantGenerations`), or extend the job and the spec.

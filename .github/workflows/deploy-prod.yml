@@ -2,7 +2,7 @@ name: deploy-prod
 
 # Production deployment pipeline for SmartDocs.
 #
-# Pipeline shape (Chapter 25): build -> eval-gate -> red-team-gate -> deploy -> smoke.
+# Pipeline shape (Chapter 29): build -> eval-gate -> red-team-gate -> deploy -> smoke.
 #
 # Trigger policy:
 #   - push to main         -> auto-deploy to STAGING only (no human gate).
@@ -16,7 +16,7 @@ name: deploy-prod
 # ─────────────────────────────────────────────────────────────────────────────
 # WHAT RUNS GREEN HERE, AND WHAT CANNOT.
 #
-# This is the book's reference pipeline (Chapter 25). `build`, `eval-gate` and
+# This is the book's reference pipeline (Chapter 29). `build`, `eval-gate` and
 # `red-team-gate` need nothing outside the repository: they run the same
 # restore, tests, offline eval gate and red-team suite as `ci`.
 #

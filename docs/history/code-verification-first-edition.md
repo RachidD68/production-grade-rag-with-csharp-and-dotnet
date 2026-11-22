@@ -1,4 +1,7 @@
-# Code verification log
+# Code verification log (first edition)
+
+> Dated history. Chapter numbers and test totals below are the first edition's; the
+> current figures are in [`../production-readiness.md`](../production-readiness.md).
 
 Captured quality-bar runs for the companion code. Each chapter section records
 the exact commands run and a summary of their output.

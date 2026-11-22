@@ -26,6 +26,13 @@ internal sealed record EvalOptions
     /// <summary>Optional JSON file with a <c>SmartDocs:Llm</c> section, for <see cref="ClientKind.Configured"/>.</summary>
     public string? ConfigPath { get; init; }
 
+    /// <summary>
+    /// Optional JSON file with a <c>SmartDocs:Llm</c> section for the judge alone, so a
+    /// different model can grade the answers than the one that wrote them. Needs
+    /// <c>--judge configured</c>; without it the judge uses <see cref="ConfigPath"/>.
+    /// </summary>
+    public string? JudgeConfigPath { get; init; }
+
     public string? BaselinePath { get; init; }
 
     public bool Gate { get; init; }
@@ -51,6 +58,9 @@ internal sealed record EvalOptions
 
     public GateThresholds Thresholds { get; init; } = new();
 
+    /// <summary>The absolute release floor (<c>--min-pass-rate</c>, <c>--min-correctness</c>); unset by default.</summary>
+    public ReleaseFloor Floor { get; init; } = new();
+
     /// <summary>Notes about deprecated options that were accepted.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = [];
 
@@ -64,6 +74,8 @@ internal sealed record EvalOptions
           --judge offline|configured       who grades answer faithfulness (default: offline)
           --config <file.json>             extra configuration for 'configured' (SmartDocs:Llm section);
                                            SmartDocs__Llm__* environment variables are always read
+          --judge-config <file.json>       SmartDocs:Llm for the judge only (needs --judge configured), so the
+                                           judge can be a different model from the generator
           --baseline <file>                compare against this baseline
           --gate                           compare against eval-baseline.json unless --baseline is given
           --bootstrap-baseline             if the baseline file is missing, write it from this run and pass
@@ -79,7 +91,10 @@ internal sealed record EvalOptions
           --max-correctness-drop <x>       tolerated mean reference-correctness drop (default 0.03)
           --recall-threshold <x>           deprecated alias of --max-hit-rate-drop
           --faithfulness-threshold <x>     deprecated alias of --max-faithfulness-drop
-        Exit codes: 0 pass, 1 gate blocked, 2 invalid arguments or baseline, a case in one run only, or a judge error.
+          --min-pass-rate <x>              release floor: block when pass / (pass + fail) is below x (0..1)
+          --min-correctness <x>            release floor: block when mean correctness is below x (0..1)
+                                           (the floor is absolute and checked with or without a baseline)
+        Exit codes: 0 pass, 1 gate or release floor blocked, 2 invalid arguments or baseline, a case in one run only, or a judge error.
         """;
 
     public static bool TryParse(string[] args, out EvalOptions options, out string? error)
@@ -88,6 +103,7 @@ internal sealed record EvalOptions
         options = new EvalOptions();
         error = null;
         var thresholds = new GateThresholds();
+        var floor = new ReleaseFloor();
         var warnings = new List<string>();
 
         for (int i = 0; i < args.Length; i++)
@@ -125,6 +141,19 @@ internal sealed record EvalOptions
                     break;
                 case "--config":
                     options = options with { ConfigPath = value };
+                    break;
+                case "--judge-config":
+                    options = options with { JudgeConfigPath = value };
+                    break;
+                case "--min-pass-rate":
+                case "--min-correctness":
+                    if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var minimum)
+                        || double.IsNaN(minimum) || minimum < 0 || minimum > 1)
+                    {
+                        error = $"{arg} needs a number between 0 and 1, not '{value}'.";
+                        return false;
+                    }
+                    floor = arg == "--min-pass-rate" ? floor with { MinPassRate = minimum } : floor with { MinCorrectness = minimum };
                     break;
                 case "--baseline":
                     options = options with { BaselinePath = value };
@@ -175,11 +204,18 @@ internal sealed record EvalOptions
             }
         }
 
-        options = options with { Thresholds = thresholds, Warnings = warnings };
+        if (options.JudgeConfigPath is not null && options.Judge != ClientKind.Configured)
+        {
+            error = "--judge-config needs --judge configured.";
+            return false;
+        }
+
+        options = options with { Thresholds = thresholds, Floor = floor, Warnings = warnings };
         return true;
     }
 
-    private static bool IsKnownValueOption(string arg) => arg is "--generator" or "--judge" or "--config"
+    private static bool IsKnownValueOption(string arg) => arg is "--generator" or "--judge" or "--config" or "--judge-config"
+        or "--min-pass-rate" or "--min-correctness"
         or "--baseline" or "--write-baseline" or "--report" or "--record" or "--eval-set" or "--max-hit-rate-drop" or "--recall-threshold"
         or "--max-faithfulness-drop" or "--faithfulness-threshold" or "--max-answer-rate-drop"
         or "--max-correctness-drop";

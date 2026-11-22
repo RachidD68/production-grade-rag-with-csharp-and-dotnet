@@ -1,6 +1,6 @@
 # Chapter Map
 
-> **First-edition map, kept as history.** It follows the 25 chapters and the build phases of the first edition, so its chapter numbers are the old ones. Its paths were updated when the samples lost their `ChNN_` prefixes. For the second edition (29 chapters), see the table in the [README](../README.md#table-of-contents), the [samples list](../samples/README.md) and [`sample-map.json`](sample-map.json).
+> **First-edition map, kept as history.** It follows the 25 chapters and the build phases of the first edition, so its chapter numbers are the old ones. Its paths were updated when the samples lost their `ChNN_` prefixes. For the second edition (29 chapters), see the table in the [README](../../README.md#table-of-contents), the [samples list](../../samples/README.md) and [`sample-map.json`](../sample-map.json).
 
 Maps each of the 25 chapters in the syllabus to the projects, files, tests, and samples that exercise it. Updated at the end of every phase. **Last updated: end of Phase 8.**
 

@@ -19,12 +19,12 @@ the book the single required install is **Ollama**.
 
 | Service | Default port(s) | Required? | Used by |
 |---|---|---|---|
-| **.NET 10 SDK** | — | **Yes** | everything |
-| **Ollama** | 11434 | **Yes** (default LLM + embeddings) | Ch 1, 3, 9, 21 + every sample's default provider |
-| **PostgreSQL + pgvector** (pgvector 0.8.7+) | 5432 | Optional (recommended persistent store) | Ch 14 hybrid retrieval (`PostgresHybridRetriever`) |
-| **Qdrant** 1.20.x | 6333 (REST), 6334 (gRPC) | Optional (alternate vector store) | Ch 6, 8, 14, 17, 24 |
-| **Neo4j** 5.26 LTS | 7474 (HTTP), 7687 (Bolt) | Optional (graph chapters) | Ch 13, 14, 17, 24 |
-| **Redis** | 6379 | Optional (distributed cache) | Ch 21, 24 |
+| **.NET SDK** 10 or later | — | **Yes** | everything (projects target `net10.0`) |
+| **Ollama** | 11434 | **Yes** (default LLM + embeddings) | `HelloWorldRag` (Chapter 1), `EmbeddingBenchmarks` (Chapter 4), the `LocalReference` composition (Chapter 29) + every sample's default provider |
+| **PostgreSQL + pgvector** (pgvector 0.8.7+) | 5432 | Optional (recommended persistent store) | Chapter 8 storage decisions, Chapter 17 hybrid backends (`PostgresHybridRetriever`) |
+| **Qdrant** 1.20.x | 6333 (REST), 6334 (gRPC) | Optional (alternate vector store) | `VectorDbComparison` (Chapter 8), the Qdrant hybrid retriever (Chapter 17), the reindex tool's `--qdrant` backend (Chapter 25), `LocalReference` (Chapter 29) |
+| **Neo4j** 5.26 LTS | 7474 (HTTP), 7687 (Bolt) | Optional (graph chapters) | Chapters 16 and 20 (`Neo4jGraphStore`; `LazyGraphRagDemo` itself runs on an in-memory graph) |
+| **Redis** | 6379 | Optional (distributed cache) | Chapter 24, the `AzureReference` cache (Chapter 29) |
 
 **By default nothing but Ollama is needed.** The API (`SmartDocs.Api`), the
 Hello-World sample, and the whole test suite use the built-in
@@ -35,13 +35,16 @@ connection string via `UseQdrant(...)`, `UseNeo4j(...)`, `EnableCaching(...)`, o
 
 ---
 
-## 1. .NET 10 SDK (required)
+## 1. .NET SDK (required)
 
-Install from <https://dot.net> (or `winget install Microsoft.DotNet.SDK.10`).
-Verify:
+Install the .NET 10 SDK or later from <https://dot.net> (or
+`winget install Microsoft.DotNet.SDK.10`). The SDK is the compiler and build
+tooling; the projects target `net10.0` and pin `LangVersion` to 14, so a newer
+SDK still builds C# 14 for .NET 10. `global.json` rolls forward to the newest
+installed SDK (the second edition is built with SDK 11.0.100). Verify:
 
 ```powershell
-dotnet --version   # 10.0.x
+dotnet --version   # 10.0.x or later
 ```
 
 Then, from the repo root:
@@ -86,7 +89,7 @@ That's enough to run the API and the Hello-World sample end to end.
 
 ## 3. PostgreSQL + pgvector (optional — recommended persistent vector store)
 
-Used by the Ch 14 hybrid retriever (`PostgresHybridRetriever`, dense pgvector +
+Used by the Chapter 17 hybrid retriever (`PostgresHybridRetriever`, dense pgvector +
 sparse `tsvector` fused with RRF in SQL). This is the recommended store when you
 want persistence without a cloud account.
 
@@ -117,7 +120,8 @@ want persistence without a cloud account.
 
 ## 4. Qdrant (optional — alternate vector store)
 
-An alternate to pgvector, used by the Ch 6/8/17/24 samples.
+An alternate to pgvector, used by `VectorDbComparison`, the Qdrant hybrid retriever,
+the reindex tool's `--qdrant` backend and the `LocalReference` composition.
 
 1. Download the **Qdrant 1.20.x** Windows release binary from
    <https://github.com/qdrant/qdrant/releases> (or the platform build for
@@ -136,7 +140,7 @@ Or use **Qdrant Cloud** and point the connection string at the managed endpoint.
 
 ## 5. Neo4j (optional — graph chapters)
 
-Used by the Ch 13/17 graph and GraphRAG retrievers.
+Used by the graph store and the GraphRAG retrievers (Chapters 16 and 20).
 
 1. Install **Neo4j Community 5.26** (the LTS line; the Azure template pins
    `neo4j:5.26.32-community`) from <https://neo4j.com/download-center/>
@@ -160,8 +164,8 @@ install.
 
 ## 6. Redis (optional — distributed cache)
 
-Ch 21 demonstrates a distributed response cache. **You don't need Redis to run
-Ch 21** — omit `EnableCaching(...)` and the pipeline uses the in-memory cache it
+Chapter 24 demonstrates a distributed response cache. **You don't need Redis to run
+Chapter 24** — omit `EnableCaching(...)` and the pipeline uses the in-memory cache it
 ships with.
 
 If you want the real thing on Windows, install **Memurai** (a native
@@ -225,6 +229,9 @@ and the service is running:
 | `RUN_OLLAMA_INTEGRATION=1` | Ollama | 11434 |
 | `RUN_QDRANT_INTEGRATION=1` | Qdrant | 6334 |
 | `RUN_AZURE_SEARCH_INTEGRATION=1` | Azure AI Search | (cloud) |
+| `RUN_POSTGRES_INTEGRATION=1` + `POSTGRES_CONNECTION_STRING` | PostgreSQL + pgvector | 5432 |
+| `RUN_NEO4J_INTEGRATION=1` + `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD` | Neo4j 5 | 7687 |
+| `RUN_BUILD_LABS=1` | none (builds the version-pair lab twice) | — |
 
 ```powershell
 # Example: run the real-Ollama integration tests
@@ -233,12 +240,14 @@ dotnet test --filter "FullyQualifiedName~Ollama"
 ```
 
 Unit and security tests need no services and run with a plain `dotnet test`.
+Which of these gates have a recorded live run is in
+[production-readiness.md](production-readiness.md) (level 4).
 
 ---
 
 ## Observability (optional)
 
-The book's OpenTelemetry wiring (Ch 21) exports to any OTLP endpoint but is
+The book's OpenTelemetry wiring (Chapter 24) exports to any OTLP endpoint but is
 **off by default** — the code runs without a collector. If you want a local
 dashboard, point the OTLP exporter at any OTLP-compatible receiver
 (`OTEL_EXPORTER_OTLP_ENDPOINT`); none is required to run the samples.

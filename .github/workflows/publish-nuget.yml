@@ -1,7 +1,7 @@
 name: publish-nuget
 
 # Publishes the SmartDocs companion packages to nuget.org on a tagged GitHub
-# Release (Chapter 25). A release is the deliberate, human-gated act that turns a
+# Release (Chapter 29). A release is the deliberate, human-gated act that turns a
 # green main build into shipped packages — so this never fires on push or PR.
 #
 # What ships: the 10 headline packages

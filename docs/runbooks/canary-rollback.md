@@ -89,4 +89,4 @@ This runbook *is* the rollback. There is no further fallback at the traffic laye
 
 - Traffic shifted back but the regression persists (it was not the canary): this is a wider incident — start the incident-response workflow and check shared dependencies (LLM provider, Qdrant, Redis) via `p95-latency-high.md` / `error-rate-high.md`.
 - Slot swap-back fails or the slot is unhealthy: page the platform lead; consider redeploying the last known-good image tag directly to production.
-- Repeated canary failures from the same change: freeze that change, open a quality review, and require an eval-gate pass (`reindex-cutover.md`, Chapter 20 baseline) before the next attempt.
+- Repeated canary failures from the same change: freeze that change, open a quality review, and require an eval-gate pass (`reindex-cutover.md`, Chapter 23 baseline) before the next attempt.

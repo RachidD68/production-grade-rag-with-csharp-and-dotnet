@@ -24,6 +24,10 @@ Every code listing is anchored in a runnable project in this repository, every p
 
 > **Editions.** First-edition readers (MAF 1.20.0): use the [`edition-1`](../../tree/edition-1) branch, which also carries the [first-edition errata](../../blob/edition-1/ERRATA.md). This branch tracks the second edition, now in preparation, on **MAF 1.28.0**.
 
+## What production-grade means here
+
+SmartDocs is a reference architecture with production disciplines, not a turnkey deployment. The disciplines are built and tested: tenant-scoped retrieval that fails closed, index generations with publish and rollback, a regression gate on a recorded eval baseline, audit and erasure paths, pinned packages and warnings-as-errors builds. A green test run and a passing offline gate prove the code still does what it did when the baseline was recorded; they do not prove answer quality with a real model, a qualified live service or a working Azure deployment. [`docs/production-readiness.md`](docs/production-readiness.md) separates those five levels of confidence and lists every known gap in one table.
+
 ## Table of Contents
 
 | # | Chapter | Part |
@@ -99,7 +103,7 @@ dotnet build RAG-in-DotNet.slnx
 dotnet test
 ```
 
-Open `RAG-in-DotNet.slnx` once and every project loads together. On a clean clone with no local services, `dotnet test` reports **1992 passed and 33 skipped** (the D7 freeze run, ADR-0019): the ONNX real-model test, which stays skipped until you supply the bge-reranker-v2-m3 model files and remove its `Skip`; 30 live-service tests (Qdrant, Azure AI Search, PostgreSQL and Ollama), each naming the `RUN_*_INTEGRATION=1` gate and the service it needs; and the two version-pair failure-lab tests, which build a second project and run only with `RUN_BUILD_LABS=1`; see `docs/local-setup.md`.
+Open `RAG-in-DotNet.slnx` once and every project loads together. On a clean clone with no local services, `dotnet test RAG-in-DotNet.slnx -c Release` reports **2008 passed, 33 skipped, 0 failed** (the D7 freeze run of 2026-11-20 reported 1992 passed, 33 skipped, [`docs/qualification/maf-1.28.md`](docs/qualification/maf-1.28.md); the 2026-11-22 run, after the eval runner gained its release floor and `ReleaseFloorTests`, reports 2008 passed, 33 skipped, 0 failed). The 33 skips are the ONNX real-model test, which stays skipped until you supply the bge-reranker-v2-m3 model files and remove its `Skip`; 30 live-service tests (Qdrant, Azure AI Search, PostgreSQL, Ollama and Neo4j), each naming the `RUN_*_INTEGRATION=1` gate and the service it needs; and the two version-pair failure-lab tests, which build a second project and run only with `RUN_BUILD_LABS=1`; see `docs/local-setup.md`.
 
 ### Run a sample
 
@@ -145,7 +149,7 @@ dotnet user-secrets set "SmartDocs:Llm:ApiKey" "YOUR-KEY"
 
 The API also checks the provider against its composition: `OfflineDemo` accepts only `Offline`, so the API takes Ollama under `LocalReference` and Azure OpenAI under `AzureReference` (see [`docs/compositions.md`](docs/compositions.md)).
 
-Embedding dimensions differ between providers (`nomic-embed-text` is 768, `text-embedding-3-small` is 1536), and vector collections are dimension-bound — switching providers means re-embedding the corpus. Chapter 22 makes that an explicit lesson rather than an accident.
+Embedding dimensions differ between providers (`nomic-embed-text` is 768, `text-embedding-3-small` is 1536), and vector collections are dimension-bound — switching providers means re-embedding the corpus. Chapter 25 (*Freshness, Generations, and Model Migration*) makes that an explicit lesson rather than an accident.
 
 ### Repository layout
 
@@ -165,25 +169,27 @@ Embedding dimensions differ between providers (`nomic-embed-text` is 768, `text-
 | `src/SmartDocs.Operations/` | 25, 27 | Freshness, drift adapter, GDPR erasure, compliance |
 | `src/SmartDocs.Performance/` | 24 | Caching, SIMD cosine, Polly, OpenTelemetry, cost metering |
 | `src/SmartDocs.Api/` | 12, 29 | ASP.NET Core Minimal API with first-class SSE streaming |
-| `src/SmartDocs.Dashboard/` | 23 | Blazor evaluation dashboard |
+| `src/SmartDocs.Dashboard/` | 12 | Blazor Server client for the streaming endpoint (the `Ask` page over the Blazor template) |
 | `samples/` | 1–29 | One runnable micro-project per chapter that has one (map: `docs/sample-map.json`) |
-| `tests/` | — | 1745 xUnit tests: unit, security (25-case red team), evaluation, failure labs, integration (live-service tests skip without their service) |
+| `tests/` | — | xUnit test projects: unit, security (25-case red team), evaluation, failure labs, integration (live-service tests skip without their service); the current count is under *Clone & build* |
 | `tools/` | 23, 25, 29 | Dataset generator, eval-runner (`--gate`), smoke/load test, reindex |
 | `deploy/` | 29 | Bicep templates, prod deployment and NuGet publish workflows |
-| `docs/` | — | Local setup, named compositions, authorization boundaries, architecture, ADRs, runbooks, preflight checklist |
+| `docs/` | — | Production readiness, local setup, named compositions, authorization boundaries, architecture, ADRs, qualification records, runbooks, preflight checklist, per-chapter reference (`docs/reference/`), first-edition history (`docs/history/`) |
 
 ## A note on the workflow badges
 
-`ci` — build, test and format across Ubuntu and Windows — is the workflow that gates this
-repository, and it is green.
+`ci` — build, test, format and the offline eval gate, across Ubuntu and Windows — is the
+workflow that gates this repository. The same commands pass locally at the freeze (see
+*Clone & build*).
 
 **`deploy-prod` fails here, on purpose-ish.** It is the reference deployment pipeline from
-Chapter 25, published so you can read it. It is not connected to a live Azure subscription:
+Chapter 29 (*The Reproducible Production Capstone*), published so you can read it. It is not connected to a live Azure subscription:
 this repository holds no Azure credentials, so `azure/login` has nothing to authenticate with
 and the deploy jobs fail on every push to `main`. That is a configuration gap, not a broken
 pipeline — the workflow is exactly what the chapter describes. Point it at your own
 subscription (a federated OIDC credential plus `prod`/`staging` GitHub Environments) and it
-runs as written.
+runs as written; the other settings it needs (resource groups, the `SMARTDOCS_API_CLIENT_ID`
+variable) are listed in [`docs/production-readiness.md`](docs/production-readiness.md#known-limitations).
 
 `publish-nuget` only fires when a GitHub Release is published, which is the deliberate,
 human-gated step that ships the packages.

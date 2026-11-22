@@ -1,0 +1,7 @@
+# The eval generator: llama3.2 (3.2B) with an 8K context window.
+# The 40-case HR set sends at most five short chunks per prompt; 8K is ample, and
+# a smaller window keeps the generator and the judge loaded side by side on a
+# CPU-only machine instead of swapping one out for the other on every case.
+#   ollama create smartdocs-eval-gen -f tools/eval-runner/ollama/generator.Modelfile
+FROM llama3.2
+PARAMETER num_ctx 8192

@@ -1,0 +1,4 @@
+# The eval judge: llama3.1:8b with an 8K context window (see generator.Modelfile).
+#   ollama create smartdocs-eval-judge -f tools/eval-runner/ollama/judge.Modelfile
+FROM llama3.1:8b
+PARAMETER num_ctx 8192

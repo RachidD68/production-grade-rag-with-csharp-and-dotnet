@@ -20,6 +20,8 @@
 //   --generator configured  the IChatClient AddSmartDocsCore registers from the
 //                           SmartDocs:Llm configuration (env vars / --config file)
 //   --judge offline|configured   word-overlap stand-in, or the configured model
+//   --judge-config <file.json>   a second SmartDocs:Llm section for the judge alone,
+//                                so a different model grades the answers than wrote them
 //
 // Every case is recorded as a SmartDocs.Evaluation.Runs.EvalCaseRecord with an
 // outcome (pass, fail, unscored, judge error); --record <file.jsonl> writes the
@@ -29,6 +31,11 @@
 // baseline keyed by case id (PairedComparer + PairedGate), and fails closed: a
 // missing, mismatched or malformed baseline, a case in only one of the two runs,
 // or a judge error exits 2. A regression exits 1.
+//
+// With --min-pass-rate and/or --min-correctness it also checks an absolute release
+// floor, with or without a baseline: a run below the floor exits 1 even when it
+// matches its baseline exactly. The gate answers "did it get worse?", the floor
+// "is it good enough to ship?"; the stricter exit code of the two wins.
 //
 // Report only:            dotnet run --project tools/eval-runner -c Release
 // PR / deploy gate:       dotnet run --project tools/eval-runner -c Release -- --gate
@@ -56,33 +63,24 @@ if (!EvalOptions.TryParse(args, out var options, out var parseError))
     return ExitCodes.Invalid;
 }
 
-ServiceProvider? provider = null;
+var providers = new List<ServiceProvider>();
 try
 {
-    string? configuredName = null;
-    IChatClient? configured = null;
-    if (options.Generator == ClientKind.Configured || options.Judge == ClientKind.Configured)
+    (IChatClient Client, string Name)? configured = null;
+    if (options.Generator == ClientKind.Configured
+        || (options.Judge == ClientKind.Configured && options.JudgeConfigPath is null))
     {
-        var builder = new ConfigurationBuilder();
-        if (options.ConfigPath is not null)
-        {
-            builder.AddJsonFile(Path.GetFullPath(options.ConfigPath), optional: false);
-        }
-        var configuration = builder.AddEnvironmentVariables().Build();
-        var services = new ServiceCollection();
-        services.AddSmartDocsCore(configuration);
-        provider = services.BuildServiceProvider();
-        var llm = provider.GetRequiredService<IOptions<LlmClientOptions>>().Value;
-        configured = provider.GetRequiredService<IChatClient>();
-        configuredName = $"configured:{llm.Provider}/{llm.ChatModel}";
+        configured = Configure(options.ConfigPath);
     }
+    // A separate judge config gives the judge its own provider and model.
+    var configuredJudge = options.JudgeConfigPath is { } judgeConfig ? Configure(judgeConfig) : configured;
 
     var offline = EvalClients.Offline();
     var clients = new EvalClients(
-        options.Generator == ClientKind.Configured ? configured! : offline.Generator,
-        options.Generator == ClientKind.Configured ? configuredName! : offline.GeneratorName,
-        options.Judge == ClientKind.Configured ? configured! : offline.Judge,
-        options.Judge == ClientKind.Configured ? configuredName! : offline.JudgeName);
+        options.Generator == ClientKind.Configured ? configured!.Value.Client : offline.Generator,
+        options.Generator == ClientKind.Configured ? configured!.Value.Name : offline.GeneratorName,
+        options.Judge == ClientKind.Configured ? configuredJudge!.Value.Client : offline.Judge,
+        options.Judge == ClientKind.Configured ? configuredJudge!.Value.Name : offline.JudgeName);
 
     return await EvalCommand.RunAsync(options, clients, Console.Out, Console.Error);
 }
@@ -93,8 +91,26 @@ catch (OptionsValidationException ex)
 }
 finally
 {
-    if (provider is not null)
+    foreach (var provider in providers)
     {
         await provider.DisposeAsync();
     }
+}
+
+// The chat client AddSmartDocsCore registers from the SmartDocs:Llm section of
+// configPath (when given) and the SmartDocs__Llm__* environment variables.
+(IChatClient Client, string Name) Configure(string? configPath)
+{
+    var builder = new ConfigurationBuilder();
+    if (configPath is not null)
+    {
+        builder.AddJsonFile(Path.GetFullPath(configPath), optional: false);
+    }
+    var configuration = builder.AddEnvironmentVariables().Build();
+    var services = new ServiceCollection();
+    services.AddSmartDocsCore(configuration);
+    var provider = services.BuildServiceProvider();
+    providers.Add(provider);
+    var llm = provider.GetRequiredService<IOptions<LlmClientOptions>>().Value;
+    return (provider.GetRequiredService<IChatClient>(), $"configured:{llm.Provider}/{llm.ChatModel}");
 }

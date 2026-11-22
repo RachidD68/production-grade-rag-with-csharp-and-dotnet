@@ -82,7 +82,7 @@ jobs:
       - name: Format check
         run: dotnet format RAG-in-DotNet.slnx --verify-no-changes --severity warn
 
-  # The offline eval gate (tools/eval-runner, Chapter 20) on every pull request.
+  # The offline eval gate (tools/eval-runner, Chapter 23) on every pull request.
   # Runs the 40-case SmartDocs HR gold set (data/eval-sets/smartdocs-hr.jsonl,
   # pinned by its manifest) through retrieval and the RagPipeline
   # with the deterministic offline generator and judge (no model, no key), then

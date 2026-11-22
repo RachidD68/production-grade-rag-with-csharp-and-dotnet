@@ -86,6 +86,15 @@ dotnet run --project tools/eval-runner -c Release -- --record eval-run.jsonl
 # --config file.json), with its own baseline
 dotnet run --project tools/eval-runner -c Release -- --generator configured --judge configured \
   --baseline eval-baseline.configured.json --bootstrap-baseline
+
+# A real model graded by a DIFFERENT model, with the absolute release floor
+# (local Ollama; see "Release floor" below and docs/qualification/real-model-eval.md)
+ollama create smartdocs-eval-gen -f tools/eval-runner/ollama/generator.Modelfile
+ollama create smartdocs-eval-judge -f tools/eval-runner/ollama/judge.Modelfile
+dotnet run --project tools/eval-runner -c Release -- \
+  --generator configured --config tools/eval-runner/eval.ollama.json \
+  --judge configured --judge-config tools/eval-runner/eval.ollama-judge.json \
+  --min-pass-rate 0.75 --min-correctness 0.70
 ```
 
 ## Outcomes and the run record
@@ -168,3 +177,34 @@ reference says four weeks; and the test
 generator that swaps numbers. The offline pair makes CI reproducible with no
 key; it is not a quality benchmark. Use `--generator configured --judge
 configured` for a model run.
+
+## Release floor: regression is not quality
+
+The gate above compares a run with its baseline. It passes a run that is exactly
+as good as the baseline, and says nothing about whether the baseline was any
+good: the committed offline run passes it with 6 of its 40 cases failing. The
+release floor asks the other question, with fixed numbers:
+
+- `--min-pass-rate <x>` blocks (exit 1) when pass / (pass + fail) is below `x`;
+- `--min-correctness <x>` blocks (exit 1) when mean reference correctness over
+  every case is below `x`.
+
+The floor is checked with or without a baseline and prints its own lines
+(`RELEASE FLOOR: PASS`, `RELEASE FLOOR: BLOCK — ...`), apart from the `GATE:`
+lines, so a log shows which question failed. When both run, the stricter exit
+code wins: a regression or a run below the floor exits 1, a refusal of either
+exits 2. The floor refuses a run with a judge error (exit 2): a pass rate over
+only the cases that happened to grade could clear it.
+
+The floor belongs on a real-model run. On the offline pair it only measures the
+fake. The values above come from the dated Ollama runs in
+`docs/qualification/real-model-eval.md`, which records the models, digests,
+numbers and why those floors were chosen.
+
+**A judge that is not the generator.** `--judge-config <file.json>` gives the
+judge its own `SmartDocs:Llm` section (it needs `--judge configured`); without
+it the judge uses `--config`, and the model grades its own answers.
+`SmartDocs__Llm__*` environment variables apply to both, so set the models in the
+files. The `ollama/*.Modelfile` pair pins an 8K context window on `llama3.2`
+(generator) and `llama3.1:8b` (judge) so both stay loaded together on a CPU-only
+machine; `eval.ollama.json` and `eval.ollama-judge.json` point at them.

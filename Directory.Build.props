@@ -40,12 +40,12 @@
     <PackageProjectUrl>https://github.com/RachidD68/production-grade-rag-with-csharp-and-dotnet</PackageProjectUrl>
     <RepositoryType>git</RepositoryType>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <!-- Single source of truth for the published-package version (Ch 25). The
+    <!-- Single source of truth for the published-package version (Ch 29). The
          whole companion library ships as one coherent 1.0.0 wave; bump here. -->
     <Version>1.0.0</Version>
   </PropertyGroup>
 
-  <!-- TODO (Ch 25 strong-naming): ship the src libraries strong-named with a
+  <!-- TODO (Ch 29 strong-naming): ship the src libraries strong-named with a
        shared .snk:
          <SignAssembly>true</SignAssembly>
          <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)SmartDocs.snk</AssemblyOriginatorKeyFile>
