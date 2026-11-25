@@ -1,6 +1,6 @@
 # Runbook: canary rollback (progressive delivery)
 
-**Alert:** canary smoke check fails OR rolling faithfulness drops during a canary -> page the deploy operator (Sev-3, auto-rollback expected).
+**Alert:** `alert-smartdocs-<env>-canary-errors` (Sev 3, page the deploy operator): 5xx share of `/api/ask*` on the `staging` slot > 2% over 5 minutes, at least 10 requests. Source `AppServiceHTTPLogs` of the slot; thresholds and tuning in [alerts.md](../operations/alerts.md). A failed post-deploy smoke test fails the `deploy-prod.yml` run itself. Faithfulness on canary traffic has no rule: no online faithfulness score is emitted.
 
 A canary is live and the green signal turned red. The whole point of progressive delivery is that this is cheap to undo: the previous version is still warm and still serving most of the traffic. Shift traffic back first, diagnose second. Seconds of exposure, not minutes.
 
@@ -16,6 +16,14 @@ There are two surfaces, depending on which component is mid-rollout:
 - Error rate or p95 climbs only on the new revision (check the per-revision split, not the aggregate).
 
 ## Diagnostic queries
+
+```kql
+// The rule's signal: slot vs production 5xx share and p95 (Log Analytics)
+AppServiceHTTPLogs
+| where TimeGenerated > ago(30m) and CsUriStem startswith "/api/ask"
+| extend surface = iff(_ResourceId has "/slots/", "staging slot", "production")
+| summarize total = count(), failed = countif(ScStatus >= 500), p95 = percentile(TimeTaken, 95) by surface
+```
 
 ```kql
 // App Insights — is the regression isolated to the new revision/slot?

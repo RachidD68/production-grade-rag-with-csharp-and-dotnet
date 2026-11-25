@@ -1,5 +1,7 @@
 # Runbook: graph tenant ids (`{tenant}/{id}` nodes beside pre-tenancy bare-id nodes)
 
+**Alert:** none; this is a migration condition, not a runtime signal ([alerts.md](../operations/alerts.md#signals-with-no-rule)).
+
 **Trigger:** a Neo4j graph that was written before the second-edition tenancy work is now read by a tenant-scoped retriever (`GraphRetriever`, `LazyGraphRagRetriever`, `GraphRagPipeline` with a `RetrievalContext`), or an ingest fails with `ArgumentException` on a tenant id.
 
 ## How entity ids are namespaced

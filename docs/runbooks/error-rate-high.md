@@ -1,6 +1,6 @@
 # Runbook: error rate high
 
-**Alert:** error rate > 2% for 5 minutes → page on-call.
+**Alert:** `alert-smartdocs-<env>-error-rate` (Sev 1, page on-call): 5xx share of `/api/ask` and `/api/ask/stream` on the production site > 2% over 5 minutes, at least 20 requests. Source `AppServiceHTTPLogs`; thresholds and tuning in [alerts.md](../operations/alerts.md).
 
 Errors mean requests are failing, not just slowing. Start from the correlation ID surfaced to the user, walk the failing requests back to the dependency that broke, and decide fast whether it is us or an upstream.
 
@@ -13,6 +13,17 @@ Errors mean requests are failing, not just slowing. Start from the correlation I
 ## Diagnostic queries
 
 A user reports a correlation ID — start there, then widen.
+
+Until the API exports telemetry to Application Insights, the `requests`, `dependencies` and `exceptions` queries below return no rows; the `AppServiceHTTPLogs` query (the rule's own source) does.
+
+```kql
+// The rule's signal: 5xx share per minute and per status code (Log Analytics)
+AppServiceHTTPLogs
+| where TimeGenerated > ago(30m) and CsUriStem startswith "/api/ask"
+| where _ResourceId !has "/slots/"
+| summarize total = count(), failed = countif(ScStatus >= 500) by bin(TimeGenerated, 1m), ScStatus
+| order by TimeGenerated desc
+```
 
 ```kql
 // Single failing request by the correlation ID the user gave you

@@ -1,6 +1,6 @@
 # Runbook: Qdrant restore from snapshot (dev-only `qdrant` backend)
 
-**Alert:** Qdrant data loss / corruption / collection missing in an environment that runs the `qdrant` backend. Production runs `azure-search`, so this is a dev or test incident, never a prod page.
+**Alert:** none deployed (`dev.bicepparam` turns alerts off). Trigger: Qdrant data loss / corruption / collection missing in an environment that runs the `qdrant` backend. Production runs `azure-search`, so this is a dev or test incident, never a prod page.
 
 ## Scope: read this first
 

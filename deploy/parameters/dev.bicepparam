@@ -37,3 +37,7 @@ param keyVaultPrivateEndpoint = false
 // rejects every Entra token (v2.0 tokens fail the audience, v1.0 tokens the issuer):
 // export SMARTDOCS_API_CLIENT_ID before deploying dev to call it with real tokens.
 param apiClientId = readEnvironmentVariable('SMARTDOCS_API_CLIENT_ID', '')
+
+// Dev: no alert rules and no scheduled reindex, to keep the inner loop cheap and quiet.
+param enableAlerts = false
+param enableScheduledReindex = false

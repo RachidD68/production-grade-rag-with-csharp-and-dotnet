@@ -78,6 +78,46 @@ param apiAudience string = 'api://smartdocs-api-${environment}'
 @description('Application (client) id of the API registration in Entra ID. Entra ID v2.0 access tokens carry this GUID as aud, not the App ID URI. Left empty, every token is rejected: v2.0 tokens fail the audience, and v1.0 tokens fail the issuer of the default v2.0 apiAuthority.')
 param apiClientId string = ''
 
+// --- Request logs (alerts.bicep reads them) -------------------------------------------
+@description('Log Analytics workspace id that receives AppServiceHTTPLogs and AppServiceConsoleLogs from the site and its staging slot. Empty = no diagnostic setting.')
+param logAnalyticsWorkspaceId string = ''
+
+// --- Scheduled reindex (a triggered WebJob on this site) --------------------------------
+// The reindex tool is the single writer of the registries under /home/smartdocs, the
+// App Service shared mount the API reads, so it runs where that mount is: as a scheduled
+// triggered WebJob of the production site (one instance per run). deploy-prod.yml installs
+// the job files (deploy/webjobs/smartdocs-reindex) with the schedule main.bicep outputs.
+// The settings below are read by run.sh, not by the API: none starts with SmartDocs__.
+@description('Turn the scheduled reindex WebJob on (WEBJOBS_DISABLE_SCHEDULE = 0 on the production site; the staging slot always has it off) and create its user-assigned identity.')
+param enableScheduledReindex bool = false
+
+@description('What each scheduled run does. maintain = status + collect every retired/failed generation past retention. rebuild = maintain, then discover + build + validate a new generation from reindexSourceDirectory.')
+@allowed([
+  'maintain'
+  'rebuild'
+])
+param reindexMode string = 'maintain'
+
+@description('rebuild only: publish the new generation when validate passes. false = leave it Ready for an operator to publish (reindex-cutover.md, step 4).')
+param reindexAutoPublish bool = false
+
+@description('rebuild only: folder the build reads (--source). A missing or empty folder skips the rebuild.')
+param reindexSourceDirectory string = '/home/smartdocs/source'
+
+@description('rebuild only: embedding model of the generation spec; also the Azure OpenAI deployment name the build embeds with.')
+param reindexSpecModel string = 'text-embedding-3-small'
+
+@description('rebuild only: native vector width of reindexSpecModel.')
+@minValue(1)
+param reindexSpecDimensions int = vectorSize
+
+@description('rebuild only: chunker id of the generation spec (recursive-<n> or sentence-<n>).')
+param reindexSpecChunker string = 'recursive-800'
+
+@description('WEBJOBS_IDLE_TIMEOUT for the triggered job, in seconds: a run with no output and no CPU for this long is aborted. A build waits on embedding calls, so keep it generous.')
+@minValue(60)
+param reindexIdleTimeoutSeconds int = 7200
+
 var tags = {
   environment: environment
   app: 'smartdocs'
@@ -86,6 +126,16 @@ var tags = {
 var suffix = uniqueString(resourceGroup().id, environment)
 var planName = 'plan-smartdocs-${environment}-${suffix}'
 var siteName = 'app-smartdocs-${environment}-${suffix}'
+
+// The scheduled reindex job signs in to Azure AI Search with its own user-assigned identity
+// (run.sh exports AZURE_CLIENT_ID for the tool's process only), so the API's system identity
+// keeps read-only search roles. Code in the same container can still request this identity's
+// token: it separates the roles, it is not an isolation boundary.
+resource reindexIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = if (enableScheduledReindex) {
+  name: 'id-smartdocs-reindex-${environment}-${suffix}'
+  location: location
+  tags: tags
+}
 
 // Key Vault reference strings — the .NET config provider resolves these at runtime
 // via the site's managed identity (granted Key Vault Secrets User in main.bicep).
@@ -238,6 +288,54 @@ var appSettings = [
   }
 ]
 
+// Production-site-only settings: the WebJob schedule switch and the knobs run.sh reads.
+var reindexSiteSettings = [
+  {
+    name: 'WEBJOBS_DISABLE_SCHEDULE'
+    value: enableScheduledReindex ? '0' : '1'
+  }
+  {
+    name: 'WEBJOBS_IDLE_TIMEOUT'
+    value: string(reindexIdleTimeoutSeconds)
+  }
+  {
+    name: 'REINDEX_MODE'
+    value: reindexMode
+  }
+  {
+    name: 'REINDEX_AUTO_PUBLISH'
+    value: reindexAutoPublish ? 'true' : 'false'
+  }
+  {
+    name: 'REINDEX_SOURCE'
+    value: reindexSourceDirectory
+  }
+  {
+    name: 'REINDEX_SPEC_MODEL'
+    value: reindexSpecModel
+  }
+  {
+    name: 'REINDEX_SPEC_DIMENSIONS'
+    value: string(reindexSpecDimensions)
+  }
+  {
+    name: 'REINDEX_SPEC_CHUNKER'
+    value: reindexSpecChunker
+  }
+  {
+    name: 'REINDEX_IDENTITY_CLIENT_ID'
+    value: enableScheduledReindex ? reindexIdentity!.properties.clientId : ''
+  }
+]
+
+// The staging slot never runs the schedule: two reindex writers would contend for the lock.
+var slotOnlySettings = [
+  {
+    name: 'WEBJOBS_DISABLE_SCHEDULE'
+    value: '1'
+  }
+]
+
 resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
   name: planName
   location: location
@@ -342,9 +440,16 @@ resource site 'Microsoft.Web/sites@2024-04-01' = {
   location: location
   tags: tags
   kind: 'app,linux,container'
-  identity: {
-    type: 'SystemAssigned'
-  }
+  identity: enableScheduledReindex
+    ? {
+        type: 'SystemAssigned, UserAssigned'
+        userAssignedIdentities: {
+          '${reindexIdentity.id}': {}
+        }
+      }
+    : {
+        type: 'SystemAssigned'
+      }
   properties: {
     serverFarmId: plan.id
     httpsOnly: true
@@ -354,7 +459,7 @@ resource site 'Microsoft.Web/sites@2024-04-01' = {
       ftpsState: 'Disabled'
       minTlsVersion: '1.2'
       healthCheckPath: '/health/ready'
-      appSettings: appSettings
+      appSettings: concat(appSettings, reindexSiteSettings)
     }
   }
 }
@@ -387,8 +492,64 @@ resource stagingSlot 'Microsoft.Web/sites/slots@2024-04-01' = {
       ftpsState: 'Disabled'
       minTlsVersion: '1.2'
       healthCheckPath: '/health/ready'
-      appSettings: appSettings
+      appSettings: concat(appSettings, slotOnlySettings)
     }
+  }
+}
+
+// The schedule switch and the reindex knobs stay with the production site on a swap.
+resource stickySettings 'Microsoft.Web/sites/config@2024-04-01' = {
+  parent: site
+  name: 'slotConfigNames'
+  properties: {
+    appSettingNames: [
+      'WEBJOBS_DISABLE_SCHEDULE'
+      'WEBJOBS_IDLE_TIMEOUT'
+      'REINDEX_MODE'
+      'REINDEX_AUTO_PUBLISH'
+      'REINDEX_SOURCE'
+      'REINDEX_SPEC_MODEL'
+      'REINDEX_SPEC_DIMENSIONS'
+      'REINDEX_SPEC_CHUNKER'
+      'REINDEX_IDENTITY_CLIENT_ID'
+    ]
+  }
+}
+
+// Request and console logs of the site and the slot, to Log Analytics (alerts.bicep).
+resource siteDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (!empty(logAnalyticsWorkspaceId)) {
+  name: 'smartdocs-logs'
+  scope: site
+  properties: {
+    workspaceId: logAnalyticsWorkspaceId
+    logs: [
+      {
+        category: 'AppServiceHTTPLogs'
+        enabled: true
+      }
+      {
+        category: 'AppServiceConsoleLogs'
+        enabled: true
+      }
+    ]
+  }
+}
+
+resource slotDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (!empty(logAnalyticsWorkspaceId)) {
+  name: 'smartdocs-logs'
+  scope: stagingSlot
+  properties: {
+    workspaceId: logAnalyticsWorkspaceId
+    logs: [
+      {
+        category: 'AppServiceHTTPLogs'
+        enabled: true
+      }
+      {
+        category: 'AppServiceConsoleLogs'
+        enabled: true
+      }
+    ]
   }
 }
 
@@ -400,3 +561,6 @@ output principalId string = site.identity.principalId
 // Blue-green staging slot — its own identity also needs the data-plane roles granted.
 output slotName string = stagingSlot.name
 output slotPrincipalId string = stagingSlot.identity.principalId
+output slotId string = stagingSlot.id
+// The scheduled reindex job's identity (empty when the schedule is off).
+output reindexPrincipalId string = enableScheduledReindex ? reindexIdentity!.properties.principalId : ''

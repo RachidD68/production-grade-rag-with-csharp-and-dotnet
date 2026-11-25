@@ -1,6 +1,6 @@
 # Runbook: reindex cutover (index generations)
 
-**Alert:** none. This is a planned, operator-driven procedure. Run it when a change needs every stored vector rebuilt: a new embedding model or dimension, a new chunker, a new parser version or a new index format.
+**Alert:** `alert-smartdocs-<env>-reindex-failed` (Sev 3, notify): a scheduled run reported `outcome = failed` in the last hour; `alert-smartdocs-<env>-reindex-missed` (Sev 3, notify): no scheduled run reported within `P2D`. Both read the `smartdocs.reindex.run` events of [Scheduled runs](#scheduled-runs); thresholds and tuning in [alerts.md](../operations/alerts.md). The cutover itself is planned and operator-driven: run it when a change needs every stored vector rebuilt (a new embedding model or dimension, a new chunker, a new parser version or a new index format).
 
 Vectors from two embedding models cannot share one index, and an index built with one chunker cannot answer for another. So a rebuild is never done in place. It becomes a new **index generation**: its own physical index, built beside the live one, validated, then published by moving the active pointer with a compare-and-swap. The previous generation stays, retired, until its retention period ends, and that is the rollback. Each request resolves the pointer once, when it starts, and reads only that physical index until it finishes, so a cutover never mixes two generations in one answer.
 
@@ -48,6 +48,38 @@ With no arguments the tool runs every verb once, offline, over in-memory parts, 
 ```bash
 dotnet run --project tools/SmartDocs.Reindex
 ```
+
+## Scheduled runs
+
+In the Azure deployment the tool also runs on a schedule, as the triggered WebJob `smartdocs-reindex` of the production App Service site. It runs there because the registries live on the site's `/home/smartdocs`, the shared mount every API instance reads: App Service runs a triggered WebJob on one instance per tick, inside the API's container, so the job sees the same folder. The staging slot never runs it (`WEBJOBS_DISABLE_SCHEDULE = 1`, a slot-sticky setting), so there is still one writer.
+
+| Piece | Where |
+|---|---|
+| Schedule | `reindexSchedule` in `deploy/parameters/<env>.bicepparam`, NCRONTAB with six fields (seconds first), UTC. Default `0 0 2 * * *`, every night at 02:00 UTC. `deploy-prod.yml` writes it into the job's `settings.job`. |
+| On/off | `enableScheduledReindex` (default `true`; `false` in `dev.bicepparam`). Off sets `WEBJOBS_DISABLE_SCHEDULE = 1` on the site; on also creates the job's user-assigned identity with Search Service Contributor and Search Index Data Contributor. The API's own identity stays read-only on the index. |
+| What a run does | `deploy/webjobs/smartdocs-reindex/run.sh`, steered by `reindexMode` (app setting `REINDEX_MODE`) |
+| Installed by | `deploy-prod.yml`, step "Install the scheduled reindex WebJob", into `/home/site/wwwroot/App_Data/jobs/triggered/smartdocs-reindex` |
+| Run record | One `customEvents` row `smartdocs.reindex.run` per run (`outcome` = `succeeded`, `failed`, `skipped`; `mode`; `generation`; `detail`), read by the two alert rules above |
+| Logs | The WebJob's run log (portal: the site > WebJobs > `smartdocs-reindex` > Logs) |
+
+Every run starts with `status`, then runs `collect` on each `Retired` or `Failed` generation. A `collect` inside the retention period is refused (exit `1`); the job logs the generation as kept and tries again on a later night. With `reindexMode = 'maintain'` (the default) that is the whole run.
+
+With `reindexMode = 'rebuild'`, the run goes on:
+
+1. A generation still `Ready` from an earlier night that nobody published is retired: tonight's candidate supersedes it, and `collect` drops it once its retention ends.
+2. If `reindexSourceDirectory` (default `/home/smartdocs/source`) is missing or empty, the run stops with `outcome = skipped`. Nothing in the deployment fills that folder: copy the source documents there, from Blob Storage or your system of record, before you turn `rebuild` on.
+3. `discover` with the spec in `REINDEX_SPEC_MODEL`, `REINDEX_SPEC_DIMENSIONS` and `REINDEX_SPEC_CHUNKER` (defaults `text-embedding-3-small`, `1536`, `recursive-800`), then `build` with `--embedder azure-openai` against the API's own `SmartDocs__Llm__Endpoint` and key, then `validate`.
+4. With `reindexAutoPublish = true`, `publish`. Otherwise (the default) the generation stays `Ready`, and an operator publishes it after the checks of steps 3 and 4 below, the offline eval gate included. The job does not run the eval gate.
+
+A partial build (exit `3`), a failed `validate` or a failed `publish` ends the run with `outcome = failed` and fires `reindex-failed`. Fix the cause and let the next night retry, or run the verbs by hand.
+
+Every rebuild creates a new physical index and embeds the whole corpus, so it costs embedding calls and an index slot each night. Schedule `rebuild` as often as your sources change, not more.
+
+Known limits of the scheduled path, checked against the App Service WebJobs documentation (`webjobs-create`, `ms.date` 2025-04-17, read 2026-11-25): WebJobs do not run in Alpine-based custom containers, so the API image must be glibc-based (the self-contained `linux-x64` tool needs glibc too); scheduled jobs need Always On, which `appService.bicep` sets. The job reports its run with `curl`; an image without it runs the job but records nothing, and `reindex-missed` fires. `WEBJOBS_IDLE_TIMEOUT` is set to `reindexIdleTimeoutSeconds` (7200 by default) so a long build that waits on embedding calls is not aborted as idle; that setting has not been exercised on a Linux plan from this repository.
+
+### Manual fallback
+
+The verbs of this runbook still run by hand when a cutover needs a person: discovering a new spec, publishing a `Ready` candidate, a `rollback`. From GitHub, dispatch `deploy-prod.yml` with the input `reindex_command` (for example `publish g-20261125-001` or `rollback`). After the deployment, the step "Run the reindex job on the shared /home mount" copies the tool to `/home/site/tools/SmartDocs.Reindex` and runs that one command through the Kudu command API with `--state /home/smartdocs --azure-search <searchEndpoint> --alias smartdocs`, and fails the run on a non-zero exit code. Leave the input empty (the default) and no Kudu command runs. Kudu commands are meant for short verbs: a `build` of a large corpus belongs on the schedule (or a WebJob run you start from the portal), not on a Kudu request. If the scheduled job holds the writer lock at that moment, the tool's single-writer lock refuses the manual command: wait for the run to finish.
 
 ## Lifecycle
 

@@ -46,3 +46,21 @@ param keyVaultPrivateEndpoint = true
 // it every token is rejected. deploy-prod.yml sets it from the repository variable
 // SMARTDOCS_API_CLIENT_ID; with no default, a missing variable fails the deployment.
 param apiClientId = readEnvironmentVariable('SMARTDOCS_API_CLIENT_ID')
+
+// Alerts (modules/alerts.bicep; thresholds and tuning in docs/operations/alerts.md).
+// Receivers are empty on purpose: add your on-call e-mail or webhook here, e.g.
+//   param alertPageWebhookReceivers = [ { name: 'oncall', serviceUri: '<your on-call tool URL>' } ]
+// With no receiver the rules still fire in Azure Monitor > Alerts but notify nobody.
+param enableAlerts = true
+param alertPageEmailReceivers = []
+param alertPageWebhookReceivers = []
+param alertNotifyEmailReceivers = []
+param alertNotifyWebhookReceivers = []
+
+// Scheduled reindex: a triggered WebJob on the API site (docs/runbooks/reindex-cutover.md,
+// "Scheduled runs"). NCRONTAB, six fields, UTC. maintain = status + collect expired generations;
+// rebuild also discovers, builds and validates a new generation from reindexSourceDirectory.
+param enableScheduledReindex = true
+param reindexSchedule = '0 0 2 * * *'
+param reindexMode = 'maintain'
+param reindexAutoPublish = false

@@ -1,6 +1,6 @@
 # Runbook: p95 latency high
 
-**Alert:** p95 end-to-end latency > 3s for 10 minutes → page on-call.
+**Alert:** `alert-smartdocs-<env>-latency-p95` (Sev 1, page on-call): p95 of `POST /api/ask` (non-streaming) on the production site > 3000 ms over 10 minutes, at least 20 requests. Source `AppServiceHTTPLogs.TimeTaken`; thresholds and tuning in [alerts.md](../operations/alerts.md). The streaming route is not in the rule: its `TimeTaken` is the whole stream.
 
 This is the user-visible SLO breach. Every second past the budget is a user watching a spinner. Work top-down: find which span owns the time before you touch anything.
 
@@ -13,6 +13,17 @@ This is the user-visible SLO breach. Every second past the budget is a user watc
 ## Diagnostic queries
 
 Find which span owns the latency. The pipeline is `agent → IRetriever → IReranker → LLM`; the dependency telemetry tells you where the time went.
+
+Until the API exports telemetry to Application Insights, the `requests`, `dependencies` and `exceptions` queries below return no rows; the `AppServiceHTTPLogs` query (the rule's own source) does.
+
+```kql
+// The rule's signal: p95 of the non-streaming route per minute (Log Analytics)
+AppServiceHTTPLogs
+| where TimeGenerated > ago(1h) and CsMethod == "POST" and CsUriStem == "/api/ask"
+| where _ResourceId !has "/slots/"
+| summarize p95 = percentile(TimeTaken, 95), requests = count() by bin(TimeGenerated, 1m)
+| render timechart
+```
 
 ```kql
 // App Insights — p95 latency by dependency over the last 30 min

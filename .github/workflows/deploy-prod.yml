@@ -2,39 +2,33 @@ name: deploy-prod
 
 # Production deployment pipeline for SmartDocs.
 #
-# Pipeline shape (Chapter 29): build -> eval-gate -> red-team-gate -> deploy -> smoke.
+# Pipeline shape (Chapter 29): preflight + build -> eval-gate -> red-team-gate -> deploy -> smoke.
 #
-# Trigger policy:
-#   - push to main         -> auto-deploy to STAGING only (no human gate).
-#   - workflow_dispatch    -> manual deploy; target input selects staging or prod.
-#                             prod requires reviewer approval via the GitHub
-#                             Environment (see the `deploy-prod` job).
-#
-# The two deploy jobs are mutually exclusive: exactly one runs per pipeline,
-# selected by `github.event_name` and the dispatch `target` input.
+# Trigger policy: MANUAL ONLY (workflow_dispatch). Nothing here runs on push, pull request or
+# schedule, so this workflow never turns main red. `ci` is the workflow that gates pull requests.
+#   - target = staging -> deploy staging (no human gate).
+#   - target = prod    -> deploy prod; the `prod` GitHub Environment holds the required reviewers.
 #
 # ─────────────────────────────────────────────────────────────────────────────
-# WHAT RUNS GREEN HERE, AND WHAT CANNOT.
+# WHAT IT NEEDS, AND WHAT HAPPENS WITHOUT IT.
 #
-# This is the book's reference pipeline (Chapter 29). `build`, `eval-gate` and
-# `red-team-gate` need nothing outside the repository: they run the same
-# restore, tests, offline eval gate and red-team suite as `ci`.
+# `build`, `eval-gate` and `red-team-gate` need nothing outside the repository: they run the
+# same restore, tests, offline eval gate and red-team suite as `ci`.
 #
-# The two deploy jobs cannot pass in this repository as published: they need an
-# Azure subscription it does not have. Specifically, `azure/login` reads the
-# repository secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
-# `AZURE_SUBSCRIPTION_ID` (none are set) for a federated OIDC credential, and
-# the jobs target the `staging` and `prod` GitHub Environments (`prod` with
-# required reviewers) and the resource groups `rg-smartdocs-staging` /
-# `rg-smartdocs-prod`. Without them, `deploy-staging` fails at "Azure login" on
-# every push to main; `deploy-prod` only runs on a manual dispatch.
+# The deploy jobs need an Azure subscription this repository does not have:
+#   - repository secrets AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID (a federated
+#     OIDC credential for azure/login);
+#   - the repository variable SMARTDOCS_API_CLIENT_ID (the API's Entra application id);
+#   - the GitHub Environments `staging` and `prod` (`prod` with required reviewers);
+#   - the resource groups, `rg-smartdocs-staging` / `rg-smartdocs-prod` unless the repository
+#     variables AZURE_RESOURCE_GROUP_STAGING / AZURE_RESOURCE_GROUP_PROD name others.
+# The `preflight` job checks the secrets and the variable. When any is missing, it writes a
+# notice naming them and both deploy jobs are SKIPPED (grey, not red). Keeping the three
+# secrets in the Environments instead of the repository hides them from `preflight`: set the
+# repository variable AZURE_DEPLOY_ENABLED = true to deploy anyway.
 #
-# That failure is configuration, not a defect. To make it green, point it at
-# your own subscription (the three secrets, the two Environments and the
-# resource groups), or drop the `push:` trigger below so it only runs on manual
-# dispatch.
-#
-# `ci` is the workflow that gates pull requests in this repository.
+# The deployment also installs the scheduled reindex WebJob (deploy/webjobs/smartdocs-reindex)
+# with the schedule main.bicep outputs; see docs/runbooks/reindex-cutover.md, "Scheduled runs".
 # ─────────────────────────────────────────────────────────────────────────────
 
 on:
@@ -44,17 +38,15 @@ on:
         description: "Deployment target"
         required: true
         type: choice
-        default: prod
+        default: staging
         options:
-          - prod
           - staging
+          - prod
       reindex_command:
-        description: "Reindex verb and its arguments, run after the deployment (status, build <id> --source <dir>, publish <id>, ...)"
+        description: "Manual fallback: a reindex verb run once through Kudu after the deployment (status, publish <id>, rollback, ...). Empty = none; the WebJob runs on its schedule."
         required: false
         type: string
-        default: status
-  push:
-    branches: [main]
+        default: ""
 
 concurrency:
   # Never let two prod/staging rollouts race each other.
@@ -66,10 +58,40 @@ permissions:
 
 env:
   DOTNET_VERSION: "10.0.x"
-  PROD_BASE_URL: "https://smartdocs.contoso.com"
-  STAGING_BASE_URL: "https://smartdocs-staging.contoso.com"
 
 jobs:
+  # ----------------------------------------------------------------------------
+  # 0. preflight: is this repository connected to Azure? Skips the deploy jobs
+  #    cleanly, with a notice, when it is not.
+  # ----------------------------------------------------------------------------
+  preflight:
+    name: preflight (Azure configuration)
+    runs-on: ubuntu-latest
+    outputs:
+      azure: ${{ steps.check.outputs.azure }}
+    steps:
+      - name: Check the Azure secrets and variables
+        id: check
+        env:
+          HAS_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID != '' }}
+          HAS_TENANT_ID: ${{ secrets.AZURE_TENANT_ID != '' }}
+          HAS_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID != '' }}
+          HAS_API_CLIENT_ID: ${{ vars.SMARTDOCS_API_CLIENT_ID != '' }}
+          FORCE: ${{ vars.AZURE_DEPLOY_ENABLED == 'true' }}
+        run: |
+          missing=""
+          [ "$HAS_CLIENT_ID" = "true" ] || missing="$missing secret:AZURE_CLIENT_ID"
+          [ "$HAS_TENANT_ID" = "true" ] || missing="$missing secret:AZURE_TENANT_ID"
+          [ "$HAS_SUBSCRIPTION_ID" = "true" ] || missing="$missing secret:AZURE_SUBSCRIPTION_ID"
+          [ "$HAS_API_CLIENT_ID" = "true" ] || missing="$missing variable:SMARTDOCS_API_CLIENT_ID"
+          if [ -z "$missing" ] || [ "$FORCE" = "true" ]; then
+            echo "azure=true" >> "$GITHUB_OUTPUT"
+            [ -z "$missing" ] || echo "::notice title=Azure deployment forced::AZURE_DEPLOY_ENABLED=true; not visible to preflight:$missing"
+          else
+            echo "azure=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Azure deployment skipped::This repository is not connected to an Azure subscription (missing:$missing). Build and gates ran; the deploy jobs are skipped. See the header of deploy-prod.yml."
+          fi
+
   # ----------------------------------------------------------------------------
   # 1. build: compile, test, publish the API + MCP host, pack the NuGet surface,
   #    and hand the artifacts to the downstream gate and deploy jobs.
@@ -168,20 +190,20 @@ jobs:
         run: dotnet test RAG-in-DotNet.slnx --configuration Release --filter "Category=RedTeam"
 
   # ----------------------------------------------------------------------------
-  # 4a. deploy-staging: auto on push to main, or via dispatch with target=staging.
-  #     No reviewers. Deploys staging Bicep parameters to rg-smartdocs-staging.
+  # 4a. deploy-staging: dispatch with target=staging. No reviewers. Deploys the
+  #     staging Bicep parameters. Skipped when preflight finds no Azure configuration.
   # ----------------------------------------------------------------------------
   deploy-staging:
     name: deploy (staging)
-    needs: [eval-gate, red-team-gate]
-    if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'workflow_dispatch' && inputs.target == 'staging')
+    needs: [preflight, eval-gate, red-team-gate]
+    if: needs.preflight.outputs.azure == 'true' && inputs.target == 'staging'
     runs-on: ubuntu-latest
     environment: staging
     permissions:
       id-token: write
       contents: read
+    env:
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP_STAGING || 'rg-smartdocs-staging' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -205,15 +227,30 @@ jobs:
         uses: azure/cli@v2
         env:
           SMARTDOCS_API_CLIENT_ID: ${{ vars.SMARTDOCS_API_CLIENT_ID }}
+          RESOURCE_GROUP: ${{ env.RESOURCE_GROUP }}
         with:
           azcliversion: latest
           inlineScript: |
             test -n "$SMARTDOCS_API_CLIENT_ID" || { echo "::error::Set the repository variable SMARTDOCS_API_CLIENT_ID to the API's Entra application (client) id."; exit 1; }
             az deployment group create \
-              -g rg-smartdocs-staging \
+              -g "$RESOURCE_GROUP" \
               -n smartdocs \
               -f deploy/main.bicep \
               -p deploy/parameters/staging.bicepparam
+
+      # The site name carries a uniqueString suffix (appService.bicep), so it is read from the
+      # deployment outputs rather than guessed.
+      - name: Read the deployment outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          outputs=$(az deployment group show -g "$RESOURCE_GROUP" -n smartdocs --query properties.outputs -o json)
+          {
+            echo "SITE_NAME=$(echo "$outputs" | jq -r '.appServiceName.value')"
+            echo "API_URL=$(echo "$outputs" | jq -r '.apiUrl.value')"
+            echo "REINDEX_SCHEDULED=$(echo "$outputs" | jq -r '.reindexScheduled.value')"
+            echo "REINDEX_SCHEDULE=$(echo "$outputs" | jq -r '.reindexSchedule.value')"
+          } >> "$GITHUB_ENV"
 
       - name: Package API zip
         run: |
@@ -221,15 +258,14 @@ jobs:
           zip -r ../../api.zip .
 
       - name: Deploy API to App Service
-        uses: azure/cli@v2
-        with:
-          azcliversion: latest
-          inlineScript: |
-            az webapp deploy \
-              -g rg-smartdocs-staging \
-              -n app-smartdocs-staging \
-              --type zip \
-              --src-path api.zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          az webapp deploy \
+            -g "$RESOURCE_GROUP" \
+            -n "$SITE_NAME" \
+            --type zip \
+            --src-path api.zip
 
       - name: Setup .NET ${{ env.DOTNET_VERSION }}
         uses: actions/setup-dotnet@v4
@@ -241,71 +277,99 @@ jobs:
           dotnet publish tools/SmartDocs.Reindex -c Release
           -r linux-x64 --self-contained -o publish/reindex
 
+      # The scheduled path: a triggered WebJob of the production site, on the schedule
+      # main.bicep outputs (reindexSchedule, NCRONTAB, UTC). App Service runs it on one
+      # instance, inside the API's container, over the /home/smartdocs the API reads.
+      - name: Install the scheduled reindex WebJob
+        if: env.REINDEX_SCHEDULED == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          job=publish/webjob/smartdocs-reindex
+          mkdir -p "$job"
+          cp -R publish/reindex/. "$job/"
+          cp deploy/webjobs/smartdocs-reindex/run.sh "$job/run.sh"
+          chmod +x "$job/run.sh" "$job/smartdocs-reindex"
+          printf '{\n  "schedule": "%s"\n}\n' "$REINDEX_SCHEDULE" > "$job/settings.job"
+          (cd "$job" && zip -r ../../../webjob.zip .)
+          az webapp deploy \
+            -g "$RESOURCE_GROUP" \
+            -n "$SITE_NAME" \
+            --type zip \
+            --src-path webjob.zip \
+            --target-path /home/site/wwwroot/App_Data/jobs/triggered/smartdocs-reindex \
+            --restart false
+          echo "::notice title=Reindex WebJob::smartdocs-reindex installed on $SITE_NAME, schedule '$REINDEX_SCHEDULE' (UTC)."
+
       - name: Package the reindex job zip
+        if: inputs.reindex_command != ''
         run: |
           cd publish/reindex
           zip -r ../../reindex.zip .
 
-      # The reindex job is the single writer of the durable registries (design Q6). It runs
-      # on the App Service's shared /home mount, the folder every API instance reads, through
-      # the Kudu command API, whose container mounts the same /home:
+      # MANUAL FALLBACK (dispatch input reindex_command, empty by default). The reindex job is
+      # the single writer of the durable registries (design Q6). It runs on the App Service's
+      # shared /home mount, the folder every API instance reads, through the Kudu command API,
+      # whose container mounts the same /home:
       #   --state /home/smartdocs   {state}/registry and {state}/generations, the two
       #                             directories appService.bicep gives the API;
       #   --azure-search <endpoint> the AzureReference index, and the search alias that is
       #                             the API's pointer (azure-search-alias);
       #   --alias smartdocs         SmartDocs__Generations__Alias.
-      # The verb is the dispatch input reindex_command (default `status`; a build or a
-      # publish is the same command with that verb, see docs/runbooks/reindex-cutover.md).
       # Kudu answers 200 whatever the command did, so the step reads ExitCode from the body.
+      # A run while the scheduled WebJob holds the writer lock is refused: retry later.
       - name: Run the reindex job on the shared /home mount
+        if: inputs.reindex_command != ''
         shell: bash
         env:
-          REINDEX_COMMAND: ${{ inputs.reindex_command || 'status' }}
+          REINDEX_COMMAND: ${{ inputs.reindex_command }}
         run: |
           set -euo pipefail
           az webapp deploy \
-            -g rg-smartdocs-staging \
-            -n app-smartdocs-staging \
+            -g "$RESOURCE_GROUP" \
+            -n "$SITE_NAME" \
             --type zip \
             --src-path reindex.zip \
-            --target-path /home/site/tools/reindex \
+            --target-path /home/site/tools/SmartDocs.Reindex \
             --restart false
-          SEARCH_ENDPOINT=$(az deployment group show -g rg-smartdocs-staging -n smartdocs \
+          SEARCH_ENDPOINT=$(az deployment group show -g "$RESOURCE_GROUP" -n smartdocs \
             --query properties.outputs.searchEndpoint.value -o tsv)
           test -n "$SEARCH_ENDPOINT" || { echo "::error::The deployment has no searchEndpoint output (hybridBackend must be azure-search)."; exit 1; }
-          command="/home/site/tools/reindex/SmartDocs.Reindex $REINDEX_COMMAND --state /home/smartdocs --azure-search $SEARCH_ENDPOINT --alias smartdocs"
-          body=$(jq -n --arg command "$command" '{command: $command, dir: "/home/site/tools/reindex"}')
+          command="/home/site/tools/SmartDocs.Reindex/smartdocs-reindex $REINDEX_COMMAND --state /home/smartdocs --azure-search $SEARCH_ENDPOINT --alias smartdocs"
+          body=$(jq -n --arg command "$command" '{command: $command, dir: "/home/site/tools/SmartDocs.Reindex"}')
           result=$(az rest --method post \
             --resource "https://management.azure.com/" \
-            --url "https://app-smartdocs-staging.scm.azurewebsites.net/api/command" \
+            --url "https://$SITE_NAME.scm.azurewebsites.net/api/command" \
             --body "$body")
           echo "$result" | jq -r '.Output // empty'
           echo "$result" | jq -r '.Error // empty' >&2
           exit_code=$(echo "$result" | jq -r '.ExitCode')
-          echo "SmartDocs.Reindex exited with $exit_code"
+          echo "smartdocs-reindex exited with $exit_code"
           [ "$exit_code" = "0" ] || exit 1
 
       - name: Post-deploy smoke test
         run: >-
           dotnet run --project tools/SmartDocs.SmokeTest --
-          --baseurl ${{ env.STAGING_BASE_URL }}
+          --baseurl ${{ env.API_URL }}
 
   # ----------------------------------------------------------------------------
-  # 4b. deploy-prod: workflow_dispatch with target=prod only.
+  # 4b. deploy-prod: dispatch with target=prod only.
   #     The `prod` GitHub Environment is configured with REQUIRED REVIEWERS,
   #     so this job pauses for manual approval before any Azure call runs.
   #     (Reviewers are set on the environment in repo Settings, not in YAML.)
+  #     Skipped when preflight finds no Azure configuration.
   # ----------------------------------------------------------------------------
   deploy-prod:
     name: deploy (prod)
-    needs: [eval-gate, red-team-gate]
-    if: >-
-      github.event_name == 'workflow_dispatch' && inputs.target == 'prod'
+    needs: [preflight, eval-gate, red-team-gate]
+    if: needs.preflight.outputs.azure == 'true' && inputs.target == 'prod'
     runs-on: ubuntu-latest
     environment: prod
     permissions:
       id-token: write
       contents: read
+    env:
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP_PROD || 'rg-smartdocs-prod' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -329,15 +393,28 @@ jobs:
         uses: azure/cli@v2
         env:
           SMARTDOCS_API_CLIENT_ID: ${{ vars.SMARTDOCS_API_CLIENT_ID }}
+          RESOURCE_GROUP: ${{ env.RESOURCE_GROUP }}
         with:
           azcliversion: latest
           inlineScript: |
             test -n "$SMARTDOCS_API_CLIENT_ID" || { echo "::error::Set the repository variable SMARTDOCS_API_CLIENT_ID to the API's Entra application (client) id."; exit 1; }
             az deployment group create \
-              -g rg-smartdocs-prod \
+              -g "$RESOURCE_GROUP" \
               -n smartdocs \
               -f deploy/main.bicep \
               -p deploy/parameters/prod.bicepparam
+
+      - name: Read the deployment outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          outputs=$(az deployment group show -g "$RESOURCE_GROUP" -n smartdocs --query properties.outputs -o json)
+          {
+            echo "SITE_NAME=$(echo "$outputs" | jq -r '.appServiceName.value')"
+            echo "API_URL=$(echo "$outputs" | jq -r '.apiUrl.value')"
+            echo "REINDEX_SCHEDULED=$(echo "$outputs" | jq -r '.reindexScheduled.value')"
+            echo "REINDEX_SCHEDULE=$(echo "$outputs" | jq -r '.reindexSchedule.value')"
+          } >> "$GITHUB_ENV"
 
       - name: Package API zip
         run: |
@@ -345,15 +422,14 @@ jobs:
           zip -r ../../api.zip .
 
       - name: Deploy API to App Service
-        uses: azure/cli@v2
-        with:
-          azcliversion: latest
-          inlineScript: |
-            az webapp deploy \
-              -g rg-smartdocs-prod \
-              -n app-smartdocs-prod \
-              --type zip \
-              --src-path api.zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          az webapp deploy \
+            -g "$RESOURCE_GROUP" \
+            -n "$SITE_NAME" \
+            --type zip \
+            --src-path api.zip
 
       - name: Setup .NET ${{ env.DOTNET_VERSION }}
         uses: actions/setup-dotnet@v4
@@ -365,51 +441,65 @@ jobs:
           dotnet publish tools/SmartDocs.Reindex -c Release
           -r linux-x64 --self-contained -o publish/reindex
 
+      # The scheduled path: see the same step in deploy-staging.
+      - name: Install the scheduled reindex WebJob
+        if: env.REINDEX_SCHEDULED == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          job=publish/webjob/smartdocs-reindex
+          mkdir -p "$job"
+          cp -R publish/reindex/. "$job/"
+          cp deploy/webjobs/smartdocs-reindex/run.sh "$job/run.sh"
+          chmod +x "$job/run.sh" "$job/smartdocs-reindex"
+          printf '{\n  "schedule": "%s"\n}\n' "$REINDEX_SCHEDULE" > "$job/settings.job"
+          (cd "$job" && zip -r ../../../webjob.zip .)
+          az webapp deploy \
+            -g "$RESOURCE_GROUP" \
+            -n "$SITE_NAME" \
+            --type zip \
+            --src-path webjob.zip \
+            --target-path /home/site/wwwroot/App_Data/jobs/triggered/smartdocs-reindex \
+            --restart false
+          echo "::notice title=Reindex WebJob::smartdocs-reindex installed on $SITE_NAME, schedule '$REINDEX_SCHEDULE' (UTC)."
+
       - name: Package the reindex job zip
+        if: inputs.reindex_command != ''
         run: |
           cd publish/reindex
           zip -r ../../reindex.zip .
 
-      # The reindex job is the single writer of the durable registries (design Q6). It runs
-      # on the App Service's shared /home mount, the folder every API instance reads, through
-      # the Kudu command API, whose container mounts the same /home:
-      #   --state /home/smartdocs   {state}/registry and {state}/generations, the two
-      #                             directories appService.bicep gives the API;
-      #   --azure-search <endpoint> the AzureReference index, and the search alias that is
-      #                             the API's pointer (azure-search-alias);
-      #   --alias smartdocs         SmartDocs__Generations__Alias.
-      # The verb is the dispatch input reindex_command (default `status`; a build or a
-      # publish is the same command with that verb, see docs/runbooks/reindex-cutover.md).
-      # Kudu answers 200 whatever the command did, so the step reads ExitCode from the body.
+      # MANUAL FALLBACK: see the same step in deploy-staging.
       - name: Run the reindex job on the shared /home mount
+        if: inputs.reindex_command != ''
         shell: bash
         env:
-          REINDEX_COMMAND: ${{ inputs.reindex_command || 'status' }}
+          REINDEX_COMMAND: ${{ inputs.reindex_command }}
         run: |
           set -euo pipefail
           az webapp deploy \
-            -g rg-smartdocs-prod \
-            -n app-smartdocs-prod \
+            -g "$RESOURCE_GROUP" \
+            -n "$SITE_NAME" \
             --type zip \
             --src-path reindex.zip \
-            --target-path /home/site/tools/reindex \
+            --target-path /home/site/tools/SmartDocs.Reindex \
             --restart false
-          SEARCH_ENDPOINT=$(az deployment group show -g rg-smartdocs-prod -n smartdocs \
+          SEARCH_ENDPOINT=$(az deployment group show -g "$RESOURCE_GROUP" -n smartdocs \
             --query properties.outputs.searchEndpoint.value -o tsv)
           test -n "$SEARCH_ENDPOINT" || { echo "::error::The deployment has no searchEndpoint output (hybridBackend must be azure-search)."; exit 1; }
-          command="/home/site/tools/reindex/SmartDocs.Reindex $REINDEX_COMMAND --state /home/smartdocs --azure-search $SEARCH_ENDPOINT --alias smartdocs"
-          body=$(jq -n --arg command "$command" '{command: $command, dir: "/home/site/tools/reindex"}')
+          command="/home/site/tools/SmartDocs.Reindex/smartdocs-reindex $REINDEX_COMMAND --state /home/smartdocs --azure-search $SEARCH_ENDPOINT --alias smartdocs"
+          body=$(jq -n --arg command "$command" '{command: $command, dir: "/home/site/tools/SmartDocs.Reindex"}')
           result=$(az rest --method post \
             --resource "https://management.azure.com/" \
-            --url "https://app-smartdocs-prod.scm.azurewebsites.net/api/command" \
+            --url "https://$SITE_NAME.scm.azurewebsites.net/api/command" \
             --body "$body")
           echo "$result" | jq -r '.Output // empty'
           echo "$result" | jq -r '.Error // empty' >&2
           exit_code=$(echo "$result" | jq -r '.ExitCode')
-          echo "SmartDocs.Reindex exited with $exit_code"
+          echo "smartdocs-reindex exited with $exit_code"
           [ "$exit_code" = "0" ] || exit 1
 
       - name: Post-deploy smoke test
         run: >-
           dotnet run --project tools/SmartDocs.SmokeTest --
-          --baseurl ${{ env.PROD_BASE_URL }}
+          --baseurl ${{ env.API_URL }}

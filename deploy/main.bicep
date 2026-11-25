@@ -3,6 +3,8 @@
 // One VNet, three subnets (frontend/backend/data), eleven resources:
 //   network, keyVault, storage, cosmos, openai, azureSearch (default) | qdrant (dev-only),
 //   redis, neo4j, appInsights, appService, mcp, ingestWorker.
+// Plus, behind parameters: the alert rules the runbooks answer (alerts, enableAlerts) and
+// the scheduled reindex WebJob's settings and identity (enableScheduledReindex).
 //
 // Modules are independent; dependencies thread through outputs. Bicep derives
 // the deployment order from those references — Key Vault before secret consumers,
@@ -127,6 +129,45 @@ param keyVaultPrivateEndpoint bool = false
 @description('Application (client) id of the SmartDocs API registration in Entra ID. Entra ID v2.0 access tokens carry it as aud. Left empty, every token is rejected: v2.0 tokens fail the audience, and v1.0 tokens fail the issuer of the default v2.0 authority. staging/prod.bicepparam read it from SMARTDOCS_API_CLIENT_ID.')
 param apiClientId string = ''
 
+// --- Alerts (modules/alerts.bicep, docs/operations/alerts.md) ---------------------------
+@description('Deploy the Azure Monitor alert rules the runbooks answer, and the request-log diagnostic settings they read.')
+param enableAlerts bool = true
+
+@description('Paging receivers by e-mail: [{ name, emailAddress }]. Empty by default: no action group, the rules fire without notifying anyone.')
+param alertPageEmailReceivers array = []
+
+@description('Paging receivers by webhook: [{ name, serviceUri }] (an on-call tool\'s inbound URL).')
+param alertPageWebhookReceivers array = []
+
+@description('Non-paging receivers by e-mail: [{ name, emailAddress }].')
+param alertNotifyEmailReceivers array = []
+
+@description('Non-paging receivers by webhook: [{ name, serviceUri }].')
+param alertNotifyWebhookReceivers array = []
+
+@description('Threshold overrides, any subset of: errorRatePercent, latencyP95Ms, canaryErrorRatePercent, minRequestsPerWindow, minCanaryRequestsPerWindow, cosmosThrottledRequests, reindexMissedWindow. Defaults and tuning: docs/operations/alerts.md.')
+param alertThresholds object = {}
+
+// --- Scheduled reindex (a triggered WebJob on the API site; runbooks/reindex-cutover.md) ---
+@description('Run the reindex tool on a schedule as a triggered WebJob of the production site. deploy-prod.yml installs the job with reindexSchedule.')
+param enableScheduledReindex bool = true
+
+@description('NCRONTAB schedule of the reindex WebJob (six fields, seconds first, UTC). Default: every night at 02:00 UTC.')
+param reindexSchedule string = '0 0 2 * * *'
+
+@description('What a scheduled run does: maintain (status + collect expired generations) or rebuild (maintain, then discover + build + validate a new generation from reindexSourceDirectory).')
+@allowed([
+  'maintain'
+  'rebuild'
+])
+param reindexMode string = 'maintain'
+
+@description('rebuild only: publish the new generation when validate passes (false = leave it Ready for an operator).')
+param reindexAutoPublish bool = false
+
+@description('rebuild only: the folder on the site\'s /home mount the build reads.')
+param reindexSourceDirectory string = '/home/smartdocs/source'
+
 // Built-in role definition id: Key Vault Secrets User.
 var keyVaultSecretsUserRoleId = '4633458b-17de-408a-b874-0445c86b69e6'
 // Built-in role definition id: App Configuration Data Reader (read keys + feature flags).
@@ -134,6 +175,8 @@ var appConfigDataReaderRoleId = '516239f1-63e1-4d78-a4de-a74fb236a071'
 // Built-in role definition ids: Search Index Data Reader / Search Index Data Contributor.
 var searchIndexDataReaderRoleId = '1407120a-92aa-4202-b7e9-c0e197c71c8f'
 var searchIndexDataContributorRoleId = '8ebe5a00-799e-43f5-93ac-243d3dce84a7'
+// Built-in role definition id: Search Service Contributor (create indexes and aliases).
+var searchServiceContributorRoleId = '7ca78c08-252a-4471-8644-bb5ff32d4ba0'
 
 // 1. Network — must exist before any VNet-injected / private-endpoint resource.
 module network 'modules/network.bicep' = {
@@ -300,6 +343,11 @@ module appService 'modules/appService.bicep' = {
     hybridBackend: hybridBackend
     appConfigEndpoint: appConfig.outputs.endpoint
     apiClientId: apiClientId
+    logAnalyticsWorkspaceId: enableAlerts ? appInsights.outputs.workspaceId : ''
+    enableScheduledReindex: enableScheduledReindex
+    reindexMode: reindexMode
+    reindexAutoPublish: reindexAutoPublish
+    reindexSourceDirectory: reindexSourceDirectory
   }
 }
 
@@ -434,6 +482,54 @@ module ingestSearchContributor 'modules/searchRoleAssignment.bicep' = if (hybrid
   }
 }
 
+// The scheduled reindex job's own identity creates each generation's index, writes its
+// chunks and moves the search alias: Search Service Contributor (indexes, aliases) and
+// Search Index Data Contributor (documents). The API's identity stays read-only.
+module reindexSearchServiceContributor 'modules/searchRoleAssignment.bicep' = if (hybridBackend == 'azure-search' && enableScheduledReindex) {
+  name: 'rbac-search-reindex-service'
+  params: {
+    searchServiceName: azureSearch!.outputs.name
+    principalId: appService.outputs.reindexPrincipalId
+    roleDefinitionId: searchServiceContributorRoleId
+  }
+}
+
+module reindexSearchDataContributor 'modules/searchRoleAssignment.bicep' = if (hybridBackend == 'azure-search' && enableScheduledReindex) {
+  name: 'rbac-search-reindex-data'
+  params: {
+    searchServiceName: azureSearch!.outputs.name
+    principalId: appService.outputs.reindexPrincipalId
+    roleDefinitionId: searchIndexDataContributorRoleId
+  }
+}
+
+// Alert rules for the runbooks' triggers (docs/operations/alerts.md). Each rule's description
+// names its runbook; each runbook names its rule and threshold on its "Alert" line.
+module alerts 'modules/alerts.bicep' = if (enableAlerts) {
+  name: 'alerts'
+  params: {
+    environment: environment
+    location: location
+    workspaceId: appInsights.outputs.workspaceId
+    appInsightsId: appInsights.outputs.appInsightsId
+    siteId: appService.outputs.id
+    slotId: appService.outputs.slotId
+    cosmosId: cosmos.outputs.id
+    scheduledReindex: enableScheduledReindex
+    pageEmailReceivers: alertPageEmailReceivers
+    pageWebhookReceivers: alertPageWebhookReceivers
+    notifyEmailReceivers: alertNotifyEmailReceivers
+    notifyWebhookReceivers: alertNotifyWebhookReceivers
+    errorRatePercentThreshold: alertThresholds.?errorRatePercent ?? 2
+    latencyP95MsThreshold: alertThresholds.?latencyP95Ms ?? 3000
+    canaryErrorRatePercentThreshold: alertThresholds.?canaryErrorRatePercent ?? 2
+    minRequestsPerWindow: alertThresholds.?minRequestsPerWindow ?? 20
+    minCanaryRequestsPerWindow: alertThresholds.?minCanaryRequestsPerWindow ?? 10
+    cosmosThrottledRequestsThreshold: alertThresholds.?cosmosThrottledRequests ?? 50
+    reindexMissedWindow: alertThresholds.?reindexMissedWindow ?? 'P2D'
+  }
+}
+
 // --- Outputs ---
 output apiUrl string = 'https://${appService.outputs.defaultHostName}'
 output mcpFqdn string = mcp.outputs.fqdn
@@ -447,3 +543,8 @@ output vectorBackend string = hybridBackend
 output qdrantHost string = qdrantHost
 output searchHost string = searchHost
 output searchEndpoint string = searchEndpoint
+// deploy-prod.yml reads these to address the site and to install the reindex WebJob.
+output appServiceName string = appService.outputs.name
+output reindexScheduled bool = enableScheduledReindex
+output reindexSchedule string = reindexSchedule
+output alertRules array = enableAlerts ? alerts!.outputs.ruleNames : []

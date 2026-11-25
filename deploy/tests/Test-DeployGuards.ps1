@@ -16,6 +16,9 @@
       - tests/prod-qdrant-no-ack.bicepparam: the snapshot must FAIL with the guard message.
       - tests/default-backend.bicepparam (no backend set): Azure AI Search is deployed.
       - Neo4j's Container App image is pinned to an exact tag.
+      - prod / staging: every alert rule's description names an existing runbook, the
+        site ships its request logs, the reindex schedule is on for the site and off for the
+        staging slot. dev: no alert rule and the schedule off.
 
     Snapshot files are written next to each .bicepparam and deleted afterwards.
 
@@ -95,6 +98,10 @@ function Get-ContainerAppImages($resource) {
     return , @($resource.properties.template.containers | ForEach-Object { $_.image })
 }
 
+function Get-AppSetting($resource, [string] $name) {
+    return ($resource.properties.siteConfig.appSettings | Where-Object { $_.name -eq $name } | Select-Object -First 1).value
+}
+
 # prod/staging.bicepparam read the API's Entra client id from the pipeline with no default;
 # a placeholder GUID stands in for the repository variable here.
 if (-not $env:SMARTDOCS_API_CLIENT_ID) {
@@ -108,6 +115,21 @@ foreach ($envName in 'prod', 'staging') {
     Assert-That "$envName deploys no Container Instances group" ((Get-OfType $snap 'Microsoft.ContainerInstance/containerGroups').Count -eq 0)
     $neo4j = @(Get-OfType $snap 'Microsoft.App/containerApps' | Where-Object { $_.name -like 'ca-neo4j-*' })
     Assert-That "$envName pins Neo4j to $expectedNeo4jImage" ($neo4j.Count -eq 1 -and (Get-ContainerAppImages $neo4j[0]) -contains $expectedNeo4jImage)
+
+    $queryRules = Get-OfType $snap 'Microsoft.Insights/scheduledQueryRules'
+    $metricRules = Get-OfType $snap 'Microsoft.Insights/metricAlerts'
+    $rules = @($queryRules) + @($metricRules)
+    Assert-That "$envName deploys the six alert rules" ($rules.Count -eq 6) "found $($rules.Count)"
+    foreach ($rule in $rules) {
+        $runbook = [regex]::Match($rule.properties.description, 'docs/runbooks/[a-z0-9-]+\.md').Value
+        $exists = $runbook -and (Test-Path (Join-Path (Split-Path -Parent $deployDir) $runbook))
+        Assert-That "$envName $($rule.name) names an existing runbook" $exists "description: $($rule.properties.description)"
+    }
+    Assert-That "$envName ships the site and slot request logs" ((Get-OfType $snap 'Microsoft.Insights/diagnosticSettings').Count -eq 2)
+    $site = @(Get-OfType $snap 'Microsoft.Web/sites')
+    $slot = @(Get-OfType $snap 'Microsoft.Web/sites/slots')
+    Assert-That "$envName site runs the reindex schedule" ((Get-AppSetting $site[0] 'WEBJOBS_DISABLE_SCHEDULE') -eq '0')
+    Assert-That "$envName staging slot never runs the reindex schedule" ((Get-AppSetting $slot[0] 'WEBJOBS_DISABLE_SCHEDULE') -eq '1')
 }
 
 $dev = Invoke-Snapshot (Join-Path $deployDir 'parameters/dev.bicepparam')
@@ -119,6 +141,8 @@ if ($groups.Count -ge 1) {
     Assert-That "dev Qdrant image is $expectedQdrantImage" ($images -contains $expectedQdrantImage) "found $($images -join ', ')"
 }
 Assert-That 'dev deploys no Azure AI Search' ((Get-OfType $dev 'Microsoft.Search/searchServices').Count -eq 0)
+Assert-That 'dev deploys no alert rule' (((Get-OfType $dev 'Microsoft.Insights/scheduledQueryRules').Count + (Get-OfType $dev 'Microsoft.Insights/metricAlerts').Count) -eq 0)
+Assert-That 'dev keeps the reindex schedule off' ((Get-AppSetting @(Get-OfType $dev 'Microsoft.Web/sites')[0] 'WEBJOBS_DISABLE_SCHEDULE') -eq '1')
 
 $noAck = Invoke-Snapshot (Join-Path $PSScriptRoot 'prod-qdrant-no-ack.bicepparam')
 Assert-That 'prod + qdrant without the dev-only acknowledgement fails' ($noAck.ExitCode -ne 0)
