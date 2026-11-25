@@ -97,15 +97,15 @@ Severity, frequency and window are fixed in `alerts.bicep`; edit the module to c
 
 ## Signals with no rule
 
-These runbooks name a trigger that the deployed shape does not emit, so no rule reads it. Adding a
+These runbooks name a trigger that does not reach Azure Monitor in the deployed shape, so no rule reads it. The API emits the SmartDocs meters, but the API exports them only over OTLP (`AddSmartDocsTelemetryWithExport`, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set) and no Azure Monitor exporter is pinned, so they reach Azure Monitor only through an OTLP collector the operator adds. Adding a
 rule on a signal that never arrives would look like coverage and page nobody.
 
 | Runbook trigger | Why there is no rule | What a rule would need |
 |---|---|---|
-| [faithfulness-degraded.md](../runbooks/faithfulness-degraded.md): rolling 7-day faithfulness < 0.82 | `ProductionFaithfulnessSampler` (`src/SmartDocs.Operations/Compliance/`) keeps its samples in memory and raises through `IFaithfulnessAlertSink`; no host runs it and no metric named `rag.faithfulness.sample` is emitted. | A hosted sampler that exports each score as a metric (or a `customEvents` row) to Application Insights, then a scheduled query rule on its 7-day mean. |
-| [audit-log-lag.md](../runbooks/audit-log-lag.md): audit-log lag > 5 min | No audit-writer lag metric (`audit.writer.lag.seconds`) is emitted, and no audit Service Bus queue is deployed. The Cosmos throttling rule above is the early warning. | A lag gauge exported by the audit writer. |
-| Cost or budget burn | `smartdocs.cost.usd` and `smartdocs.cost.unpriced_tokens` (meter `SmartDocs.Cost`) exist, but `SmartDocs.Api` does not register OpenTelemetry (`AddSmartDocsTelemetry`) or any Azure Monitor exporter, so they never reach Azure Monitor. No runbook covers cost. | The exporter in the API, then a rule on the counter; or an Azure Cost Management budget on the resource group. |
-| Cache hit-rate collapse | `smartdocs.cache.lookups` (meter `SmartDocs.Cache`, tags `cache.layer`, `cache.outcome`) has the same gap. No runbook covers it. | The exporter, then a ratio rule on `cache.outcome = hit`. |
+| [faithfulness-degraded.md](../runbooks/faithfulness-degraded.md): rolling 7-day faithfulness < 0.82 | The API hosts the sampler behind `SmartDocs:Faithfulness:Sampling:Enabled` (off by default, `src/SmartDocs.Operations/Compliance/FaithfulnessSampling.cs`) and records `rag.faithfulness.sample` (meter `SmartDocs.Quality`), but the metric leaves the process only over OTLP. | Sampling enabled with a qualified judge, an OTLP collector (or a pinned Azure Monitor exporter), then a scheduled query rule on the 7-day mean. |
+| [audit-log-lag.md](../runbooks/audit-log-lag.md): audit-log lag > 5 min | `AuditLogger` records `audit.writer.lag.seconds` (meter `SmartDocs.Audit`) after each write, but it leaves the process only over OTLP, and no audit Service Bus queue is deployed. The Cosmos throttling rule above is the early warning. | An OTLP collector (or a pinned Azure Monitor exporter), then a rule on the lag. |
+| Cost or budget burn | `smartdocs.cost.usd` and `smartdocs.cost.unpriced_tokens` (meter `SmartDocs.Cost`) exist, and the API registers them, but they leave the process only over OTLP. No runbook covers cost. | An OTLP collector or exporter, then a rule on the counter; or an Azure Cost Management budget on the resource group. |
+| Cache hit-rate collapse | `smartdocs.cache.lookups` (meter `SmartDocs.Cache`, tags `cache.layer`, `cache.outcome`) has the same gap. No runbook covers it. | An OTLP collector or exporter, then a ratio rule on `cache.outcome = hit`. |
 | Ingestion backlog | `ingestWorker.bicep` scales on a Service Bus queue, but no Service Bus namespace is deployed by `main.bicep`. | The namespace in Bicep, then a metric rule on `ActiveMessages`. |
 | [qdrant-restore.md](../runbooks/qdrant-restore.md) | The `qdrant` backend is dev-only; `dev.bicepparam` turns alerts off. | Not planned. |
 | [graph-tenant-ids.md](../runbooks/graph-tenant-ids.md) | Its trigger is a migration condition, not a runtime signal. | Not applicable. |

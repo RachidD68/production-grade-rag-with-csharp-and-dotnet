@@ -121,8 +121,8 @@ var dataLocation = dataResidency == 'none' ? location : dataPlaneLocation
 
 ## NuGet packaging
 
-`publish-nuget.yml` packs every `IsPackable` project on a published GitHub
-release: `SmartDocs.Core` (the ports, document model, authorization contracts and
+`publish-nuget.yml` packs every `IsPackable` project when an operator dispatches
+it (`workflow_dispatch` only, from the release tag): `SmartDocs.Core` (the ports, document model, authorization contracts and
 offline clients), `SmartDocs.Ingestion`, the three `IVectorStore` adapters
 (`SmartDocs.Retrieval.Qdrant`, `.Postgres`, `.AzureSearch`), two `IReranker`
 adapters (`SmartDocs.Reranking.Cohere`, and `SmartDocs.Reranking.Onnx`, isolated
@@ -133,8 +133,9 @@ leaves depend on (`SmartDocs.Generation`, `SmartDocs.Reranking`,
 ports and the Cohere reranker takes `SmartDocs.Core` and
 `SmartDocs.Reranking.Cohere`.
 
-The packages are not on nuget.org: the workflow publishes only when a release is
-created with `NUGET_API_KEY` configured, and that has not happened. One step is a
+The packages are not on nuget.org: the workflow pushes only when it is dispatched
+with `NUGET_API_KEY` configured (without it the scan, pack and SBOM run and the
+push is skipped with a notice), and that has not happened. One step is a
 hard gate and two are not:
 
 ```yaml

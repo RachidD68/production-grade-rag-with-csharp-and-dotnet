@@ -8,9 +8,9 @@
 //   - the Cosmos DB platform metric TotalRequests split by StatusCode (429 = throttled);
 //   - the customEvents record `smartdocs.reindex.run` that deploy/webjobs/smartdocs-reindex/run.sh
 //     sends to Application Insights after each scheduled reindex run.
-// The API does not export its OpenTelemetry meters (smartdocs.cost.usd, smartdocs.cache.lookups)
-// to Azure Monitor, and no online faithfulness score or audit-writer lag is emitted, so no rule
-// here reads them (docs/operations/alerts.md, "Signals with no rule").
+// The API emits its OpenTelemetry meters (cost, cache, audit-writer lag, faithfulness samples) but
+// exports them only over OTLP when OTEL_EXPORTER_OTLP_ENDPOINT is set; no Azure Monitor exporter is
+// pinned, so no rule here reads them (docs/operations/alerts.md, "Signals with no rule").
 //
 // Receivers are parameters and empty by default: with no receiver, no action group is created
 // and the rules still fire (visible in Azure Monitor > Alerts) without notifying anyone.
@@ -281,14 +281,14 @@ resource canaryErrors 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview
   }
 }
 
-// 4. audit-log-lag.md — Cosmos DB throttling. The writer's lag itself is not emitted; a
+// 4. audit-log-lag.md — Cosmos DB throttling. The writer's lag reaches Azure Monitor only through OTLP; a
 // throttled audit container is the cause that runbook checks first, so this is its early warning.
 resource cosmosThrottling 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   name: '${prefix}-cosmos-throttling'
   location: 'global'
   tags: tags
   properties: {
-    description: 'Runbook: docs/runbooks/audit-log-lag.md. Cosmos DB requests answered 429 (throttled) above ${cosmosThrottledRequestsThreshold} in 5 minutes. Early warning for audit-log lag: the lag itself is not emitted as a metric.'
+    description: 'Runbook: docs/runbooks/audit-log-lag.md. Cosmos DB requests answered 429 (throttled) above ${cosmosThrottledRequestsThreshold} in 5 minutes. Early warning for audit-log lag: the lag metric reaches Azure Monitor only through an OTLP collector.'
     severity: 2
     enabled: true
     scopes: [

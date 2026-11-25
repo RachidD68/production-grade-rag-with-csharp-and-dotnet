@@ -89,10 +89,15 @@ receive fewer than `topK` results.
 - for `qdrant`, also registers `QdrantHybridVectors`, so the API's
   `QdrantGenerationIndexProvisioner` creates hybrid collections (named dense and sparse vectors).
 
-### Known gap: the reindex tool builds single-vector Qdrant generations
+### Reindex-built Qdrant generations (updated 2026-11-25)
 
-`ReindexBackend.Select` (`src/SmartDocs.Operations/Generations/ReindexBackend.cs`) constructs
-`QdrantGenerationIndexProvisioner(qdrant)` without `QdrantHybridVectors`, and
-`IndexGenerationSpec` does not record the layout. A generation built by the reindex job is
-therefore single-vector, and `QdrantHybridRetriever` cannot read it. See
-`docs/production-readiness.md` for the full limitations table.
+`ReindexBackend.Select` (`src/SmartDocs.Operations/Generations/ReindexBackend.cs`) discovers new
+Qdrant generations in the hybrid layout by default: the spec's `IndexFormatVersion` is
+`qdrant/hybrid/v1`, and `QdrantGenerationIndexProvisioner` creates and opens such a generation
+with the named `dense` vector and the IDF-weighted `sparse` vector that `QdrantHybridRetriever`
+queries. `--qdrant-layout dense` keeps one unnamed vector. A generation recorded with a non-hybrid
+format (built with `--qdrant-layout dense`, or before the hybrid default) still opens as dense,
+and the hybrid retriever cannot read it; keep in-process fusion over those. The hybrid generation
+path passed the live Qdrant 1.19.1 run of 2026-11-25
+(`docs/qualification/live-matrix-2026-11-25.md`). See `docs/production-readiness.md` for the
+full limitations table.

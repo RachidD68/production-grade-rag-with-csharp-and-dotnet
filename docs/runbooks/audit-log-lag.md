@@ -1,6 +1,6 @@
 # Runbook: audit-log lag
 
-**Alert:** `alert-smartdocs-<env>-cosmos-throttling` (Sev 2, page): Cosmos DB `TotalRequests` with `StatusCode = 429` > 50 in 5 minutes, the early warning for this runbook. The lag itself (> 5 minutes behind live traffic) has no rule: no audit-writer lag metric is emitted. Thresholds and tuning in [alerts.md](../operations/alerts.md).
+**Alert:** `alert-smartdocs-<env>-cosmos-throttling` (Sev 2, page): Cosmos DB `TotalRequests` with `StatusCode = 429` > 50 in 5 minutes, the early warning for this runbook. The lag itself (> 5 minutes behind live traffic) has no rule: `audit.writer.lag.seconds` is emitted but leaves the API only over OTLP, so it does not reach Azure Monitor without a collector. Thresholds and tuning in [alerts.md](../operations/alerts.md).
 
 This pages because it is compliance-affecting. The audit trail is a regulatory obligation, not telemetry: every query that is answered but not yet recorded is an unproven event. Lag means the writer is falling behind the system, and the gap is growing until you act.
 

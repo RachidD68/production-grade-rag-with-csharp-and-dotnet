@@ -1,6 +1,6 @@
 # Runbook: faithfulness degraded
 
-**Alert:** none deployed. The trigger is rolling 7-day faithfulness < 0.82 → notify the quality team (does not page), but no host runs `ProductionFaithfulnessSampler` and no faithfulness metric reaches Azure Monitor, so `alerts.bicep` has no rule for it. What a rule would need: [alerts.md](../operations/alerts.md#signals-with-no-rule).
+**Alert:** none deployed. The trigger is rolling 7-day faithfulness < 0.82 → notify the quality team (does not page), but the sampler runs only when `SmartDocs:Faithfulness:Sampling:Enabled` is true and its `rag.faithfulness.sample` metric leaves the API only over OTLP, so no faithfulness metric reaches Azure Monitor and `alerts.bicep` has no rule for it. What a rule would need: [alerts.md](../operations/alerts.md#signals-with-no-rule).
 
 This does not page, but it is the alert that protects the product's reason to exist. A silently-worse model or prompt produces answers that look fine and aren't grounded. Treat it with the same seriousness as an outage — the failure is just slower to surface.
 

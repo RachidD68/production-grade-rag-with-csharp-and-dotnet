@@ -42,7 +42,7 @@ matching the keys the store writes; a rename has to break a test, not a tenant b
 | Compiler | Output | On a clause it cannot translate |
 |---|---|---|
 | `QdrantFilterCompiler` (`src/SmartDocs.Retrieval/Filtering/QdrantFilterCompiler.cs`) | JSON (`Compile`) or gRPC (`ToGrpcFilter`, used by the live `QdrantVectorStore`), rendered from one small intermediate representation so the expression tree is walked once. | Throws `NotSupportedException` naming the node. Nothing is searched. |
-| `PostgresFilterCompiler`, internal to `PostgresHybridRetriever` (`src/SmartDocs.Retrieval/Hybrid/PostgresHybridRetriever.cs`) | A `WHERE` fragment with every value bound as a parameter; no tenant id or group name ever becomes SQL text. Inequality compiles to `IS DISTINCT FROM` rather than `<>`, because C# treats `null != "x"` as true while SQL's `<>` yields `NULL` and would drop the row. | Throws, including on an unmapped stamp column and on `Title.StartsWith`. SQL has no post-filter to fall back on, so the query is refused rather than widened. |
+| `PostgresFilterCompiler`, internal, declared in `src/SmartDocs.Retrieval/Hybrid/PostgresHybridRetriever.cs` and used by `PostgresHybridRetriever` and `PostgresVectorStore` | A `WHERE` fragment with every value bound as a parameter; no tenant id or group name ever becomes SQL text. Inequality compiles to `IS DISTINCT FROM` rather than `<>`, because C# treats `null != "x"` as true while SQL's `<>` yields `NULL` and would drop the row. | Throws, including on an unmapped stamp column and on `Title.StartsWith`. SQL has no post-filter to fall back on, so the query is refused rather than widened. |
 | `AzureSearchFilterCompiler` (`src/SmartDocs.Retrieval/Filtering/AzureSearchFilterCompiler.cs`) | OData `$filter`. `TryCompile` returns `null` when the whole filter does not compile; `CompileConjuncts` splits the top-level `AND` chain and compiles it clause by clause. | Only a clause the index cannot filter on (title is searchable but not filterable, a `StartsWith`) is left for in-process checking, and the authorization clauses stay server-side. An `OR` is never split, because dropping one side would lose rows. |
 
 The Azure and PostgreSQL compilers read the same node family as the Qdrant one, including the
@@ -84,12 +84,16 @@ protected cases; each fixture declares one fact per case.
 | Fixture | Runs | Recorded live run |
 |---|---|---|
 | `InMemoryVectorStoreConformanceTests` (`tests/SmartDocs.UnitTests/VectorStores/`) | Every offline build. | Not applicable. |
-| `QdrantVectorStoreConformanceTests` (`tests/SmartDocs.IntegrationTests/Qdrant/`) | `RUN_QDRANT_INTEGRATION=1` and a Qdrant on `localhost:6334`. | The 2026-11-05 Qdrant record (ADR-0018, MAF 1.27.0 cohort) predates this fixture, which arrived in `911743c` (2026-11-19). That commit records 9 passed against a local Qdrant 1.19.1; the 1.28.0 cohort re-run on 2026-11-22 against Qdrant 1.19.1 passed 6/6 ([ch08-vector-store-notes.md](ch08-vector-store-notes.md)). No run against a Qdrant 1.20 server. |
+| `QdrantVectorStoreConformanceTests` (`tests/SmartDocs.IntegrationTests/Qdrant/`) | `RUN_QDRANT_INTEGRATION=1` and a Qdrant on `localhost:6334`. | The 2026-11-05 Qdrant record (ADR-0018, MAF 1.27.0 cohort) predates this fixture, which arrived in `911743c` (2026-11-19). That commit records 9 passed against a local Qdrant 1.19.1; the 1.28.0 cohort re-run on 2026-11-22 against Qdrant 1.19.1 passed 6/6 ([ch08-vector-store-notes.md](ch08-vector-store-notes.md)). Latest: 2026-11-25, Qdrant 1.19.1, all six passed inside the 16/16 `Category=RealQdrant` run ([live-matrix-2026-11-25.md](../qualification/live-matrix-2026-11-25.md)). No run against a Qdrant 1.20 server. |
 | `AzureAiSearchConformanceTests` (`tests/SmartDocs.IntegrationTests/AzureSearch/`) | `RUN_AZURE_SEARCH_INTEGRATION=1` plus `AZURE_SEARCH_ENDPOINT`. | None. Written and compiled, not qualified. |
 
-The pgvector path is a retriever (`PostgresHybridRetriever`), not an `IVectorStore`, so it has no
-fixture here; its SQL is checked offline by `PostgresHybridSqlTests` and live, behind
-`RUN_POSTGRES_INTEGRATION=1`, by `PostgresHybridRetrieverTests`, which has no recorded run.
+The pgvector path has no fixture here. `PostgresHybridRetriever` is a retriever, and
+`PostgresVectorStore` (the `IVectorStore` the pgvector generation provisioner opens, which shares
+`PostgresFilterCompiler`) has no conformance subclass. The hybrid SQL is checked offline by
+`PostgresHybridSqlTests` and live, behind `RUN_POSTGRES_INTEGRATION=1`, by
+`PostgresHybridRetrieverTests`. On 2026-11-25 those live tests failed with
+`0A000: extension "vector" is not available`: the local PostgreSQL 18.4 has no pgvector, so the
+pgvector path is not qualified ([live-matrix-2026-11-25.md](../qualification/live-matrix-2026-11-25.md)).
 Without its service a gated fact reports a skip, never a pass. See
 [production-readiness.md](../production-readiness.md) (level 4) for the current record.
 

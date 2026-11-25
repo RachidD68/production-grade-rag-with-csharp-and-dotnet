@@ -67,7 +67,12 @@ public sealed partial class LastSentenceIndexingStrategy : IIndexingStrategy
 - `DeleteAsync` deletes `WHERE chunk_id = ANY(@ids) AND tenant_id IS NULL AND document_version IS NULL`;
   `DeleteByStorageKeyAsync` deletes `WHERE point_key = ANY(@keys)`.
 - The fixture derives from `VectorStoreConformance`, uses a uniquely named table per case, drops it in
-  `DisposeStoreAsync`, and is gated with `RequiresEnvFact` on `RUN_POSTGRES_INTEGRATION`.
+  `DisposeStoreAsync`, and is gated with `RequiresEnvFact` on its own connection-string variable
+  (the repository's Postgres tests use `RUN_POSTGRES_INTEGRATION=1` plus `POSTGRES_CONNECTION_STRING`).
+- Since 2026-11-25 the repository ships its own `PostgresVectorStore`
+  (`src/SmartDocs.Retrieval/VectorStores/PostgresVectorStore.cs`). No conformance fixture covers it,
+  and it was not live-qualified on that date (the local PostgreSQL 18.4 had no pgvector), so compare
+  your adapter's choices with it rather than assume either is correct.
 
 ## Capstone: LocalReference settings
 
@@ -84,3 +89,51 @@ The settings that clear the first refused `LocalReference` start (see also `docs
   `{"contoso":{"alice":{"clearance":"Internal","groups":["finance"],"disabled":false}}}`
 - `SmartDocs__Authentication__Audience=smartdocs-local` and a `SmartDocs__Authentication__SigningKey`
   of at least 32 bytes in user-secrets
+
+## Hybrid retrieval: an N-way reciprocal-rank fusion overload
+
+An `RrfMerger` overload that adds every list's contribution from its original ranks, the first
+list included, and keeps the order stable.
+
+```csharp
+// Reader code: an exercise solution, not part of the companion repository
+public IReadOnlyList<RetrievalResult> Merge(
+    IReadOnlyList<IReadOnlyList<RetrievalResult>> lists, int topK)
+{
+    // ... argument guards
+    var fused = new Dictionary<string, (DocumentChunk Chunk, double Score)>(StringComparer.Ordinal);
+    foreach (var list in lists)
+        for (int i = 0; i < list.Count; i++)
+        {
+            var key = list[i].Chunk.ChunkId;
+            var contribution = 1.0 / (K + i + 1);
+            fused[key] = fused.TryGetValue(key, out var existing)
+                ? (existing.Chunk, existing.Score + contribution)
+                : (list[i].Chunk, contribution);
+        }
+    // OrderByDescending is stable: equal scores keep encounter order.
+    return [.. fused.Values.OrderByDescending(x => x.Score).Take(topK)
+        .Select(x => new RetrievalResult(x.Chunk, x.Score))];
+}
+```
+
+## MCP: Origin validation for samples/McpHttpServer
+
+Middleware in `Program.cs`, after `UseAuthorization` and before `MapMcp` (or before authentication,
+if a denied browser should get 403 rather than 401).
+
+```csharp
+// Reader code: an exercise solution, not part of the companion repository
+var allowed = builder.Configuration.GetSection("Mcp:AllowedOrigins").Get<string[]>() ?? [];
+app.Use(async (ctx, next) =>
+{
+    // Non-browser clients send no Origin header and pass through.
+    if (ctx.Request.Headers.Origin is { Count: > 0 } origin
+        && !allowed.Contains(origin.ToString(), StringComparer.OrdinalIgnoreCase))
+    {
+        ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
+    await next();
+});
+```

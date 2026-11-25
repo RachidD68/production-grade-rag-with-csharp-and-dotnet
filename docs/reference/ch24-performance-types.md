@@ -138,3 +138,123 @@ public CostTrackingChatClient(
     }
 }
 ```
+
+## Price table options
+
+The section the chapter's price table binds (excerpt):
+
+```csharp
+// from src/SmartDocs.Performance/Cost/TokenPriceTable.cs
+public sealed class TokenPricingOptions
+{
+    public const string SectionName = "SmartDocs:Pricing";
+
+    public string? Version { get; set; }
+
+    public UnknownPriceBehavior UnknownPriceBehavior { get; set; } = UnknownPriceBehavior.Throw;
+
+    public Dictionary<string, DeploymentPriceOptions> Deployments { get; set; } =
+        new(StringComparer.OrdinalIgnoreCase);
+}
+```
+
+## Cache-hit reauthorization
+
+The full check every response and retrieval hit passes before it is served:
+
+```csharp
+// from src/SmartDocs.Performance/Caching/CacheReauthorization.cs
+public static async ValueTask<bool> PermitsHitAsync(
+    ICacheScope scope,
+    IDisclosureGuard? guard,
+    DisclosureBoundary boundary,
+    string layer,
+    IReadOnlyList<RetrievalResult> sources,
+    CancellationToken cancellationToken)
+{
+    bool permitted;
+    if (guard is null)
+    {
+        permitted = sources.All(s => scope.Permits(s.Chunk.Metadata));
+    }
+    else if (scope.Context is { } context)
+    {
+        var result = await guard.AuthorizeAsync(boundary, context, sources, cancellationToken).ConfigureAwait(false);
+        permitted = result.Denied.Count == 0 && result.Permitted.Count == sources.Count;
+    }
+    else
+    {
+        permitted = false;
+    }
+
+    if (!permitted)
+    {
+        CacheMetrics.RecordReauthDenied(layer);
+    }
+    return permitted;
+}
+```
+
+## The standard resilience handler
+
+Every knob is a named constant of `ResilienceWiring.StandardProfile`, so a test can
+assert the wired pipeline:
+
+```csharp
+// from src/SmartDocs.Performance/ResilienceWiring.cs
+services.AddHttpClient(clientName)
+    .AddStandardResilienceHandler(options =>
+    {
+        options.Retry.MaxRetryAttempts = StandardProfile.MaxRetryAttempts;
+        options.Retry.UseJitter = true;
+        options.Retry.BackoffType = DelayBackoffType.Exponential;
+        options.Retry.ShouldRetryAfterHeader = true; // the default, stated: honor 429/503 Retry-After
+
+        options.AttemptTimeout.Timeout = StandardProfile.AttemptTimeout;
+
+        options.CircuitBreaker.FailureRatio = StandardProfile.CircuitBreakerFailureRatio;
+        options.CircuitBreaker.MinimumThroughput = StandardProfile.CircuitBreakerMinimumThroughput;
+        options.CircuitBreaker.SamplingDuration = StandardProfile.CircuitBreakerSamplingDuration;
+        options.CircuitBreaker.BreakDuration = StandardProfile.CircuitBreakerBreakDuration;
+
+        options.TotalRequestTimeout.Timeout = StandardProfile.TotalRequestTimeout;
+```
+
+## Per-tenant admission
+
+`BudgetEnforcingPipeline.Admit` in full: breaker, then rate ceiling, then spend quota.
+
+```csharp
+// from src/SmartDocs.Operations/Budgeting/BudgetEnforcingPipeline.cs
+private void Admit(string tenant)
+{
+    var now = _timeProvider.GetUtcNow();
+
+    // 1. Spend circuit-breaker: if open and still cooling down, refuse fast.
+    if (_breakerOpenUntil.TryGetValue(tenant, out var openUntil))
+    {
+        if (now < openUntil)
+        {
+            throw new BudgetExceededException(tenant, BudgetDenialReason.CircuitOpen);
+        }
+
+        // Cool-down elapsed — re-arm by clearing the breaker (only if unchanged).
+        _breakerOpenUntil.TryRemove(new KeyValuePair<string, DateTimeOffset>(tenant, openUntil));
+    }
+
+    // 2. Rate ceiling (Ch 23 RateLimiter). A burst is refused before the quota
+    //    check so an abusive tenant cannot even probe the spend total rapidly.
+    if (!_rateLimiter.TryAcquire(tenant, _userAccessor()))
+    {
+        throw new BudgetExceededException(tenant, BudgetDenialReason.RateLimitExceeded);
+    }
+
+    // 3. Hard spend quota over the rolling window. When already at/over quota,
+    //    trip the breaker (open it for the cool-down) and refuse.
+    if (_ledger.RollingSpend(tenant) >= _policy.SpendQuotaUsd)
+    {
+        _breakerOpenUntil[tenant] = now + _policy.BreakerCooldown;
+        throw new BudgetExceededException(tenant, BudgetDenialReason.SpendQuotaExceeded);
+    }
+}
+```

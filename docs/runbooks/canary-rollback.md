@@ -1,6 +1,6 @@
 # Runbook: canary rollback (progressive delivery)
 
-**Alert:** `alert-smartdocs-<env>-canary-errors` (Sev 3, page the deploy operator): 5xx share of `/api/ask*` on the `staging` slot > 2% over 5 minutes, at least 10 requests. Source `AppServiceHTTPLogs` of the slot; thresholds and tuning in [alerts.md](../operations/alerts.md). A failed post-deploy smoke test fails the `deploy-prod.yml` run itself. Faithfulness on canary traffic has no rule: no online faithfulness score is emitted.
+**Alert:** `alert-smartdocs-<env>-canary-errors` (Sev 3, page the deploy operator): 5xx share of `/api/ask*` on the `staging` slot > 2% over 5 minutes, at least 10 requests. Source `AppServiceHTTPLogs` of the slot; thresholds and tuning in [alerts.md](../operations/alerts.md). A failed post-deploy smoke test fails the `deploy-prod.yml` run itself. Faithfulness on canary traffic has no rule: the online faithfulness score (sampling off by default) does not reach Azure Monitor without an OTLP collector.
 
 A canary is live and the green signal turned red. The whole point of progressive delivery is that this is cheap to undo: the previous version is still warm and still serving most of the traffic. Shift traffic back first, diagnose second. Seconds of exposure, not minutes.
 
