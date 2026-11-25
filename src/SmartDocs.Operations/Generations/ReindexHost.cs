@@ -21,7 +21,11 @@ public sealed record ReindexHostOptions
     public const string Usage = """
         host options (any command):
           --state <dir>        state folder (default ./.smartdocs-reindex)
-          --qdrant <host:port> Qdrant gRPC endpoint, or --azure-search <https endpoint> (Azure AI Search)
+          --qdrant <host:port> Qdrant gRPC endpoint, or --azure-search <https endpoint> (Azure AI Search),
+                               or --postgres <connection string | env:VARIABLE> (pgvector tables)
+          --qdrant-layout hybrid|dense   Qdrant generations: named dense + sparse vectors (default) or one vector
+          --invalidation-postgres <connection | env:VARIABLE>  broadcast document and generation changes on the
+                               PostgreSQL LISTEN/NOTIFY cache-invalidation channel the API instances listen on
           --alias <name>       logical index and alias name (default smartdocs); --tenant <id> (default default)
           --pointer file|alias the pointer publish moves (default: the backend's alias; file without a backend)
           --embedder offline|ollama|openai|azure-openai   (default offline: bag-of-words-256/256)
@@ -36,6 +40,32 @@ public sealed record ReindexHostOptions
 
     /// <summary>The Azure AI Search endpoint, when the generations live in Azure AI Search.</summary>
     public string? AzureSearch { get; init; }
+
+    /// <summary>
+    /// The PostgreSQL connection string, or <c>env:VARIABLE</c> to read it from the environment
+    /// (keeps a password out of the process list), when the generations are pgvector tables.
+    /// </summary>
+    public string? Postgres { get; init; }
+
+    /// <summary>
+    /// The PostgreSQL connection (or <c>env:VARIABLE</c>) of the cache-invalidation bus; when set,
+    /// every document publish of a build and every generation publish or rollback is broadcast
+    /// on <c>smartdocs_cache_invalidation</c>, the channel the API's <c>postgres</c> bus listens on.
+    /// </summary>
+    public string? InvalidationPostgres { get; init; }
+
+    /// <summary>The <c>--qdrant-layout</c> value of the hybrid layout (the default).</summary>
+    public const string HybridLayout = "hybrid";
+
+    /// <summary>The <c>--qdrant-layout</c> value of one unnamed dense vector.</summary>
+    public const string DenseLayout = "dense";
+
+    /// <summary>
+    /// The layout of new Qdrant generations: <see cref="HybridLayout"/> (named dense and sparse
+    /// vectors, what the Qdrant hybrid retriever queries) or <see cref="DenseLayout"/>;
+    /// <see langword="null"/> for the hybrid default.
+    /// </summary>
+    public string? QdrantLayout { get; init; }
 
     /// <summary>
     /// The pointer <c>publish</c> moves: <see cref="FilePointer"/> or <see cref="AliasPointer"/>;
@@ -101,6 +131,9 @@ public sealed record ReindexHostOptions
                 case "--state": host = host with { State = value }; break;
                 case "--qdrant": host = host with { Qdrant = value }; break;
                 case "--azure-search": host = host with { AzureSearch = value }; break;
+                case "--postgres": host = host with { Postgres = value }; break;
+                case "--qdrant-layout": host = host with { QdrantLayout = value }; break;
+                case "--invalidation-postgres": host = host with { InvalidationPostgres = value }; break;
                 case "--pointer": host = host with { PointerKind = value }; break;
                 case "--alias": host = host with { Alias = value }; break;
                 case "--tenant": host = host with { Tenant = value }; break;
@@ -122,7 +155,7 @@ public sealed record ReindexHostOptions
     }
 
     private static bool IsHostOption(string name) => name is
-        "--state" or "--qdrant" or "--azure-search" or "--pointer" or "--alias" or "--tenant" or "--embedder" or "--endpoint";
+        "--state" or "--qdrant" or "--azure-search" or "--postgres" or "--qdrant-layout" or "--invalidation-postgres" or "--pointer" or "--alias" or "--tenant" or "--embedder" or "--endpoint";
 
     private static bool IsEmbedderModelOption(string name) => name is "--model" or "--dimensions";
 
@@ -143,6 +176,22 @@ public sealed record ReindexHostOptions
         {
             return "pass --qdrant or --azure-search, not both.";
         }
+        if (Postgres is not null && (Qdrant is not null || AzureSearch is not null))
+        {
+            return "pass one backend: --qdrant, --azure-search or --postgres.";
+        }
+        if (Postgres is { } postgres && (string.IsNullOrWhiteSpace(postgres) || postgres == "env:"))
+        {
+            return "--postgres needs a connection string or env:VARIABLE.";
+        }
+        if (QdrantLayout is not null && Qdrant is null)
+        {
+            return "--qdrant-layout needs --qdrant.";
+        }
+        if (QdrantLayout is not null and not (HybridLayout or DenseLayout))
+        {
+            return $"--qdrant-layout must be hybrid or dense, not '{QdrantLayout}'.";
+        }
         if (Qdrant is { } qdrant && (qdrant.Split(':', 2) is var parts && (parts[0].Length == 0
             || (parts.Length == 2 && !(int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var port) && port is > 0 and < 65536)))))
         {
@@ -157,9 +206,9 @@ public sealed record ReindexHostOptions
         {
             return $"--pointer must be file or alias, not '{PointerKind}'.";
         }
-        if (PointerKind == AliasPointer && Qdrant is null && AzureSearch is null)
+        if (PointerKind == AliasPointer && Qdrant is null && AzureSearch is null && Postgres is null)
         {
-            return "--pointer alias needs --qdrant or --azure-search.";
+            return "--pointer alias needs --qdrant or --azure-search (or --postgres, whose pointer is a row).";
         }
         if (!ReindexEmbedders.Kinds.Contains(Embedder, StringComparer.Ordinal))
         {

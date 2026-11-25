@@ -90,3 +90,46 @@ Both are in the limitations table of [production-readiness.md](../production-rea
   does not record the layout. A hybrid retriever pinned to such a generation fails loudly on the
   missing named vectors. Build hybrid generations from a composition that registers
   `QdrantHybridVectors` (`AddSmartDocsQdrantGenerations`), or extend the job and the spec.
+
+## SQL Server and Azure SQL vector status (checked 2026-11-25)
+
+- `VECTOR` and `VECTOR_DISTANCE` are generally available in SQL Server 2025.
+- `CREATE VECTOR INDEX` (DiskANN) and `VECTOR_SEARCH` are generally available in Azure SQL
+  Database, Azure SQL Managed Instance (always-up-to-date update policy) and SQL database in
+  Microsoft Fabric since 2026-09-29 (Azure SQL blog, "DiskANN Vector Index and Vector Search Are
+  Now Generally Available in Azure SQL"). In SQL Server 2025 they remain preview features behind
+  the `PREVIEW_FEATURES` database-scoped configuration.
+
+## The offline `AzureAiSearchAgent` run
+
+Moved from the book chapter on 2026-11-25. With `EchoChatClient` and `CannedAzureSearchRetriever`
+the sample prints a fixed answer:
+
+```
+> dotnet run --project samples/AzureAiSearchAgent -c Release
+Question: How does Contoso's RAG pipeline use Azure AI Search?
+
+Answer:
+Contoso runs Azure AI Search behind a ChatClientAgent. Hybrid queries fan out across vector and keyword indexes; the agent calls azure_search and then composes a citation-grounded reply. [Source 1]
+```
+
+The echo client never calls the tool, so this proves the agent wiring only.
+
+## Composition-root wiring test
+
+```csharp
+// from tests/SmartDocs.UnitTests/Routing/AuthorizedRetrievalWiringTests.cs
+[Theory]
+[InlineData("qdrant", typeof(QdrantHybridRetriever))]
+[InlineData("postgres", typeof(PostgresHybridRetriever))]
+[InlineData("azure", typeof(AzureAiSearchHybridRetriever))]
+public async Task Every_native_hybrid_retriever_is_wrapped_and_receives_the_context(string backend, Type expected)
+{
+    // ...
+    var retriever = Assert.IsType<AuthorizingRetriever>(sp.GetRequiredService<IRetriever>());
+    Assert.IsType(expected, retriever.Inner);
+    Assert.Same(world.Accessor, ContextAccessorOf(retriever.Inner));
+    // No context: refused at the exit check before any network call.
+    await Assert.ThrowsAsync<RetrievalContextRequiredException>(() => retriever.RetrieveAsync("parental leave", 3));
+}
+```

@@ -22,54 +22,74 @@ internal static class DatasetGenerator
         ("release-notes-tickets",  "Release Notes & Tickets",     30,  SiloContent.ReleaseNoteOrTicket),
     };
 
+    // Silo counts for --large (5,000 total): the --small mix scaled by 50/3 and rounded,
+    // with technical docs taking the remainder so the total is exactly 5,000. Same phrase
+    // banks and generators as --small; file names carry four digits.
+    private static readonly int[] LargeCounts = [667, 2000, 500, 833, 500, 500];
+
+    /// <summary>The number of documents of <paramref name="size"/>, per silo folder.</summary>
+    public static IReadOnlyList<(string Folder, int Count)> Counts(DatasetSize size) =>
+        [.. Silos.Select((s, i) => (s.Folder, size == DatasetSize.Large ? LargeCounts[i] : s.Count))];
+
+    /// <summary>
+    /// Every document of the corpus, in silo then index order, as (relative path, UTF-8
+    /// bytes). Pure: the same seed and size always yield the same bytes.
+    /// </summary>
+    public static IEnumerable<(string RelativePath, byte[] Bytes)> Enumerate(int seed, DatasetSize size)
+    {
+        var counts = Counts(size);
+        var digits = size == DatasetSize.Large ? "D4" : "D3";
+        for (var s = 0; s < Silos.Length; s++)
+        {
+            var silo = Silos[s];
+            // Seed is masterSeed XOR siloFolder.GetHashCode (stable across runs because
+            // we use a deterministic hash, not String.GetHashCode which varies by process).
+            var rng = new Random(unchecked(seed ^ DeterministicHash(silo.Folder)));
+            for (int i = 1; i <= counts[s].Count; i++)
+            {
+                var doc = silo.Generate(rng, i);
+                var fileName = $"{silo.Folder}-{i.ToString(digits, CultureInfo.InvariantCulture)}.md";
+                yield return ($"{silo.Folder}/{fileName}", Encoding.UTF8.GetBytes(doc.Render()));
+            }
+        }
+    }
+
     public static int Run(int seed, DirectoryInfo output, DatasetSize size)
     {
-        if (size != DatasetSize.Small)
-        {
-            throw new NotImplementedException("Only --small is implemented in Phase 0.");
-        }
-
+        var flag = size == DatasetSize.Large ? "--large" : "--small";
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-        Console.WriteLine($"generate-dataset --small (seed={seed}) -> {output.FullName}");
+        Console.WriteLine($"generate-dataset {flag} (seed={seed}) -> {output.FullName}");
 
         // Determinism: derive a sub-seed per silo from the master seed so file order
         // within a silo doesn't shift if we ever change another silo's count.
         int totalProduced = 0;
+        long totalBytes = 0;
         var manifestEntries = new List<(string RelativePath, string Sha256)>();
+        var perSilo = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        foreach (var (rel, bytes) in Enumerate(seed, size))
+        {
+            var filePath = Path.Combine(output.FullName, rel.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
+            File.WriteAllBytes(filePath, bytes);
+
+            manifestEntries.Add((rel, Convert.ToHexStringLower(SHA256.HashData(bytes))));
+            var folder = rel[..rel.IndexOf('/', StringComparison.Ordinal)];
+            perSilo[folder] = perSilo.GetValueOrDefault(folder) + 1;
+            totalProduced++;
+            totalBytes += bytes.Length;
+        }
 
         foreach (var silo in Silos)
         {
-            var siloDir = new DirectoryInfo(Path.Combine(output.FullName, silo.Folder));
-            siloDir.Create();
-
-            // Seed is masterSeed XOR siloFolder.GetHashCode (stable across runs because
-            // we use a deterministic hash, not String.GetHashCode which varies by process).
-            var siloSeed = unchecked(seed ^ DeterministicHash(silo.Folder));
-            var rng = new Random(siloSeed);
-
-            for (int i = 1; i <= silo.Count; i++)
-            {
-                var doc = silo.Generate(rng, i);
-                var fileName = $"{silo.Folder}-{i:D3}.md";
-                var filePath = Path.Combine(siloDir.FullName, fileName);
-
-                var bytes = Encoding.UTF8.GetBytes(doc.Render());
-                File.WriteAllBytes(filePath, bytes);
-
-                var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
-                var rel = Path.Combine(silo.Folder, fileName).Replace('\\', '/');
-                manifestEntries.Add((rel, hash));
-                totalProduced++;
-            }
-
-            Console.WriteLine($"  [{silo.DisplayName,-26}] {silo.Count,3} files");
+            Console.WriteLine($"  [{silo.DisplayName,-26}] {perSilo.GetValueOrDefault(silo.Folder),4} files");
         }
 
         // Manifest. Sort to guarantee stable ordering regardless of FS enumeration.
         manifestEntries.Sort((a, b) => string.CompareOrdinal(a.RelativePath, b.RelativePath));
         var manifestPath = Path.Combine(output.FullName, "manifest.sha256");
         var manifestBuilder = new StringBuilder();
-        manifestBuilder.AppendLine(CultureInfo.InvariantCulture, $"# Generated by generate-dataset --small --seed {seed}");
+        manifestBuilder.AppendLine(CultureInfo.InvariantCulture, $"# Generated by generate-dataset {flag} --seed {seed}");
         manifestBuilder.AppendLine(CultureInfo.InvariantCulture, $"# {totalProduced} files across {Silos.Length} silos");
         foreach (var (rel, hash) in manifestEntries)
         {
@@ -79,7 +99,7 @@ internal static class DatasetGenerator
 
         stopwatch.Stop();
         Console.WriteLine();
-        Console.WriteLine($"✓ {totalProduced} files in {stopwatch.Elapsed.TotalSeconds:F2}s");
+        Console.WriteLine($"✓ {totalProduced} files ({totalBytes:N0} bytes) in {stopwatch.Elapsed.TotalSeconds:F2}s");
         Console.WriteLine($"  manifest: {manifestPath}");
         return 0;
     }

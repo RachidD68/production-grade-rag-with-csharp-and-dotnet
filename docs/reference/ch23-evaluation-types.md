@@ -155,3 +155,26 @@ Every `EvalCaseRecord` carries the case's latency. Record, per case:
 Shadow traffic mirrors real queries to a candidate pipeline without showing its
 answers; A/B testing splits live traffic; interleaving merges two retrievers'
 results and attributes clicks, needing far less traffic than A/B.
+
+## RAGAS and DeepEval from .NET (moved from the chapter, 2026-11-25)
+
+RAGAS (Retrieval-Augmented Generation Assessment) is the most-cited open
+evaluation framework and the reference implementation of the RAG metrics the
+chapter computes natively. It is Python only; there is no first-party .NET port.
+RAGAS's `context_precision` and `context_recall` map onto Precision@K and
+Recall@K. Shell out to the real library (for example through `ProcessStartInfo`)
+only when you must match a published RAGAS benchmark, and pin its version and
+judge configuration beside the numbers.
+
+DeepEval (Confident AI), also Python-first, leans toward pytest-style
+assertions. The Microsoft Agent Framework's `EvalChecks` and
+`FunctionEvaluator.Create(...)` give the same shape in .NET. A workable split:
+Microsoft.Extensions.AI.Evaluation for scored metrics, the framework's native
+checks for regression assertions, Python RAGAS only when paper parity is the goal.
+
+## Agent-level evaluators
+
+Once retrieval is a tool the model chooses to call, an answer can be grounded in
+the wrong search. The Quality package's `[Experimental]`
+`IntentResolutionEvaluator`, `TaskAdherenceEvaluator` and
+`ToolCallAccuracyEvaluator` score the agent's choices given its tool definitions.

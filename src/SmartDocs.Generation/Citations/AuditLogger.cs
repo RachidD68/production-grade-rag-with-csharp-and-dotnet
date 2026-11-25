@@ -89,16 +89,27 @@ public sealed record AuditEntry(
 /// (file, Azure Monitor, Cosmos DB, etc.) so the same logger can run in dev
 /// and in regulated production. To log every answer automatically, wrap the
 /// pipeline with <see cref="CitationGroundingPipeline"/>.
+/// Every write records its lag (row timestamp to end of write) on
+/// <see cref="Observability.AuditMetrics.WriterLag"/> (<c>audit.writer.lag.seconds</c>).
 /// </summary>
 public sealed class AuditLogger
 {
     private readonly Func<AuditEntry, Task> _sink;
+    private readonly TimeProvider _time;
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
 
     public AuditLogger(Func<AuditEntry, Task> sink)
+        : this(sink, timeProvider: null)
+    {
+    }
+
+    /// <param name="sink">Where each row is written.</param>
+    /// <param name="timeProvider">The clock of the row timestamps and the lag measurement; <see cref="TimeProvider.System"/> when <see langword="null"/>.</param>
+    public AuditLogger(Func<AuditEntry, Task> sink, TimeProvider? timeProvider)
     {
         ArgumentNullException.ThrowIfNull(sink);
         _sink = sink;
+        _time = timeProvider ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -120,7 +131,7 @@ public sealed class AuditLogger
         ArgumentNullException.ThrowIfNull(citations);
 
         var entry = new AuditEntry(
-            TimestampUtc: DateTimeOffset.UtcNow,
+            TimestampUtc: _time.GetUtcNow(),
             Query: query,
             RetrievedChunkIds: [.. retrievedSources.Select(s => s.Chunk.ChunkId)],
             Response: response,
@@ -134,12 +145,17 @@ public sealed class AuditLogger
         return LogAsync(entry, cancellationToken);
     }
 
-    /// <summary>Write a fully built <paramref name="entry"/> to the sink.</summary>
-    public Task LogAsync(AuditEntry entry, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Write a fully built <paramref name="entry"/> to the sink, then record the writer lag:
+    /// the seconds from <see cref="AuditEntry.TimestampUtc"/> to the end of the write.
+    /// </summary>
+    public async Task LogAsync(AuditEntry entry, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(entry);
         cancellationToken.ThrowIfCancellationRequested();
-        return _sink(entry);
+        await _sink(entry).ConfigureAwait(false);
+        var lag = (_time.GetUtcNow() - entry.TimestampUtc).TotalSeconds;
+        Observability.AuditMetrics.WriterLag.Record(Math.Max(0, lag));
     }
 
     /// <summary>Convenience: append-only JSONL file sink.</summary>

@@ -41,8 +41,11 @@ namespace SmartDocs.Retrieval.VectorStores;
 /// the retriever encodes a query), and <see cref="SearchAsync"/> queries the dense one.
 /// </para>
 /// </remarks>
-public sealed class QdrantVectorStore : IVectorStore
+public sealed class QdrantVectorStore : IVectorStore, IVectorStoreScroll
 {
+    /// <summary>Points per <c>Scroll</c> request of <see cref="ScrollAsync"/>.</summary>
+    private const uint ScrollPageSize = 256;
+
     private readonly QdrantClient _client;
     private readonly int _vectorSize;
     private readonly Distance _distance;
@@ -228,6 +231,34 @@ public sealed class QdrantVectorStore : IVectorStore
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return [.. hits.Select(h => new RetrievalResult(BuildChunk(h.Payload), h.Score))];
+    }
+
+    /// <summary>
+    /// Every point the filter matches, through Qdrant's <c>Scroll</c> API and its
+    /// <c>next_page_offset</c> cursor: exhaustive, unlike one similarity search page.
+    /// </summary>
+    public async IAsyncEnumerable<DocumentChunk> ScrollAsync(
+        MetadataFilter? filter = null,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var grpcFilter = filter is null ? null : QdrantFilterCompiler.ToGrpcFilter(filter);
+        PointId? offset = null;
+        do
+        {
+            var page = await _client.ScrollAsync(
+                CollectionName,
+                filter: grpcFilter,
+                limit: ScrollPageSize,
+                offset: offset,
+                payloadSelector: true,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            foreach (var point in page.Result)
+            {
+                yield return BuildChunk(point.Payload);
+            }
+            offset = page.NextPageOffset;
+        }
+        while (offset is not null);
     }
 
     /// <summary>

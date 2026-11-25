@@ -74,3 +74,34 @@ silo first, then the generator. All are experimental.
 | `RoutePersistingRoutingChatClient` | Microsoft.Agents.AI | `MAAI001` | Stores the active route in the `AgentSession`, so a conversation does not hop between models mid-thread. |
 
 The versions are the ones pinned in `Directory.Packages.props`.
+
+## `LlmClassifierRouter.RouteAsync` return paths
+
+Moved from the book chapter on 2026-11-25. Every return path sets `Escalated: true`, failures
+included, because a parse failure still cost a model call.
+
+```csharp
+// from src/SmartDocs.Routing/Routers.cs (LlmClassifierRouter.RouteAsync)
+var parsed = JsonSerializer.Deserialize<SemanticDecision>(json) ?? new SemanticDecision();
+var validSilos = (parsed.Silos ?? Array.Empty<string>())
+    .Where(KnownSilos.Contains).Distinct(StringComparer.Ordinal).ToArray();
+if (validSilos.Length == 0)
+{
+    return new RoutingDecision(Array.Empty<string>(), 0, "no valid silos", Strategy, Escalated: true);
+}
+return new RoutingDecision(validSilos, Math.Clamp(parsed.Confidence, 0.0, 1.0),
+    parsed.Reasoning ?? string.Empty, Strategy, Escalated: true);
+// catch (JsonException): empty silos, confidence 0, "failed to parse LLM response", Escalated: true
+```
+
+## The `InstrumentedRouter` test
+
+`tests/SmartDocs.UnitTests/Routing/RouterTests.cs` wraps a `RuleBasedRouter` in
+`InstrumentedRouter`, enables the `RoutingMetrics.MeterName` instruments on a `MeterListener`, and
+asserts that one `RouteAsync` call records `smartdocs.routing.confidence` and
+`smartdocs.routing.routes`. In a host, subscribe the OpenTelemetry metrics SDK to the same meter.
+The cascade's two paths are pinned by `MultiSourceRouter_short_circuits_when_rule_based_is_confident`
+and `MultiSourceRouter_falls_back_to_llm_classifier_on_low_rule_confidence`.
+
+The model-routing types above were checked on 2026-11-25 against the XML documentation of the
+pinned packages (Microsoft.Extensions.AI 10.11.1, Microsoft.Agents.AI 1.28.0).

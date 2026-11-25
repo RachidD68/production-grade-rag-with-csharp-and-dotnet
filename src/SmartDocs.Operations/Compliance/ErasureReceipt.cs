@@ -160,10 +160,10 @@ public sealed class ErasureReceiptGenerator
     public ErasureReceipt Build(DeletionAuditEntry deletion, IReadOnlyList<string>? outOfScope = null)
     {
         ArgumentNullException.ThrowIfNull(deletion);
-        if (!deletion.Complete || deletion.Stores.Any(s => !s.Verified))
+        if (!deletion.Complete || deletion.Stores.Any(s => !s.Verified) || deletion.Status != ErasureCompletion.Complete)
         {
             throw new InvalidOperationException(
-                $"Erasure request '{deletion.RequestId}' is not complete and verified in every store; resume it before issuing a receipt.");
+                $"Erasure request '{deletion.RequestId}' is not complete and verified in every store ({deletion.Describe()}); resume it before issuing a receipt.");
         }
 
         var deadline = _deadlinePolicy.Compute(deletion.ReceivedAt, deletion.Extension);

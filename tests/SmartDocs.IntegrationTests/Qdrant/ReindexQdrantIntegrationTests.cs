@@ -1,8 +1,12 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using Qdrant.Client;
 using SmartDocs.Core.Generations;
+using SmartDocs.Core.Offline;
+using SmartDocs.Ingestion.Embeddings;
 using SmartDocs.Ingestion.Generations;
 using SmartDocs.Operations.Generations;
 using SmartDocs.Retrieval.Generations;
+using SmartDocs.Retrieval.Hybrid;
 
 namespace SmartDocs.IntegrationTests.Qdrant;
 
@@ -83,7 +87,18 @@ public sealed class ReindexQdrantIntegrationTests
 
                 var published = (await state.Generations.GetAsync(generationId))!;
                 Assert.Equal(IndexGenerationState.Published, published.State);
-                Assert.Equal("qdrant/hnsw/v1", published.Spec.IndexFormatVersion);
+                Assert.Equal(QdrantGenerationIndexProvisioner.HybridIndexFormat, published.Spec.IndexFormatVersion);
+
+                // The collection is the hybrid layout: a named dense vector and the IDF-modified
+                // sparse vector, so the Qdrant hybrid retriever can query the pinned generation.
+                var info = await admin.GetCollectionInfoAsync(physical);
+                Assert.Equal(256ul, info.Config.Params.VectorsConfig.ParamsMap.Map["dense"].Size);
+                Assert.Equal(global::Qdrant.Client.Grpc.Modifier.Idf, info.Config.Params.SparseVectorsConfig.Map["sparse"].Modifier);
+                var embedder = new EmbeddingService(new HashingEmbeddingGenerator(), HashingEmbeddingGenerator.ModelId,
+                    HashingEmbeddingGenerator.Dimensions, NullLogger<EmbeddingService>.Instance);
+                var hybrid = new QdrantHybridRetriever(admin, embedder, physical);
+                var hits = await hybrid.RetrieveAsync("parental leave weeks", topK: 3);
+                Assert.Contains(hits, h => h.Chunk.DocumentId.Contains("parental", StringComparison.Ordinal));
             }
         }
         finally

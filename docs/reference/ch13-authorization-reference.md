@@ -123,3 +123,56 @@ catch (RetrievalContextRequiredException)
 }
 // ...
 ```
+
+## Building the context: `ClaimsRetrievalScopeFactory.ResolveAsync`
+
+Moved from the book chapter on 2026-11-25. The chapter keeps the rule (the token contributes the
+tenant and the subject; the entitlement source contributes the rights); this is the code.
+
+```csharp
+// from src/SmartDocs.Security/Authorization/ClaimsRetrievalScopeFactory.cs
+private async ValueTask<RetrievalContext> ResolveAsync(string tenantId, string subjectId, string requestId, CancellationToken cancellationToken)
+{
+    var current = await _entitlements.GetAsync(tenantId, subjectId, cancellationToken).ConfigureAwait(false);
+    if (current is null || current.Disabled)
+    {
+        throw new RetrievalContextRequiredException(DisclosureBoundary.VectorSearch);
+    }
+    // ...
+    return new RetrievalContext
+    {
+        TenantId = tenantId,
+        SubjectId = subjectId,
+        Security = current.Security,
+        Groups = current.Groups,
+        AclPolicyVersion = current.PolicyVersion,
+        IndexGeneration = active.GenerationId,
+        // ...
+    };
+}
+```
+
+`Entitlements.PolicyVersion` is `"acl:"` plus the first 16 hex characters of
+`KeyDigest.Of([ClearanceLevel, Office ?? "", Silo ?? "", Disabled ? "disabled" : "enabled", .. SortedGroups(Groups)])`.
+
+## Replayed answers: `CitationReauthorizer.ReauthorizeAsync`
+
+Moved from the book chapter on 2026-11-25.
+
+```csharp
+// from src/SmartDocs.Generation/Citations/CitationReauthorizer.cs
+public async ValueTask<RagResponse> ReauthorizeAsync(
+    // ...
+{
+    var replay = await ReauthorizeAsync(context, response.Citations, response.Sources, cancellationToken).ConfigureAwait(false);
+    return replay.AnyDenied
+        ? response with
+        {
+            Answer = WithheldAnswer,
+            AnswerWithheld = true,
+            Sources = replay.Sources,
+            Citations = replay.Citations,
+        }
+        : response with { Sources = replay.Sources, Citations = replay.Citations };
+}
+```

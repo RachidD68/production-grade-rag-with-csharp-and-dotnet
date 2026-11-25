@@ -128,6 +128,7 @@ public sealed class GdprDeletionPipeline
             }
         }
 
+        var processed = results.Select(r => r.Name).ToHashSet(StringComparer.Ordinal);
         var entry = new DeletionAuditEntry(
             RequestId: request.RequestId,
             SubjectId: request.SubjectId,
@@ -135,8 +136,13 @@ public sealed class GdprDeletionPipeline
             ReceivedAt: request.ReceivedAt,
             Extension: request.Extension,
             Stores: results,
-            Complete: complete && results.Count == _stores.Count,
-            CompletedUtc: _time.GetUtcNow());
+            Complete: complete && results.Count == _stores.Count && results.TrueForAll(r => r.Verified),
+            CompletedUtc: _time.GetUtcNow())
+        {
+            // Registered stores the run never reached: a later stage waits for every store
+            // of the stage before it to verify.
+            PendingStores = [.. _stores.Where(s => !processed.Contains(s.Name)).Select(s => s.Name)],
+        };
         _audit(entry);
         return entry;
     }
@@ -227,6 +233,15 @@ public sealed class GdprDeletionPipeline
 /// <see langword="true"/> when every registered store was processed and verified.
 /// </param>
 /// <param name="CompletedUtc">When this run finished.</param>
+/// <remarks>
+/// <see cref="Status"/> is <see cref="ErasureCompletion.Complete"/> only when every
+/// registered store confirmed that none of the subject's records remain; any other run
+/// is <see cref="ErasureCompletion.Partial"/> and names the stores that did not:
+/// <see cref="FailingStores"/> (processed, then not verified: records remain, the store
+/// failed, or its verification was inconclusive) and <see cref="PendingStores"/> (never
+/// reached, because an earlier stage did not verify). A receipt is only issued for a
+/// complete run.
+/// </remarks>
 public sealed record DeletionAuditEntry(
     string RequestId,
     string SubjectId,
@@ -235,4 +250,51 @@ public sealed record DeletionAuditEntry(
     ErasureExtension? Extension,
     IReadOnlyList<ErasureStoreResult> Stores,
     bool Complete,
-    DateTimeOffset CompletedUtc);
+    DateTimeOffset CompletedUtc)
+{
+    /// <summary>Registered stores this run did not process; empty when it reached every store.</summary>
+    public IReadOnlyList<string> PendingStores { get; init; } = [];
+
+    /// <summary>Stores this run processed that did not verify empty, in processing order.</summary>
+    public IReadOnlyList<string> FailingStores => [.. Stores.Where(s => !s.Verified).Select(s => s.Name)];
+
+    /// <summary>Complete only when every registered store verified; otherwise partial.</summary>
+    public ErasureCompletion Status =>
+        Complete && FailingStores.Count == 0 && PendingStores.Count == 0 ? ErasureCompletion.Complete : ErasureCompletion.Partial;
+
+    /// <summary>
+    /// One line for the audit log: <c>complete (n stores verified)</c>, or <c>partial</c> with
+    /// each failing store and why (records remaining, or the error) and the pending stores.
+    /// </summary>
+    public string Describe()
+    {
+        var ic = System.Globalization.CultureInfo.InvariantCulture;
+        if (Status == ErasureCompletion.Complete)
+        {
+            return string.Create(ic, $"complete ({Stores.Count} store(s) verified)");
+        }
+        var failing = Stores.Where(s => !s.Verified).Select(s => s.Error is { } error
+            ? $"{s.Name} ({error})"
+            : string.Create(ic, $"{s.Name} ({s.Remaining} record(s) remain)"));
+        var parts = new List<string> { "partial" };
+        if (FailingStores.Count > 0)
+        {
+            parts.Add("failing: " + string.Join("; ", failing));
+        }
+        if (PendingStores.Count > 0)
+        {
+            parts.Add("pending: " + string.Join(", ", PendingStores));
+        }
+        return string.Join(" | ", parts);
+    }
+}
+
+/// <summary>The outcome of an erasure run, as the audit log records it.</summary>
+public enum ErasureCompletion
+{
+    /// <summary>Every registered store confirmed that none of the subject's records remain.</summary>
+    Complete = 0,
+
+    /// <summary>At least one registered store did not confirm: it failed, was inconclusive, still holds records, or was not reached.</summary>
+    Partial = 1,
+}

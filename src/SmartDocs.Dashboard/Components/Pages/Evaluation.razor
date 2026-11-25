@@ -1,0 +1,146 @@
+@page "/evaluation"
+@using System.Globalization
+@using SmartDocs.Evaluation.Runs
+@inject IConfiguration Configuration
+@inject IWebHostEnvironment Environment
+
+<PageTitle>Evaluation</PageTitle>
+
+<h1>Evaluation</h1>
+
+<p>Read-only view of the eval-runner's run records in <code>@_folder</code>
+(<code>*.jsonl</code> from <code>--record</code>, <code>*.json</code> baselines from
+<code>--write-baseline</code>). The regression gate compares a run with the baseline you pick;
+the release floor holds every run to fixed minimums. A gate pass means "no worse than the
+baseline", not "good enough".</p>
+
+@if (_error is not null)
+{
+    <div class="alert alert-warning" role="alert">@_error</div>
+}
+else
+{
+    <p>Release floor:
+        @if (_floor.IsSet)
+        {
+            <span>pass rate &ge; @Percent(_floor.MinPassRate), correctness &ge; @Number(_floor.MinCorrectness)</span>
+        }
+        else
+        {
+            <span>not configured (<code>Evaluation:MinPassRate</code>, <code>Evaluation:MinCorrectness</code>)</span>
+        }
+    </p>
+
+    <table class="table table-sm">
+        <thead>
+            <tr>
+                <th>File</th><th>Run</th><th>Generator / judge</th><th>Pass</th><th>Fail</th><th>Unscored</th><th>Judge error</th>
+                <th>Pass rate (95% Wilson)</th><th>Correctness</th><th>Faithfulness</th><th>Floor</th><th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var file in _files)
+            {
+                if (file.Run is null)
+                {
+                    <tr class="text-muted"><td>@file.FileName</td><td colspan="11">not a run record: @file.Error</td></tr>
+                    continue;
+                }
+                var s = EvalRunSummary.From(file.Run, _floor);
+                <tr class="@(file.FileName == Run ? "table-active" : null)">
+                    <td>@file.FileName</td>
+                    <td>@s.Identity.RunId<br /><small>@s.Identity.StartedUtc.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)</small></td>
+                    <td><small>@s.Identity.Generator<br />@s.Identity.Judge</small></td>
+                    <td>@s.Pass</td><td>@s.Fail</td><td>@s.Unscored</td><td>@s.JudgeError</td>
+                    <td>@Percent(s.PassRate) @(s.PassRateInterval is { } ci ? $"[{Percent(ci.Lower)}, {Percent(ci.Upper)}]" : "")</td>
+                    <td>@Number(s.MeanCorrectness)</td>
+                    <td>@Number(s.MeanFaithfulness)</td>
+                    <td><span class="badge @Badge(s.Floor)" title="@string.Join("; ", s.FloorReasons)">@s.Floor</span></td>
+                    <td>
+                        <a href="@($"evaluation?run={Uri.EscapeDataString(file.FileName)}&baseline={Uri.EscapeDataString(Baseline ?? "")}")">candidate</a> |
+                        <a href="@($"evaluation?run={Uri.EscapeDataString(Run ?? "")}&baseline={Uri.EscapeDataString(file.FileName)}")">baseline</a>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    @if (_comparison is not null)
+    {
+        <h2>@Run against @Baseline</h2>
+        <p>Regression gate: <span class="badge @Badge(_comparison.Gate)">@_comparison.Gate</span></p>
+        @if (_comparison.GateReasons.Count > 0)
+        {
+            <ul>@foreach (var reason in _comparison.GateReasons) { <li>@reason</li> }</ul>
+        }
+        <table class="table table-sm">
+            <thead><tr><th>Case</th><th>Change</th><th>Baseline</th><th>Candidate</th><th>&Delta; correctness</th><th>&Delta; faithfulness</th></tr></thead>
+            <tbody>
+                @foreach (var row in _comparison.Cases)
+                {
+                    <tr class="@(row.Change == CaseChange.Regressed ? "table-danger" : row.Change == CaseChange.Fixed ? "table-success" : null)">
+                        <td title="@(row.Candidate?.Query ?? row.Baseline?.Query)">@row.CaseId</td>
+                        <td>@row.Change</td>
+                        <td>@row.Baseline?.Outcome</td>
+                        <td>@row.Candidate?.Outcome</td>
+                        <td>@Signed(row.CorrectnessDelta)</td>
+                        <td>@Signed(row.FaithfulnessDelta)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+    else if (Run is not null || Baseline is not null)
+    {
+        <p class="text-muted">Pick both a candidate and a baseline to compare them case by case.</p>
+    }
+}
+
+@code {
+    [SupplyParameterFromQuery] public string? Run { get; set; }
+
+    [SupplyParameterFromQuery] public string? Baseline { get; set; }
+
+    private string _folder = string.Empty;
+    private string? _error;
+    private IReadOnlyList<EvalRunFile> _files = [];
+    private ReleaseFloorSettings _floor = new();
+    private EvalRunComparison? _comparison;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // The folder the runner writes to; relative paths resolve against the dashboard's content root.
+        _folder = Path.GetFullPath(Path.Combine(Environment.ContentRootPath,
+            Configuration["Evaluation:RunsFolder"] ?? Path.Combine("..", "..", "tools", "eval-runner", "qualification")));
+        _floor = new ReleaseFloorSettings(
+            Configuration.GetValue<double?>("Evaluation:MinPassRate"),
+            Configuration.GetValue<double?>("Evaluation:MinCorrectness"));
+        try
+        {
+            _files = await EvalRunCatalog.LoadAsync(_folder);
+            _error = null;
+        }
+        catch (DirectoryNotFoundException ex)
+        {
+            _error = ex.Message;
+            _files = [];
+        }
+        var candidate = _files.FirstOrDefault(f => f.FileName == Run)?.Run;
+        var baseline = _files.FirstOrDefault(f => f.FileName == Baseline)?.Run;
+        _comparison = candidate is not null && baseline is not null ? EvalRunComparison.Compare(baseline, candidate) : null;
+    }
+
+    private static string Percent(double? value) => value is { } v ? v.ToString("P1", CultureInfo.InvariantCulture) : "-";
+
+    private static string Number(double? value) => value is { } v ? v.ToString("F3", CultureInfo.InvariantCulture) : "-";
+
+    private static string Signed(double? value) => value is { } v ? v.ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture) : "";
+
+    private static string Badge(DashboardVerdict verdict) => verdict switch
+    {
+        DashboardVerdict.Pass => "bg-success",
+        DashboardVerdict.Block => "bg-danger",
+        DashboardVerdict.Refused => "bg-warning text-dark",
+        _ => "bg-secondary",
+    };
+}

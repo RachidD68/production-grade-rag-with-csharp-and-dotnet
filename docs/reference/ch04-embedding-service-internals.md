@@ -72,3 +72,50 @@ over any `IEmbeddingGenerator<string, Embedding<float>>`. Its key is
 - A request whose options carry a `RawRepresentationFactory` or a non-empty
   `AdditionalProperties` bypasses the cache, because provider-specific options
   can change the vector in ways the key does not see.
+
+## BatchEmbeddingPipeline dispatch loop
+
+*Added 2026-11-25; moved here from the chapter, which keeps the retry policy.*
+
+`BatchEmbeddingPipeline.EmbedAsync` buffers the incoming stream into
+fixed-size batches (default 32), then dispatches them with at most
+`MaxConcurrency` (default 4) provider calls in flight. Results land in an
+index-keyed array, so output order matches input order whatever order the
+calls complete in.
+
+```csharp
+// from src/SmartDocs.Ingestion/Embeddings/BatchEmbeddingPipeline.cs
+public async IAsyncEnumerable<EmbeddedChunk> EmbedAsync(
+    IAsyncEnumerable<DocumentChunk> chunks,
+    [EnumeratorCancellation] CancellationToken cancellationToken = default)
+{
+    // ... buffer the stream into fixed-size batches, preserving order
+    var maxConcurrency = Math.Max(1, _options.MaxConcurrency);
+    using var gate = new SemaphoreSlim(maxConcurrency, maxConcurrency);
+    var results = new EmbeddedChunk[batches.Count][];
+    var tasks = new Task[batches.Count];
+    async Task EmbedBatchUnderGate(int idx)
+    {
+        try
+        {
+            results[idx] = await EmbedBatchAsync(batches[idx], cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    for (int i = 0; i < batches.Count; i++)
+    {
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        tasks[i] = EmbedBatchUnderGate(i);
+    }
+
+    await Task.WhenAll(tasks).ConfigureAwait(false);
+    // ... yield results in batch order
+}
+```
+
+Because the whole stream is buffered before the first call, memory grows with
+the size of the load. Feed the pipeline one document set at a time.

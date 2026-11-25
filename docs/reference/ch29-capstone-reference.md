@@ -268,3 +268,99 @@ async Task CheckStreamAsync(HttpClient client, string q)
             }
             // ...
 ```
+
+## Details that moved out of the chapter (2026-11-25)
+
+### Startup and composition details
+
+- Only Development falls back to `OfflineDemo` when `SmartDocs:Composition` is
+  unset. In `Program.cs` the composition is added before the app is built, and
+  authentication, authorization and the `RetrievalScopeMiddleware` run in that
+  order before any endpoint; outside `OfflineDemo` both ask endpoints require
+  authorization.
+- The `CompositionReport` carries the check list plus the revocation SLA;
+  `IsValid` is true only when every check passed.
+
+### Storage history
+
+The first edition put Qdrant on Azure Container Instances with an Azure Files
+share. It deployed and served, but Qdrant requires block-level storage with a
+POSIX-compatible filesystem and does not support network filesystems, so the
+second edition made managed Azure AI Search the default and fenced the ACI module
+behind the `fail()` guard above. The dev parameter file sets both flags, with a
+comment saying the index is disposable; staging and prod set
+`hybridBackend = 'azure-search'`. The first edition also claimed a gitleaks
+pre-commit hook and CI step that the repository never had.
+
+### The resilience profile the API registers
+
+```csharp
+// from src/SmartDocs.Api/Program.cs
+builder.Services.AddResilientLlmHttpClient("llm");
+builder.Services.AddResilientLlmHttpClient("embeddings");
+```
+
+`src/SmartDocs.Performance/ResilienceWiring.cs` configures
+`AddStandardResilienceHandler` with four retries (exponential backoff, jitter,
+`ShouldRetryAfterHeader = true` so Retry-After wins), a 30-second attempt
+timeout, a 100-second total budget, and a breaker that opens when at least half
+of at least ten sampled attempts in a 60-second window fail. The default
+`MinimumThroughput` of 100 is sized for chatty services; at RAG call volumes the
+breaker would almost never open. Registering the named client also registers a
+marker that `AddSmartDocsCore` reads to route the chat and embedding clients
+through those handlers and disable the SDK's own retries. Chapter 24 is the
+canonical treatment.
+
+### The reindex tool's offline runbook
+
+With no arguments, `dotnet run --project tools/SmartDocs.Reindex` runs every verb
+once, offline:
+
+```
+$ smartdocs-reindex discover --model bag-of-words-256 --dimensions 256 --reason first build
+discovered g-20261119-001 (smartdocs__g-20261119-001) bag-of-words-256/256 cosine, chunker recursive-800
+...
+$ smartdocs-reindex validate g-20261119-001
+validated g-20261119-001: Ready (docs=6 chunks=6 recall@3=1.000)
+...
+rolled back to g-20261119-001: pointer -> smartdocs__g-20261119-001 (rolled back; erasures re-applied: 1 document(s); after erasure: 5 document(s), 5 chunk(s))
+...
+=== runbook complete: exit 0 ===
+```
+
+Between the two publications a document was erased, and the rollback re-applied
+the erasure before the pointer moved back. `validate` runs
+`RetrievalEvaluationGate`, which fails closed when the query embedder is not the
+generation's model, no gold query is scored, or the baseline used a different K.
+
+### Budget enforcement
+
+```csharp
+// from src/SmartDocs.Operations/Budgeting/BudgetEnforcement.cs
+public sealed record BudgetPolicy(
+    double SpendQuotaUsd,
+    int MaxRequests,
+    TimeSpan RateWindow,
+    TimeSpan BreakerCooldown)
+// ...
+```
+
+A refusal throws `BudgetExceededException(tenant, reason)`, which the API maps to
+a 429; pricing reuses `CostMeter` and `TokenPricing`.
+
+### The eval gate's exit codes and the real-model runs
+
+The regression gate exits 2 on a missing or malformed baseline, a case present in
+only one run, or a judge error, and 1 on a regression. With the release floor the
+stricter exit code wins. The dated real-model runs (2026-11-22), with model
+digests, commands and the per-run table, are in
+`docs/qualification/real-model-eval.md`; Chapter 23 explains how the floor of
+`--min-pass-rate 0.75 --min-correctness 0.70` was chosen from them.
+
+### Smoke test and health checks
+
+The smoke test asserts the exact frame names (`sources`, `token`, `citations`,
+`done`, in that order): too strict on names the server never sends and every
+deploy fails; too loose and a broken one goes green. The health-check set is
+framework-only, with no community packages; `/health/live` maps to the live tag
+and `/health/ready` to the ready tag.

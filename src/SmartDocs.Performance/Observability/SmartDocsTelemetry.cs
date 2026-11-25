@@ -1,6 +1,9 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
+using SmartDocs.Generation.Observability;
 using SmartDocs.Performance.Cost;
 
 namespace SmartDocs.Performance.Observability;
@@ -29,8 +32,42 @@ public static class SmartDocsTelemetry
 
         services.AddOpenTelemetry()
             .WithTracing(tracing => tracing.AddSource(PipelineActivitySource.SourceName))
-            .WithMetrics(metrics => metrics.AddMeter(CostMeter.MeterName, CacheMetrics.MeterName));
+            .WithMetrics(metrics => metrics.AddMeter(
+                CostMeter.MeterName, CacheMetrics.MeterName, AuditMetrics.MeterName, FaithfulnessMetrics.MeterName));
 
         return services;
     }
+
+    /// <summary>
+    /// Every meter the SmartDocs hosts emit: cost (<c>smartdocs.cost.usd</c>), cache lookups,
+    /// audit-writer lag (<c>audit.writer.lag.seconds</c>) and online faithfulness
+    /// (<c>rag.faithfulness.sample</c>, <c>rag.faithfulness.alerts</c>).
+    /// </summary>
+    public static IReadOnlyList<string> MeterNames { get; } =
+        [CostMeter.MeterName, CacheMetrics.MeterName, AuditMetrics.MeterName, FaithfulnessMetrics.MeterName];
+
+    /// <summary>
+    /// <see cref="AddSmartDocsTelemetry(IServiceCollection)"/>, plus the OTLP exporter for traces
+    /// and metrics when an endpoint is configured (<c>OTEL_EXPORTER_OTLP_ENDPOINT</c>, from the
+    /// environment or configuration). Without one, the meters are registered and nothing is
+    /// exported. There is no Azure Monitor exporter in this repository's pinned packages, so
+    /// reaching Azure Monitor needs an OTLP collector (or an added exporter) in front of it.
+    /// </summary>
+    /// <param name="services">The DI service collection.</param>
+    /// <param name="configuration">The application configuration.</param>
+    /// <returns>Whether an exporter was configured.</returns>
+    public static bool AddSmartDocsTelemetryWithExport(this IServiceCollection services, IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        services.AddSmartDocsTelemetry();
+        if (string.IsNullOrWhiteSpace(configuration[OtlpEndpointKey]))
+        {
+            return false;
+        }
+        services.AddOpenTelemetry().UseOtlpExporter();
+        return true;
+    }
+
+    /// <summary>The standard OTLP endpoint setting.</summary>
+    public const string OtlpEndpointKey = "OTEL_EXPORTER_OTLP_ENDPOINT";
 }

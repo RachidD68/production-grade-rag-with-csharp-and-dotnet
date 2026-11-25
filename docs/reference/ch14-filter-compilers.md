@@ -96,3 +96,44 @@ Without its service a gated fact reports a skip, never a pass. See
 The Qdrant adapter's offline tests put the real `QdrantClient` over a scripted gRPC call invoker
 (`tests/SmartDocs.UnitTests/VectorStores/QdrantFakeGrpc.cs`) and assert on the request it would
 have sent, which catches a filter that never reaches the wire.
+
+## Conjunct splitting, pinned by a test
+
+Moved from the book chapter on 2026-11-25. Title is searchable but not filterable in the Azure
+index, so a context filter with a title clause does not compile as a whole; its conjuncts do.
+
+```csharp
+// from tests/SmartDocs.UnitTests/Routing/MetadataFilterTests.cs
+var ctx = AuthorizationFixtures.Context(tenant: "tenant-a", clearance: "Internal", groups: ["hr"]);
+var filter = ctx.ToFilter()
+    .And(MetadataFilter.Where(m => m.Title == "Vacation Policy"))
+    .And(MetadataFilter.Where(m => m.Department == "HR"));
+
+// The whole filter does not compile (title), but its conjuncts mostly do.
+Assert.Null(AzureSearchFilterCompiler.TryCompile(filter));
+var (odata, hasRemainder) = AzureSearchFilterCompiler.CompileConjuncts(filter);
+
+Assert.True(hasRemainder);
+Assert.Contains("tenant_id eq 'tenant-a'", odata, StringComparison.Ordinal);
+// ...
+Assert.DoesNotContain("title", odata, StringComparison.Ordinal);
+```
+
+## `QueryConstructor.ExtractAsync` parse fallback
+
+```csharp
+// from src/SmartDocs.Routing/Filtering/QueryConstructor.cs
+var json = ExtractJsonObject(raw);
+try
+{
+    return JsonSerializer.Deserialize<ExtractedFilter>(json, JsonOptions) ?? new ExtractedFilter();
+}
+catch (JsonException)
+{
+    return new ExtractedFilter { FreeTextQuery = question };
+}
+```
+
+The row identity (`StorageKey`, `ToPointKey`, and the split between `DeleteAsync(chunkIds)` and
+`DeleteByStorageKeyAsync`) is explained in the authorization chapter; see
+[ch13-authorization-reference.md](ch13-authorization-reference.md).

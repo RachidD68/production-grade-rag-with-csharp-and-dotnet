@@ -7,6 +7,7 @@ using SmartDocs.Generation;
 using SmartDocs.Generation.Citations;
 using SmartDocs.Ingestion.Embeddings;
 using SmartDocs.Operations.Budgeting;
+using SmartDocs.Operations.Compliance;
 using SmartDocs.Performance;
 using SmartDocs.Performance.Caching;
 using SmartDocs.Performance.Cost;
@@ -101,6 +102,13 @@ public static class ApiCompositionExtensions
             services.AddSmartDocsReranking();
         }
 
+        if (configuration.GetValue("SmartDocs:Cache:Retrieval:Enabled", false)
+            || configuration.GetValue("SmartDocs:Cache:Response:Enabled", false))
+        {
+            // The bus that carries invalidations between instances (and from the reindex job):
+            // SmartDocs:Cache:Invalidation:Bus = in-process (default) or postgres (LISTEN/NOTIFY).
+            services.AddCacheInvalidationBus(configuration);
+        }
         if (configuration.GetValue("SmartDocs:Cache:Retrieval:Enabled", false))
         {
             services.AddRetrievalCache();
@@ -170,6 +178,16 @@ public static class ApiCompositionExtensions
                 .ImplementationInstance as TokenPriceTable;
             prices?.GetRequiredChatPricing(chatModel);
             services.AddBudgetEnforcement(deployment: chatModel);
+        }
+
+        // Online faithfulness sampling (SmartDocs:Faithfulness:Sampling:Enabled): every answered
+        // response is queued for the hosted sampler, which judges a small share off the request
+        // path and records rag.faithfulness.sample.
+        if (services.AddFaithfulnessSampling(configuration))
+        {
+            var sampled = MoveToKey<IRagPipeline>(services);
+            services.AddScoped<IRagPipeline>(sp => new FaithfulnessSamplingPipeline(
+                sp.GetRequiredKeyedService<IRagPipeline>(sampled), sp.GetRequiredService<FaithfulnessSamplingInbox>()));
         }
 
         // Outermost: every answer, cached or not, is parsed for [Source N] markers

@@ -14,7 +14,11 @@
 // ({state}/erasures) are file journals with a single-writer lock, so
 // this tool is THE writer and the API and MCP hosts read beside it. With --qdrant, each
 // generation is a Qdrant collection "{alias}__{id}" and the active pointer is the Qdrant
-// alias; with --azure-search, an Azure AI Search index "{alias}-{id}" and the search alias;
+// alias (new Qdrant generations are hybrid: named dense + sparse vectors, the layout the
+// Qdrant hybrid retriever queries; --qdrant-layout dense keeps one vector); with
+// --azure-search, an Azure AI Search index "{alias}-{id}" and the search alias; with
+// --postgres (a connection string, or env:VARIABLE), a pgvector table "{alias}__{id}" and
+// the pointer row "{alias}" of smartdocs_active_generation;
 // --pointer file (or no backend) moves the file pointer in {state}/generations instead.
 // Without a backend only discover, retire and status run (an in-memory index would not
 // outlive the process). A build chunks with the chunker the generation spec names, stamps
@@ -26,6 +30,7 @@ using Azure;
 using Azure.Identity;
 using Azure.Search.Documents.Indexes;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using Qdrant.Client;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Documents;
@@ -74,12 +79,21 @@ using var backend = ReindexBackend.Select(host, state.Layout, new ReindexClients
     endpoint => Environment.GetEnvironmentVariable(AzureSearchKeyVariable) is { Length: > 0 } key
         ? new SearchIndexClient(endpoint, new AzureKeyCredential(key))
         : new SearchIndexClient(endpoint, new DefaultAzureCredential())));
+try
+{
+    await backend.PrepareAsync();   // the PostgreSQL pointer table, when --postgres is the backend
+}
+catch (NpgsqlException ex)
+{
+    await Console.Error.WriteLineAsync("error: PostgreSQL: " + ex.Message.Split('\n')[0].Trim());
+    return 1;
+}
 
 var needsIndex = cli[0] is "build" or "validate" or "publish" or "rollback" or "collect";
 if (needsIndex && !backend.HasIndex)
 {
     await Console.Error.WriteLineAsync(
-        $"error: '{cli[0]}' needs a vector backend: pass --qdrant host:port or --azure-search https://<service>.search.windows.net. An in-memory index would not outlive this process; run without arguments for the offline demo.");
+        $"error: '{cli[0]}' needs a vector backend: pass --qdrant host:port, --azure-search https://<service>.search.windows.net or --postgres <connection>. An in-memory index would not outlive this process; run without arguments for the offline demo.");
     return 1;
 }
 
@@ -90,9 +104,22 @@ AuthenticationTokenProvider? azureCredential =
     host.Embedder == ReindexEmbedders.AzureOpenAI && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ReindexEmbedders.AzureOpenAIKeyVariable))
         ? new DefaultAzureCredential()
         : null;
+// --invalidation-postgres: every document publish of a build and every generation move is
+// broadcast on the PostgreSQL channel the API instances listen on (SmartDocs:Cache:Invalidation).
+await using var invalidationSource = host.InvalidationPostgres is { } invalidation
+    ? NpgsqlDataSource.Create(ReindexBackend.ResolveConnectionString(invalidation))
+    : null;
+var invalidations = invalidationSource is null
+    ? null
+    : new SmartDocs.Performance.Caching.CacheInvalidationPublisher(new SmartDocs.Performance.Caching.PostgresCacheInvalidationBus(invalidationSource));
 var commands = new ReindexCommands(lifecycle, state.Generations, backend.ActivePointer, backend.Provisioner, state.Documents,
     ReindexEmbedders.For(host, Environment.GetEnvironmentVariable, azureCredential),
-    new ReindexOptions { FilePointerDirectory = state.Layout.Generations });   // publish prints the pointer it moved
+    new ReindexOptions
+    {
+        FilePointerDirectory = state.Layout.Generations,   // publish prints the pointer it moved
+        Observers = invalidations is null ? [] : [invalidations],
+        GenerationActivated = invalidations is null ? null : (active, ct) => invalidations.OnGenerationActivatedAsync(active.Id, ct),
+    });
 // The build reads --source with the chunker the generation's spec names and the parsers it lists.
 try
 {
@@ -105,6 +132,11 @@ catch (Exception ex) when (ex is RequestFailedException or AuthenticationFailedE
 {
     // The search service refused the call, or no Entra ID credential could sign in.
     await Console.Error.WriteLineAsync("error: Azure AI Search: " + ex.Message.Split('\n')[0].Trim());
+    return 1;
+}
+catch (NpgsqlException ex)
+{
+    await Console.Error.WriteLineAsync("error: PostgreSQL: " + ex.Message.Split('\n')[0].Trim());
     return 1;
 }
 

@@ -27,6 +27,17 @@ namespace SmartDocs.Retrieval.Generations;
 /// a generation holds one unnamed vector, which only the dense path can read.
 /// </para>
 /// <para>
+/// <b>The spec records the layout.</b> A generation whose
+/// <see cref="IndexGenerationSpec.IndexFormatVersion"/> is a hybrid format
+/// (<see cref="HybridIndexFormat"/>, any <c>qdrant/hybrid…</c> value) is created and
+/// opened hybrid even by a provisioner built without <see cref="QdrantHybridVectors"/>,
+/// with the configured names or the defaults <c>dense</c> and <c>sparse</c>. The reindex
+/// tool discovers Qdrant generations in that format by default, so the collection it
+/// builds is the one the hybrid retriever queries, and every later reader (the API,
+/// the erasure store) opens it with the same layout. Any other format follows the
+/// provisioner's own mode, as before.
+/// </para>
+/// <para>
 /// <see cref="Open"/> never calls the server and never creates anything; it is the
 /// reader path. <see cref="DropAsync"/> refuses a collection an alias still points at,
 /// and returns quietly when the collection is already gone.
@@ -39,6 +50,12 @@ public sealed class QdrantGenerationIndexProvisioner : IGenerationIndexProvision
 
     /// <summary>The payload key of the access-group index.</summary>
     public const string AccessGroupIndexField = "access_group";
+
+    /// <summary>The index format of a generation with one unnamed dense vector.</summary>
+    public const string DenseIndexFormat = "qdrant/hnsw/v1";
+
+    /// <summary>The index format of a hybrid generation: a named dense vector plus a named IDF-modified sparse vector.</summary>
+    public const string HybridIndexFormat = "qdrant/hybrid/v1";
 
     private readonly QdrantClient _client;
     private readonly bool _useScalarQuantization;
@@ -99,7 +116,7 @@ public sealed class QdrantGenerationIndexProvisioner : IGenerationIndexProvision
         ArgumentNullException.ThrowIfNull(generation);
         var embedding = generation.Spec.Embedding;
         var distance = ToDistance(embedding.Distance);
-        return HybridVectors is { } hybrid
+        return LayoutOf(generation) is { } hybrid
             ? new QdrantVectorStore(_client, generation.PhysicalIndexName, embedding.Dimensions, hybrid, distance, _useScalarQuantization)
             : new QdrantVectorStore(_client, generation.PhysicalIndexName, embedding.Dimensions, distance, _useScalarQuantization);
     }
@@ -134,6 +151,18 @@ public sealed class QdrantGenerationIndexProvisioner : IGenerationIndexProvision
         }
         await _client.DeleteCollectionAsync(generation.PhysicalIndexName, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>Whether <paramref name="indexFormat"/> names the hybrid layout (<c>qdrant/hybrid…</c>).</summary>
+    /// <param name="indexFormat">An <see cref="IndexGenerationSpec.IndexFormatVersion"/>.</param>
+    public static bool IsHybridFormat(string? indexFormat) =>
+        indexFormat is not null && indexFormat.StartsWith("qdrant/hybrid", StringComparison.Ordinal);
+
+    // The hybrid layout of a generation: the configured one, or the defaults when only the
+    // spec asks for it; null for one unnamed vector.
+    private QdrantHybridVectors? LayoutOf(IndexGeneration generation) =>
+        HybridVectors ?? (IsHybridFormat(generation.Spec.IndexFormatVersion) ? DefaultHybridVectors : null);
+
+    private static readonly QdrantHybridVectors DefaultHybridVectors = new();
 
     private static Distance ToDistance(string distance) => distance switch
     {

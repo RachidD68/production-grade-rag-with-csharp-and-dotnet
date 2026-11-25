@@ -194,10 +194,14 @@ one writer is left as an exercise (design Q6).
   partial-erasure document whose unlisted rows fill a full probe page can
   still hide later unlisted rows, and `CountRemainingAsync` probes one page
   per leg.
-- **The writer runs, but only through Kudu.** `deploy-prod.yml` publishes the
-  reindex tool to the App Service and runs one command (default `status`)
-  with `--state /home/smartdocs --azure-search <endpoint>`; building and
-  publishing a generation are operator decisions
+- **The writer is a scheduled WebJob.** `deploy-prod.yml` (manual-only)
+  installs the reindex tool as a triggered WebJob of the production site on
+  the schedule `main.bicep` outputs; its mode (`maintain` or `rebuild`),
+  auto-publish switch and spec settings are in
+  `deploy/modules/appService.bicep`, and two alert rules watch its runs
+  (`docs/operations/alerts.md`). A one-off verb through Kudu remains a manual
+  fallback (dispatch input `reindex_command`). Publishing a generation stays
+  an operator decision unless auto-publish is on
   (`docs/runbooks/reindex-cutover.md`). The Bicep app settings give the API
   `/home/smartdocs/registry` and `/home/smartdocs/generations`, the folders
   `ReindexStateLayout` writes under that state root.

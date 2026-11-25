@@ -128,3 +128,41 @@ public static TextSearchProvider Create(
   either through `ChatClientAgentOptions.AIContextProviders`.
 - Neither provider parses or verifies citations; a cited agent answer still needs
   `CitationPipeline` and, if you want `Supported`, a verifier.
+
+## The SSE endpoint's `citations` and `done` arms
+
+*Added 2026-11-25; the chapter shows the endpoint with these two arms elided.*
+
+```csharp
+// from src/SmartDocs.Api/Program.cs
+            // citations and done carry the same RequestId and IndexGeneration as /api/ask. A
+            // replayed answer (a response-cache hit) has no stamps: the request's context fills them.
+            RagStreamEventKind.Citations => new SseItem<string>(
+                System.Text.Json.JsonSerializer.Serialize(
+                    new StreamCitations(
+                        ev.Citations ?? [],
+                        ev.RequestId ?? contexts.Current?.RequestId,
+                        ev.IndexGeneration ?? contexts.Current?.IndexGeneration),
+                    System.Text.Json.JsonSerializerOptions.Web),
+                "citations"),
+            RagStreamEventKind.Done => new SseItem<string>(
+                System.Text.Json.JsonSerializer.Serialize(
+                    new StreamDone(
+                        ev.RequestId ?? contexts.Current?.RequestId,
+                        ev.IndexGeneration ?? contexts.Current?.IndexGeneration,
+                        ev.QueryId,
+                        ev.Strategy),
+                    System.Text.Json.JsonSerializerOptions.Web),
+                "done"),
+```
+
+## Replays: what a withheld answer looks like
+
+`CitationReauthorizer` re-checks every cited row under the caller's current entitlements. A
+denied citation becomes `Withheld` (claim text and title blanked, pin kept: the pin is identity,
+not content). Because an answer can draw on a source without citing it, any denial replaces the
+whole answer with the fixed text
+`[Answer withheld: it draws on sources you are no longer permitted to see.]` and sets
+`RagResponse.AnswerWithheld`. How fresh the entitlements are (token claims, the guard's
+entitlement cache, the revocation gap) is documented with the authorization chapter in
+`ch13-authorization-reference.md`.

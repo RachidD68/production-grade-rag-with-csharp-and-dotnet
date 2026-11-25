@@ -195,6 +195,37 @@ public sealed class QdrantGenerationTests
     }
 
     [Fact]
+    public async Task A_spec_that_records_the_hybrid_format_is_created_hybrid_without_a_configured_layout()
+    {
+        var fake = ProvisioningServer(exists: false);
+        var generation = Generation("g-20261125-001") with { Spec = Spec() with { IndexFormatVersion = QdrantGenerationIndexProvisioner.HybridIndexFormat } };
+
+        await new QdrantGenerationIndexProvisioner(fake.Client).CreateAsync(generation);
+
+        var create = Assert.Single(fake.Requests<CreateCollection>("Collections/Create"));
+        Assert.Equal(VectorsConfig.ConfigOneofCase.ParamsMap, create.VectorsConfig.ConfigCase);
+        Assert.Equal("dense", Assert.Single(create.VectorsConfig.ParamsMap.Map).Key);
+        var sparse = Assert.Single(create.SparseVectorsConfig.Map);
+        Assert.Equal("sparse", sparse.Key);
+        Assert.Equal(Modifier.Idf, sparse.Value.Modifier);
+    }
+
+    [Fact]
+    public void Open_follows_the_layout_the_generation_spec_records()
+    {
+        var provisioner = new QdrantGenerationIndexProvisioner(new QdrantClient("localhost"));
+
+        var hybrid = Assert.IsType<QdrantVectorStore>(provisioner.Open(
+            Generation("g-20261125-001") with { Spec = Spec() with { IndexFormatVersion = QdrantGenerationIndexProvisioner.HybridIndexFormat } }));
+        var dense = Assert.IsType<QdrantVectorStore>(provisioner.Open(Generation("g-20261125-002")));
+
+        Assert.Equal(new QdrantHybridVectors(), hybrid.HybridVectors);
+        Assert.Null(dense.HybridVectors);
+        Assert.True(QdrantGenerationIndexProvisioner.IsHybridFormat("qdrant/hybrid/v1"));
+        Assert.False(QdrantGenerationIndexProvisioner.IsHybridFormat(QdrantGenerationIndexProvisioner.DenseIndexFormat));
+    }
+
+    [Fact]
     public async Task A_hybrid_generation_store_writes_both_named_vectors_and_searches_the_dense_one()
     {
         var fake = new QdrantFakeGrpc()

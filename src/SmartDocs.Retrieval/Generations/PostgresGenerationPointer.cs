@@ -20,8 +20,9 @@ namespace SmartDocs.Retrieval.Generations;
 /// cannot both win. <see cref="ActiveGeneration.Revision"/> is the counter as text.
 /// </para>
 /// <para>
-/// There is no pgvector provisioner: the generation's physical index is the table
-/// that <see cref="PostgresHybridRetriever"/> reads once a request is pinned to it.
+/// The generation's physical index is the table that <see cref="PostgresHybridRetriever"/>
+/// reads once a request is pinned to it; <see cref="PostgresGenerationIndexProvisioner"/>
+/// creates and drops it, and refuses to drop a table this pointer still names.
 /// </para>
 /// </remarks>
 public sealed class PostgresGenerationPointer : IActiveGenerationPointer, IAsyncDisposable

@@ -52,3 +52,39 @@ public IAsyncEnumerable<IndexedItem> IndexAsync(
 
 A path with no extension, or an extension with no mapping, goes to the default strategy. The
 write side never needs to know which strategy ran: the representation id carries it.
+
+## Deleting representation rows
+
+*Added 2026-11-25; the chapter keeps the rule (stamped rows are deleted by storage key) and points here for the members.*
+
+`IndexedRepresentation.CandidateIdsFor` enumerates every id a strategy can have written for a
+parent. It is complete because `QueryIndexingStrategy` caps its ordinals at `QuestionsPerChunk`.
+
+```csharp
+// from src/SmartDocs.Ingestion/Indexing/IndexedRepresentation.cs
+public static IEnumerable<string> CandidateIdsFor(string parentChunkId, string strategy, int maxRepresentations)
+{
+    ArgumentOutOfRangeException.ThrowIfNegative(maxRepresentations);
+    for (var i = 0; i < maxRepresentations; i++)
+    {
+        yield return IdFor(parentChunkId, strategy, i);
+    }
+}
+```
+
+`IVectorStore.DeleteAsync` takes chunk ids and matches unstamped rows only (no tenant, no
+version), so use `CandidateIdsFor` with `DeleteAsync` for unstamped rows. Stamped rows are
+addressed by full key; `ParentResolvingVectorStore` passes that call straight through:
+
+```csharp
+// from src/SmartDocs.Ingestion/Indexing/ParentResolvingVectorStore.cs
+public Task DeleteByStorageKeyAsync(IEnumerable<StorageKey> keys, CancellationToken cancellationToken = default) =>
+    _inner.DeleteByStorageKeyAsync(keys, cancellationToken);
+```
+
+`DocumentChunk` exposes the key the stores write under:
+
+```csharp
+// from src/SmartDocs.Core/Documents/DocumentChunk.cs
+public StorageKey StorageKey => new(Metadata.TenantId, ChunkId, Metadata.DocumentVersion);
+```

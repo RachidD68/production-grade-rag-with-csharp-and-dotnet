@@ -187,6 +187,44 @@ public sealed class CacheInvalidator : ICacheInvalidator, IPublicationObserver
         await RemoveAsync(keys, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Apply an invalidation received from the bus (<see cref="Caching.ICacheInvalidationBus"/>):
+    /// a document message evicts what this process's tracker knows about that tenant's
+    /// document and the superseded rows; a generation move or a resync evicts every tracked
+    /// entry, and every key recorded through <see cref="Track"/>.
+    /// </summary>
+    /// <param name="message">The broadcast.</param>
+    /// <param name="cancellationToken">Cancels the eviction.</param>
+    /// <exception cref="InvalidOperationException">The invalidator has no <see cref="CachedDependencyTracker"/>.</exception>
+    public async Task ApplyAsync(Caching.CacheInvalidationMessage message, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var dependencies = RequireDependencies(nameof(ApplyAsync));
+        if (message.Kind == Caching.CacheInvalidationKind.DocumentPublished)
+        {
+            if (string.IsNullOrWhiteSpace(message.DocumentId))
+            {
+                return;
+            }
+            List<StorageKey> rows =
+            [
+                .. message.SupersededStorageKeys ?? [],
+                .. dependencies.StorageKeysForDocument(message.TenantId, message.DocumentId),
+            ];
+            await RemoveAsync(dependencies.DrainKeysForStorageKeys(rows), cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        List<string> all = [.. dependencies.DrainAll()];
+        foreach (var document in _keysByDocument.Keys)
+        {
+            if (_keysByDocument.TryRemove(document, out var keys))
+            {
+                all.AddRange(keys.Keys);
+            }
+        }
+        await RemoveAsync(all.Distinct(StringComparer.Ordinal), cancellationToken).ConfigureAwait(false);
+    }
+
     private CachedDependencyTracker RequireDependencies(string caller) =>
         _dependencies ?? throw new InvalidOperationException(
             $"{caller} requires a CachedDependencyTracker; construct CacheInvalidator with one.");

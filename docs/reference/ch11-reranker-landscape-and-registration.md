@@ -7,29 +7,43 @@ measurement (`samples/RerankingEval`). This page keeps the catalog and the regis
 
 ## The reranker landscape (dated snapshot)
 
-Model names in this space move every few months. This list is a snapshot from vendor model pages
-checked in November 2026; re-check before you pick.
+Model names in this space move every few months. Each entry below was checked against the
+vendor's own page on 2026-11-25; re-check before you pick.
 
-- **Cohere Rerank** — hosted and multilingual: `rerank-v3.5` (a 4,096-token document window),
-  Rerank 4 (`rerank-v4.0-pro`, `rerank-v4.0-fast`) and Rerank 5 (`rerank-v5.0-pro`,
-  `rerank-v5.0-fast`), both with a 32K window. SmartDocs defaults to `rerank-v3.5` and makes the
-  model id configurable (`CohereRerankerOptions`).
-- **Voyage rerankers** — hosted and strong on technical and legal text; current models are
-  `rerank-3` and `rerank-3-lite`.
-- **BGE-reranker-v2-m3** — open weights (BAAI), multilingual, a classic cross-encoder that
-  exports cleanly to ONNX. SmartDocs ships it as its self-hosted reranker
-  (`src/SmartDocs.Reranking.Onnx`). The model handles 8,192 tokens, but the SmartDocs adapter
-  truncates each pair at `maxLength` (default 512).
-- **Qwen3-Reranker (0.6B / 4B / 8B)** — open weights (2025). It scores relevance through a
-  language-model head, not an XLM-RoBERTa pair classifier, so the SmartDocs BGE adapter cannot
-  run it; it needs a second `ICrossEncoderModel` implementation.
-- **Listwise LLM rerankers** — read the whole candidate list in one prompt and return a
+- **Cohere Rerank** (hosted, multilingual). Source: <https://docs.cohere.com/docs/rerank>.
+  Listed models and context lengths: `rerank-v5.0-pro` and `rerank-v5.0-fast` (32K, query and
+  document combined), `rerank-v4.0-pro` and `rerank-v4.0-fast` (32K), `rerank-v3.5`,
+  `rerank-english-v3.0` and `rerank-multilingual-v3.0` (4K). The page marked none of them
+  deprecated. SmartDocs defaults to `rerank-v3.5` and makes the model id configurable
+  (`CohereRerankerOptions`); `relevance_score` is calibrated per model, so a model change means
+  re-running the eval and re-tuning any floor.
+- **Voyage rerankers** (hosted). Source: <https://docs.voyageai.com/docs/reranker>. Current:
+  `rerank-3` and `rerank-3-lite` (32,000 tokens). Legacy but still served: `rerank-2.5`,
+  `rerank-2.5-lite`, `rerank-2`, `rerank-2-lite`, `rerank-1`, `rerank-lite-1`. SmartDocs ships
+  no Voyage adapter.
+- **BGE-reranker-v2-m3** (open weights, BAAI, multilingual cross-encoder that exports to ONNX).
+  Source: <https://huggingface.co/BAAI/bge-reranker-v2-m3>. The model card's Transformers
+  example truncates pairs at `max_length=512`; it states no larger window, so this page no
+  longer quotes one. SmartDocs ships it as its self-hosted reranker
+  (`src/SmartDocs.Reranking.Onnx`), truncating each pair at `maxLength` (default 512).
+- **Qwen3-Reranker (0.6B / 4B / 8B)** (open weights; paper dated June 5, 2025; 32K context).
+  Source: <https://huggingface.co/Qwen/Qwen3-Reranker-0.6B>. It scores relevance through the
+  language-model head (the probability of a "yes" token), not a pair classifier, so the
+  SmartDocs BGE adapter cannot run it; it needs a second `ICrossEncoderModel` implementation.
+- **Listwise LLM rerankers**: read the whole candidate list in one prompt and return a
   permutation. One long prompt per query, and the output must be validated (a model can drop or
   repeat an index).
-- **Instruction-following rerankers** — accept a natural-language instruction next to the query.
+- **Instruction-following rerankers**: accept a natural-language instruction next to the query.
   `CohereReranker` sends only the query and the candidate texts; adding an instruction is your
   own reranker, measured on your own eval. An instruction steers relevance; it is never access
   control.
+
+### Public benchmark the chapter cites
+
+Anthropic, "Introducing Contextual Retrieval", September 19, 2024
+(<https://www.anthropic.com/news/contextual-retrieval>): top-20-chunk retrieval failure rate
+5.7% baseline, 3.7% with contextual embeddings (-35%), 2.9% adding contextual BM25 (-49%), 1.9%
+adding a reranker (-67%). Their benchmarks, not SmartDocs data.
 
 ## Which rerankers send text out of the process
 

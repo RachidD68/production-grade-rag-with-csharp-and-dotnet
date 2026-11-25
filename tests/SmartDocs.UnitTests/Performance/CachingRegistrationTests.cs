@@ -130,7 +130,7 @@ public sealed class CachingRegistrationTests
     }
 
     [Fact]
-    public void The_caches_register_one_invalidator_as_a_publication_observer()
+    public void The_caches_register_one_relay_over_one_invalidator_as_the_publication_observer()
     {
         var services = new ServiceCollection();
         services.AddDistributedMemoryCache();
@@ -142,7 +142,9 @@ public sealed class CachingRegistrationTests
 
         var observer = Assert.Single(provider.GetServices<IPublicationObserver>());
 
-        Assert.Same(provider.GetRequiredService<CacheInvalidator>(), observer);
+        // The relay evicts through the one invalidator, then broadcasts on the bus (in-process by default).
+        Assert.Same(provider.GetRequiredService<CacheInvalidationRelay>(), observer);
+        Assert.IsType<InProcessCacheInvalidationBus>(provider.GetRequiredService<ICacheInvalidationBus>());
     }
 
     [Fact]

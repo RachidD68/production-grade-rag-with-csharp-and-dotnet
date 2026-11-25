@@ -189,8 +189,9 @@ public static class ServiceCollectionExtensions
     /// <summary>
     /// Registers <see cref="PostgresGenerationPointer"/> (a row compare-and-swap in
     /// <c>smartdocs_active_generation</c>) as the <see cref="IActiveGenerationPointer"/>.
-    /// There is no pgvector provisioner: the pinned physical index is the table
-    /// <see cref="PostgresHybridRetriever"/> reads.
+    /// The pinned physical index is the table <see cref="PostgresHybridRetriever"/> reads;
+    /// <see cref="PostgresGenerationIndexProvisioner"/> creates and drops it (the reindex
+    /// job's <c>--postgres</c> backend).
     /// </summary>
     /// <param name="services">The DI container being built.</param>
     /// <param name="connectionString">The Npgsql connection string.</param>

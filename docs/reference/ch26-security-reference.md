@@ -103,3 +103,42 @@ as of November 2026. None of this replaces the `RetrievalContext`: the directory
 tells you who the agent is, and SmartDocs still decides per row what it may see.
 These are product-status statements as of November 2026, not something this
 repository tests.
+
+## Vendor and advisory facts the chapter cites (checked 2026-11-25)
+
+- **Prompt Shields** (Azure AI Content Safety) detects *user prompt attacks* and
+  *document attacks*. The standalone API (`text:shieldPrompt`) analyzes one
+  `userPrompt` and up to five `documents` and returns `attackDetected` per item.
+  Microsoft's page states that Prompt Shields does not judge groundedness;
+  groundedness is a separate concern (the chapter routes it to the faithfulness
+  assessment). Scanning tool responses for agents, and **Spotlighting** (a
+  Foundry-side base-64 re-encoding of documents for Chat Completions models),
+  were both marked preview. Source:
+  https://learn.microsoft.com/en-us/azure/ai-services/content-safety/concepts/jailbreak-detection
+  (page dated 2026-08-28, updated 2026-11-24).
+- **GHSA-x863-g495-4cjc**, ModelContextProtocol C# SDK, published 2026-11-03:
+  "Missing user ID claims collapse authenticated principals and allow MCP session
+  hijacking". Affected `>= 0.1.0-preview.9, < 1.4.2` and
+  `>= 2.0.0-preview.1, < 2.3.1`; patched in 1.4.2 and 2.3.1. The repository pin
+  in `Directory.Packages.props` (2.4.0 on 2026-11-25) includes the fix. Source:
+  the advisory in `modelcontextprotocol/csharp-sdk` (GitHub security advisories).
+- **OWASP Top 10 for Agentic Applications** was first published on 2025-12-09
+  (https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
+  The chapter cites ASI01 (Agent Goal Hijack), ASI02 (Tool Misuse and
+  Exploitation), ASI04 (supply chain) and ASI06 (memory and context poisoning).
+
+## Details that moved out of the chapter (2026-11-25)
+
+- **Red-team case 8b** asserts that the sixth request inside the
+  `RateLimiter`'s sliding window is refused.
+- **Retrieval-layer internals** (the `TenantGuard` ownership loop over one
+  batched `GetOwnersAsync` call, `RequireOwnershipIndex`, and
+  `DisclosureGuard.Classify`'s fixed order of denial reasons, with an unknown
+  confidentiality string mapping to the most restrictive level) are the
+  canonical material of Chapter 13; see `ch13-authorization-reference.md`.
+- **History:** in the first edition the `TenantGuard` was a tested class that no
+  request path invoked. The second edition composes it through
+  `AuthorizedVectorStore`, `AuthorizingRetriever` and `AuthorizingReranker` in
+  the API, the MCP HTTP host and the stdio host.
+- **Approval hardening** landed across MAF 1.22 to 1.26 (see the release-by-release
+  section above).

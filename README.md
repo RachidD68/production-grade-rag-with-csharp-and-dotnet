@@ -178,21 +178,12 @@ Embedding dimensions differ between providers (`nomic-embed-text` is 768, `text-
 
 ## A note on the workflow badges
 
-`ci` — build, test, format and the offline eval gate, across Ubuntu and Windows — is the
-workflow that gates this repository. The same commands pass locally at the freeze (see
-*Clone & build*).
-
-**`deploy-prod` fails here, on purpose-ish.** It is the reference deployment pipeline from
-Chapter 29 (*The Reproducible Production Capstone*), published so you can read it. It is not connected to a live Azure subscription:
-this repository holds no Azure credentials, so `azure/login` has nothing to authenticate with
-and the deploy jobs fail on every push to `main`. That is a configuration gap, not a broken
-pipeline — the workflow is exactly what the chapter describes. Point it at your own
-subscription (a federated OIDC credential plus `prod`/`staging` GitHub Environments) and it
-runs as written; the other settings it needs (resource groups, the `SMARTDOCS_API_CLIENT_ID`
-variable) are listed in [`docs/production-readiness.md`](docs/production-readiness.md#known-limitations).
-
-`publish-nuget` only fires when a GitHub Release is published, which is the deliberate,
-human-gated step that ships the packages.
+`ci` gates this repository. `deploy-prod` and `publish-nuget` are manual-only
+(workflow_dispatch); without Azure credentials (or `NUGET_API_KEY`) their deploy/push steps
+are skipped with a notice, so neither can turn main red. What a real deployment needs (a
+federated OIDC credential, the `prod`/`staging` GitHub Environments, the resource groups, the
+`SMARTDOCS_API_CLIENT_ID` variable) is listed in
+[`docs/production-readiness.md`](docs/production-readiness.md#known-limitations).
 
 ## Errata & feedback
 

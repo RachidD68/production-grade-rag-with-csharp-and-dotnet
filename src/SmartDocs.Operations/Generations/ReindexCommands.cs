@@ -23,6 +23,13 @@ public sealed record ReindexOptions
     public IReadOnlyList<IPublicationObserver> Observers { get; init; } = [];
 
     /// <summary>
+    /// Called after <c>publish</c> or <c>rollback</c> moved the active pointer, with the
+    /// generation now active: the reindex tool broadcasts it on the cache-invalidation bus
+    /// so every API instance drops the entries it cached under the previous generation.
+    /// </summary>
+    public Func<IndexGeneration, CancellationToken, ValueTask>? GenerationActivated { get; init; }
+
+    /// <summary>
     /// The folder of a file pointer (<c>{state}/generations</c>), printed by <c>publish</c> as
     /// the pointer it moved; ignored for an alias pointer, which is described by its alias name.
     /// </summary>
@@ -268,7 +275,9 @@ public sealed class ReindexCommands
     public async Task<IndexGeneration> PublishAsync(string generationId, CancellationToken cancellationToken = default)
     {
         var expected = await _pointer.ReadAsync(cancellationToken).ConfigureAwait(false);
-        return await _lifecycle.PublishAsync(generationId, expected, cancellationToken).ConfigureAwait(false);
+        var published = await _lifecycle.PublishAsync(generationId, expected, cancellationToken).ConfigureAwait(false);
+        await NotifyActivatedAsync(published, cancellationToken).ConfigureAwait(false);
+        return published;
     }
 
     /// <summary>
@@ -282,8 +291,13 @@ public sealed class ReindexCommands
             ?? throw new InvalidOperationException("The active pointer is unset: there is no active generation to roll back from.");
         var target = generationId ?? await LastRetiredAsync(expected, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("No retired generation that was once published is left to roll back to.");
-        return await _lifecycle.RollbackAsync(target, expected, cancellationToken).ConfigureAwait(false);
+        var restored = await _lifecycle.RollbackAsync(target, expected, cancellationToken).ConfigureAwait(false);
+        await NotifyActivatedAsync(restored, cancellationToken).ConfigureAwait(false);
+        return restored;
     }
+
+    private ValueTask NotifyActivatedAsync(IndexGeneration active, CancellationToken cancellationToken) =>
+        _options.GenerationActivated?.Invoke(active, cancellationToken) ?? ValueTask.CompletedTask;
 
     /// <summary>
     /// <c>retire</c>: take a Ready generation out of the release path without publishing

@@ -1,6 +1,10 @@
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Npgsql;
 using SmartDocs.Core.Abstractions;
 using SmartDocs.Core.Authorization;
 using SmartDocs.Core.Registry;
@@ -105,16 +109,79 @@ public static class CachingRegistration
         return services;
     }
 
-    // One CacheInvalidator over the shared tracker, also registered as an
-    // IPublicationObserver so a DocumentPublicationService composed from the same
-    // container evicts the cached entries that cited a republished document.
+    /// <summary>
+    /// Select the bus that carries cache invalidations between instances, from
+    /// <c>SmartDocs:Cache:Invalidation:Bus</c>: <c>in-process</c> (default; this process
+    /// only) or <c>postgres</c> (<see cref="PostgresCacheInvalidationBus"/> over
+    /// <c>SmartDocs:Cache:Invalidation:Postgres:ConnectionString</c>, channel
+    /// <c>SmartDocs:Cache:Invalidation:Postgres:Channel</c>, default
+    /// <see cref="PostgresCacheInvalidationBus.DefaultChannel"/>). The PostgreSQL bus also
+    /// gets a hosted service that starts its listener with the host. Replaces a bus
+    /// registered before, so it may be called before or after the caches.
+    /// </summary>
+    /// <param name="services">The DI service collection.</param>
+    /// <param name="configuration">The application configuration.</param>
+    /// <returns>The same <paramref name="services"/> for chaining.</returns>
+    /// <exception cref="InvalidOperationException">The bus is unknown, or <c>postgres</c> has no connection string.</exception>
+    public static IServiceCollection AddCacheInvalidationBus(this IServiceCollection services, IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+        var bus = configuration[$"{InvalidationSection}:Bus"]?.Trim();
+        if (string.IsNullOrEmpty(bus) || bus == InProcessBus)
+        {
+            services.RemoveAll<ICacheInvalidationBus>();
+            services.AddSingleton<ICacheInvalidationBus, InProcessCacheInvalidationBus>();
+            return services;
+        }
+        if (bus != PostgresBus)
+        {
+            throw new InvalidOperationException(
+                $"{InvalidationSection}:Bus = '{bus}' is not a cache invalidation bus. Expected '{InProcessBus}' or '{PostgresBus}'.");
+        }
+        var connectionString = configuration[$"{InvalidationSection}:Postgres:ConnectionString"];
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException(
+                $"{InvalidationSection}:Bus = postgres needs {InvalidationSection}:Postgres:ConnectionString.");
+        }
+        var channel = configuration[$"{InvalidationSection}:Postgres:Channel"];
+        services.RemoveAll<ICacheInvalidationBus>();
+        services.TryAddSingleton(sp => new PostgresCacheInvalidationBus(
+            NpgsqlDataSource.Create(connectionString),
+            string.IsNullOrWhiteSpace(channel) ? PostgresCacheInvalidationBus.DefaultChannel : channel,
+            sp.GetService<ILogger<PostgresCacheInvalidationBus>>(),
+            ownsDataSource: true));
+        services.AddSingleton<ICacheInvalidationBus>(sp => sp.GetRequiredService<PostgresCacheInvalidationBus>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, CacheInvalidationListenerService>());
+        return services;
+    }
+
+    /// <summary>The configuration section of the invalidation bus.</summary>
+    public const string InvalidationSection = "SmartDocs:Cache:Invalidation";
+
+    /// <summary>The <c>Bus</c> value of the process-local bus (the default).</summary>
+    public const string InProcessBus = "in-process";
+
+    /// <summary>The <c>Bus</c> value of the PostgreSQL <c>LISTEN/NOTIFY</c> bus.</summary>
+    public const string PostgresBus = "postgres";
+
+    // One CacheInvalidator over the shared tracker, reached through a CacheInvalidationRelay
+    // registered as the IPublicationObserver: a DocumentPublicationService composed from the
+    // same container evicts the cached entries that cited a republished document here, and
+    // the relay broadcasts the change on the bus (in-process unless AddCacheInvalidationBus
+    // chose another) so every other instance evicts its own.
     private static void AddPublicationInvalidation(IServiceCollection services)
     {
+        services.TryAddSingleton<ICacheInvalidationBus, InProcessCacheInvalidationBus>();
         services.TryAddSingleton(sp => new CacheInvalidator(
             sp.GetRequiredService<IDistributedCache>(),
             sp.GetRequiredService<CachedDependencyTracker>()));
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPublicationObserver, CacheInvalidator>(
-            sp => sp.GetRequiredService<CacheInvalidator>()));
+        services.TryAddSingleton(sp => new CacheInvalidationRelay(
+            sp.GetRequiredService<CacheInvalidator>(),
+            sp.GetRequiredService<ICacheInvalidationBus>()));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPublicationObserver, CacheInvalidationRelay>(
+            sp => sp.GetRequiredService<CacheInvalidationRelay>()));
     }
 
     // Move the last TService registration under a private service key, keeping its
@@ -144,4 +211,20 @@ public static class CachingRegistration
         services.Add(keyed);
         return key;
     }
+}
+
+/// <summary>
+/// Starts the PostgreSQL invalidation listener with the host, after resolving the
+/// <see cref="CacheInvalidationRelay"/> (when the caches registered one) so its
+/// subscription exists before the first notification arrives.
+/// </summary>
+internal sealed class CacheInvalidationListenerService(IServiceProvider services, PostgresCacheInvalidationBus bus) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        _ = services.GetService<CacheInvalidationRelay>();
+        return bus.StartAsync(cancellationToken);
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => bus.StopAsync(cancellationToken);
 }

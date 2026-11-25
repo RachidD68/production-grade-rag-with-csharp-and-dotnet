@@ -43,6 +43,40 @@ public sealed class ReindexCommandsTests
     }
 
     [Fact]
+    public async Task Publish_and_rollback_broadcast_the_active_generation_and_every_document_publish()
+    {
+        var harness = new ReindexHarness(options: new GenerationLifecycleOptions { RetentionPeriod = TimeSpan.FromHours(1) });
+        var bus = new SmartDocs.Performance.Caching.InProcessCacheInvalidationBus();
+        var messages = new List<SmartDocs.Performance.Caching.CacheInvalidationMessage>();
+        using var listener = bus.Subscribe((m, _) => { messages.Add(m); return ValueTask.CompletedTask; });
+        var publisher = new SmartDocs.Performance.Caching.CacheInvalidationPublisher(bus, "reindex");
+        var commands = new ReindexCommands(harness.Lifecycle, harness.Generations, harness.Pointer, harness.Provisioner, harness.Documents,
+            _ => ReindexFixtures.Embedder(),
+            new ReindexOptions
+            {
+                Observers = [publisher],
+                GenerationActivated = (active, ct) => publisher.OnGenerationActivatedAsync(active.Id, ct),
+            },
+            harness.Time);
+
+        var g1 = await commands.DiscoverAsync(ReindexFixtures.Spec);
+        await commands.BuildAsync(g1.Id, ReindexFixtures.Source(ReindexFixtures.Corpus));
+        await commands.ValidateAsync(g1.Id);
+        await commands.PublishAsync(g1.Id);
+        var g2 = await commands.DiscoverAsync(ReindexFixtures.Spec with { Reason = "second" });
+        await commands.BuildAsync(g2.Id, ReindexFixtures.Source(ReindexFixtures.Corpus));
+        await commands.ValidateAsync(g2.Id);
+        await commands.PublishAsync(g2.Id);
+        await commands.RollbackAsync();
+
+        var generations = messages.Where(m => m.Kind == SmartDocs.Performance.Caching.CacheInvalidationKind.GenerationActivated).Select(m => m.GenerationId);
+        Assert.Equal([g1.Id, g2.Id, g1.Id], generations);
+        Assert.Equal(ReindexFixtures.Corpus.Length * 2,
+            messages.Count(m => m.Kind == SmartDocs.Performance.Caching.CacheInvalidationKind.DocumentPublished));
+        Assert.All(messages, m => Assert.Equal("reindex", m.Origin));
+    }
+
+    [Fact]
     public async Task Build_refuses_an_embedder_that_does_not_match_the_spec_before_creating_the_index()
     {
         var harness = new ReindexHarness();

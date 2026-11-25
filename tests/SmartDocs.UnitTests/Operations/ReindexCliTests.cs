@@ -13,6 +13,7 @@ using SmartDocs.Operations.Generations;
 using SmartDocs.Retrieval.Generations;
 using SmartDocs.Retrieval.VectorStores;
 using SmartDocs.UnitTests.Generations;
+using SmartDocs.UnitTests.VectorStores;
 
 namespace SmartDocs.UnitTests.Operations;
 
@@ -485,7 +486,86 @@ public sealed class ReindexCliTests
         Assert.Equal(["qdrant qdrant.internal:6400"], fake.Calls);
         Assert.Equal("docs", Assert.IsType<QdrantAliasGenerationPointer>(backend.ActivePointer).AliasName);
         Assert.IsType<QdrantGenerationIndexProvisioner>(backend.Provisioner);
-        Assert.Equal(("qdrant/hnsw/v1", true), (backend.IndexFormat, backend.HasIndex));
+        // The default layout is the hybrid one the Qdrant hybrid retriever queries (named dense + sparse).
+        Assert.Equal((QdrantGenerationIndexProvisioner.HybridIndexFormat, true), (backend.IndexFormat, backend.HasIndex));
+    }
+
+    [Fact]
+    public void Qdrant_layout_dense_keeps_the_single_vector_format()
+    {
+        using var dir = new TempFolder();
+
+        using var backend = ReindexBackend.Select(Host("publish", "g-1", "--qdrant", "localhost:6334", "--qdrant-layout", "dense"),
+            ReindexStateLayout.Of(dir.Path), new RecordingClients().Clients);
+
+        Assert.Equal(QdrantGenerationIndexProvisioner.DenseIndexFormat, backend.IndexFormat);
+    }
+
+    [Fact]
+    public async Task A_qdrant_build_creates_the_hybrid_collection_the_hybrid_retriever_queries()
+    {
+        using var dir = new TempFolder();
+        var fake = new QdrantFakeGrpc()
+            .WithAliases()
+            .WithCollectionExists(_ => false)
+            .On("Collections/Create", _ => QdrantFakeGrpc.Ok())
+            .On("Points/CreateFieldIndex", _ => QdrantFakeGrpc.Completed());
+        using var backend = ReindexBackend.Select(Host("discover", "--qdrant", "localhost:6334"),
+            ReindexStateLayout.Of(dir.Path), new ReindexClients((_, _) => fake.Client, _ => throw new InvalidOperationException("not used")));
+        var spec = ReindexFixtures.Spec with { IndexFormatVersion = backend.IndexFormat };
+        var generation = new IndexGeneration("g-20261125-001", IndexGenerationState.Preparing, "smartdocs__g-20261125-001", spec, 1, DateTimeOffset.UnixEpoch, []);
+
+        var store = await backend.Provisioner.CreateAsync(generation);
+
+        var create = Assert.Single(fake.Requests<Qdrant.Client.Grpc.CreateCollection>("Collections/Create"));
+        Assert.Equal("dense", Assert.Single(create.VectorsConfig.ParamsMap.Map).Key);
+        Assert.Equal("sparse", Assert.Single(create.SparseVectorsConfig.Map).Key);
+        Assert.NotNull(Assert.IsType<QdrantVectorStore>(store).HybridVectors);
+    }
+
+    [Fact]
+    public void Postgres_selects_the_table_provisioner_and_the_pointer_row_named_after_the_alias()
+    {
+        using var dir = new TempFolder();
+        var connections = new List<string>();
+        var clients = new RecordingClients().Clients with
+        {
+            Postgres = connection =>
+            {
+                connections.Add(connection);
+                return Npgsql.NpgsqlDataSource.Create(connection);   // never opened: Select does not connect
+            },
+        };
+
+        using var backend = ReindexBackend.Select(
+            Host("publish", "g-1", "--postgres", "Host=db.internal;Database=smartdocs", "--alias", "docs"), ReindexStateLayout.Of(dir.Path), clients);
+
+        Assert.Equal(["Host=db.internal;Database=smartdocs"], connections);
+        var pointer = Assert.IsType<PostgresGenerationPointer>(backend.ActivePointer);
+        Assert.Equal(("docs", "postgres-row"), (pointer.Name, pointer.Kind));
+        Assert.IsType<PostgresGenerationIndexProvisioner>(backend.Provisioner);
+        Assert.Equal((PostgresGenerationIndexProvisioner.IndexFormat, true), (backend.IndexFormat, backend.HasIndex));
+    }
+
+    [Fact]
+    public void Postgres_with_pointer_file_keeps_the_file_pointer()
+    {
+        using var dir = new TempFolder();
+
+        using var backend = ReindexBackend.Select(
+            Host("publish", "g-1", "--postgres", "Host=localhost", "--pointer", "file"), ReindexStateLayout.Of(dir.Path), new RecordingClients().Clients);
+
+        Assert.IsType<FileActiveGenerationPointer>(backend.ActivePointer);
+        Assert.IsType<PostgresGenerationIndexProvisioner>(backend.Provisioner);
+    }
+
+    [Fact]
+    public void A_postgres_connection_string_can_come_from_the_environment()
+    {
+        Assert.Equal("Host=localhost", ReindexBackend.ResolveConnectionString("Host=localhost"));
+        Assert.Equal("Host=pg", ReindexBackend.ResolveConnectionString("env:SD_PG", name => name == "SD_PG" ? "Host=pg" : null));
+        var missing = Assert.Throws<InvalidOperationException>(() => ReindexBackend.ResolveConnectionString("env:SD_PG", _ => null));
+        Assert.Contains("SD_PG is not set", missing.Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -493,6 +573,10 @@ public sealed class ReindexCliTests
     [InlineData("--azure-search must be an absolute https endpoint", "status", "--azure-search", "search-smartdocs")]
     [InlineData("--pointer must be file or alias", "status", "--pointer", "postgres")]
     [InlineData("--pointer alias needs --qdrant or --azure-search", "status", "--pointer", "alias")]
+    [InlineData("--qdrant-layout must be hybrid or dense", "status", "--qdrant", "localhost:6334", "--qdrant-layout", "sparse")]
+    [InlineData("--qdrant-layout needs --qdrant", "status", "--qdrant-layout", "dense")]
+    [InlineData("pass one backend: --qdrant, --azure-search or --postgres", "status", "--qdrant", "localhost:6334", "--postgres", "Host=localhost")]
+    [InlineData("--postgres needs a connection string or env:VARIABLE", "status", "--postgres", "env:")]
     public void Bad_backend_options_are_a_usage_error(string expected, params string[] args)
     {
         Assert.False(ReindexHostOptions.TrySplit(args, out _, out _, out var error));

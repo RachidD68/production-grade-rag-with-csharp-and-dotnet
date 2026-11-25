@@ -65,6 +65,36 @@ public sealed class GenerateDatasetDeterminismTests
         }
     }
 
+    [Fact]
+    public void Large_dataset_is_5000_documents_in_the_documented_shape_and_deterministic()
+    {
+        var first = DatasetGenerator.Enumerate(42, DatasetSize.Large).ToList();
+        var second = DatasetGenerator.Enumerate(42, DatasetSize.Large).ToList();
+
+        Assert.Equal(5000, first.Count);
+        Assert.Equal(
+            [("hr-policies", 667), ("technical-docs", 2000), ("financial-reports", 500), ("legal-contracts", 833), ("product-catalog", 500), ("release-notes-tickets", 500)],
+            first.GroupBy(d => d.RelativePath[..d.RelativePath.IndexOf('/', StringComparison.Ordinal)]).Select(g => (g.Key, g.Count())));
+        Assert.Equal(5000, first.Select(d => d.RelativePath).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal("technical-docs/technical-docs-2000.md", first.Last(d => d.RelativePath.StartsWith("technical-docs/", StringComparison.Ordinal)).RelativePath);
+        Assert.Equal(first.Select(d => d.RelativePath), second.Select(d => d.RelativePath));
+        Assert.True(first.Zip(second).All(p => p.First.Bytes.AsSpan().SequenceEqual(p.Second.Bytes)));
+        Assert.All(first, d => Assert.StartsWith("---\nid: ", Encoding.UTF8.GetString(d.Bytes), StringComparison.Ordinal));
+        // A different seed is a different corpus.
+        Assert.False(first[0].Bytes.AsSpan().SequenceEqual(DatasetGenerator.Enumerate(7, DatasetSize.Large).First().Bytes));
+    }
+
+    [Fact]
+    public void The_first_documents_of_the_large_corpus_are_the_small_corpus()
+    {
+        // Same per-silo seeds and generators: the large corpus extends the small one.
+        var small = DatasetGenerator.Enumerate(42, DatasetSize.Small).ToList();
+        var large = DatasetGenerator.Enumerate(42, DatasetSize.Large).ToList();
+        var firstHr = large.First(d => d.RelativePath == "hr-policies/hr-policies-0001.md");
+
+        Assert.Equal(small.First(d => d.RelativePath == "hr-policies/hr-policies-001.md").Bytes, firstHr.Bytes);
+    }
+
     private static void AssertSiloCount(string root, string silo, int expected)
     {
         var dir = Path.Combine(root, silo);

@@ -109,6 +109,16 @@ public interface IReceiptAwareErasureStore : IErasureStore
 /// <see cref="VectorStoreErasureStore"/>: no row of the subject is served by any
 /// generation, and no erased document is still published in the registry.
 /// </para>
+/// <para>
+/// <b>Exhaustive when the store can scroll.</b> A generation store that implements
+/// <see cref="IVectorStoreScroll"/> (in memory, Qdrant, pgvector) is read with its own
+/// cursor: every row the tenant-and-document filter matches is seen, so neither the
+/// erasure nor the count depends on one probe page. A store without it is probed by
+/// search; when a probe page comes back full and holds no row of the subject, later rows
+/// of the subject could sit beyond it, so <see cref="CountRemainingAsync"/> throws
+/// <see cref="ErasureVerificationInconclusiveException"/> instead of reporting zero, and
+/// <see cref="GdprDeletionPipeline"/> records the store as unverified.
+/// </para>
 /// </remarks>
 public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
 {
@@ -245,6 +255,12 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
                         break;   // the index turned out to be absent
                     }
                     first = false;
+                    if (found.Keys.Count == 0 && !found.Exhaustive && found.Served >= _pageSize)
+                    {
+                        // A full page of rows the subject does not own: rows of the subject
+                        // beyond it are not seen, so zero would be a claim nothing supports.
+                        throw new ErasureVerificationInconclusiveException(Name, generation.Id, _pageSize);
+                    }
                     remaining += found.Keys.Count;
                 }
             }
@@ -323,7 +339,7 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
     // The first probe of a generation, or null when the provisioner could not tell whether
     // the Failed generation's index exists and the backend now reports it missing. Any
     // other failure propagates.
-    private async Task<(int Served, IReadOnlyList<StorageKey> Keys)?> FirstProbeAsync(
+    private async Task<ProbePage?> FirstProbeAsync(
         OpenedIndex index,
         ErasureTarget target,
         IReadOnlyCollection<string> documentIds,
@@ -417,7 +433,15 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
                     return null;
                 }
                 first = false;
-                var (served, page) = found;
+                var (served, page, exhaustive) = found;
+                if (exhaustive)
+                {
+                    // The scroll saw every matching row: one delete erases them all.
+                    await store.DeleteByStorageKeyAsync(page, cancellationToken).ConfigureAwait(false);
+                    erased += page.Count;
+                    manifestKeys.ExceptWith(page);
+                    break;
+                }
                 if (page.Count == 0)
                 {
                     // Nothing of the subject on this page: deleting cannot make progress.
@@ -442,11 +466,12 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         return erased;
     }
 
-    // One probe page over one leg (the whole documents, or the partial ones): how many rows
-    // the store served, and the keys of those that are the subject's. The tenant is in the
-    // store filter, not only in the in-memory match, so another tenant's rows with the same
-    // document id never take a place on the page.
-    private async Task<(int Served, IReadOnlyList<StorageKey> Keys)> ProbeAsync(
+    // One probe over one leg (the whole documents, or the partial ones): how many rows the
+    // store served, the keys of those that are the subject's, and whether that was every
+    // matching row (a scroll) or one search page. The tenant is in the store filter, not
+    // only in the in-memory match, so another tenant's rows with the same document id never
+    // take a place on the page.
+    private async Task<ProbePage> ProbeAsync(
         IVectorStore store,
         ErasureTarget target,
         IReadOnlyCollection<string> documentIds,
@@ -455,13 +480,30 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
         string[] ids = [.. documentIds];
         var tenant = target.TenantId;
         var filter = MetadataFilter.Where(m => ids.Contains(m.Id) && (m.TenantId == tenant || m.TenantId == null));
+        if (store is IVectorStoreScroll scroll)
+        {
+            var served = 0;
+            var keys = new HashSet<StorageKey>();
+            await foreach (var chunk in scroll.ScrollAsync(filter, cancellationToken).ConfigureAwait(false))
+            {
+                served++;
+                if (target.Matches(chunk))
+                {
+                    keys.Add(chunk.StorageKey);
+                }
+            }
+            return new ProbePage(served, [.. keys], Exhaustive: true);
+        }
         var hits = await store.SearchAsync(_probeVector, _pageSize, filter, cancellationToken).ConfigureAwait(false);
-        return (hits.Count, [.. hits
+        return new ProbePage(hits.Count, [.. hits
             .Select(h => h.Chunk)
             .Where(c => target.Matches(c))
             .Select(c => c.StorageKey)
-            .Distinct()]);
+            .Distinct()], Exhaustive: false);
     }
+
+    // What one probe saw. Exhaustive: the store scrolled every matching row.
+    private readonly record struct ProbePage(int Served, IReadOnlyList<StorageKey> Keys, bool Exhaustive);
 
     // Tombstone the document, then mark every revision Collected (its rows are gone).
     private async Task MarkErasedAsync(DocumentKey key, CancellationToken cancellationToken)
@@ -557,5 +599,58 @@ public sealed class GenerationAwareErasureStore : IReceiptAwareErasureStore
             }
             return PartialDocuments.TryGetValue(chunk.DocumentId, out var chunkIds) && chunkIds.Contains(chunk.ChunkId);
         }
+    }
+}
+
+/// <summary>
+/// An erasure store could not verify that the subject's rows are gone: a search probe
+/// page came back full of rows the subject does not own, and the store has no cursor
+/// (<see cref="IVectorStoreScroll"/>) to read past it. The store is left unverified,
+/// so the erasure is reported as partial instead of complete.
+/// </summary>
+public sealed class ErasureVerificationInconclusiveException : InvalidOperationException
+{
+    /// <summary>Create the exception for <paramref name="storeName"/> and the generation it could not verify.</summary>
+    /// <param name="storeName">The erasure store.</param>
+    /// <param name="generationId">The generation it could not verify; <see langword="null"/> for a single-index store.</param>
+    /// <param name="pageSize">The probe page size that came back full.</param>
+    public ErasureVerificationInconclusiveException(string storeName, string? generationId, int pageSize)
+        : base(Describe(storeName, generationId, pageSize))
+    {
+        StoreName = storeName;
+        GenerationId = generationId;
+    }
+
+    /// <summary>Create the exception with a default message.</summary>
+    public ErasureVerificationInconclusiveException()
+        : this("unknown", null, 0)
+    {
+    }
+
+    /// <summary>Create the exception with a message.</summary>
+    public ErasureVerificationInconclusiveException(string message)
+        : base(message)
+    {
+        StoreName = "unknown";
+    }
+
+    /// <summary>Create the exception with a message and an inner exception.</summary>
+    public ErasureVerificationInconclusiveException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+        StoreName = "unknown";
+    }
+
+    /// <summary>The store that could not verify.</summary>
+    public string StoreName { get; }
+
+    /// <summary>The generation it could not verify; <see langword="null"/> for a single-index store.</summary>
+    public string? GenerationId { get; }
+
+    private static string Describe(string storeName, string? generationId, int pageSize)
+    {
+        var what = generationId is null ? "its index" : $"generation '{generationId}'";
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"Erasure store '{storeName}' cannot verify {what}: a probe page of {pageSize} row(s) held no row of the subject and the store has no scroll cursor, so rows beyond it are unseen. Verify with the backend's scroll or count API, or raise the probe page size.");
     }
 }

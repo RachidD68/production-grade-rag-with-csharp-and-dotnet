@@ -64,3 +64,25 @@ workflow run span, for one, is now `invoke_workflow <name>`, tagged
 `gen_ai.workflow.name` (the MAF 1.28 rename recorded in
 `docs/qualification/maf-1.28.md`). SmartDocs never emits it, because its
 workflows are not built with `WorkflowBuilder.WithOpenTelemetry()`.
+
+## Notes moved from the chapter (2026-11-25)
+
+- **Mem0Provider.** The first edition wired a `Mem0Provider` for long-term
+  memory. Its package has not followed the framework's 1.x releases, so the
+  companion code no longer references it. Any memory backend that implements
+  `AIContextProvider` plugs into `SmartDocsAgent.CreateWithMemory` without a
+  change to the agent code.
+- **The first-edition memory bug.** The first edition's provider overrode
+  `InvokingCoreAsync` and returned only its memory message; because the agent
+  replaces its request with whatever that hook returns, the question, history,
+  tools and instructions were silently dropped. The second edition overrides
+  `ProvideAIContextAsync` and `StoreAIContextAsync`, and a unit test pins that
+  the provider returns only its own contribution.
+- **Run options.** `RetrievalContextRunOptions.With` stores the caller's
+  context in `AgentRunOptions.AdditionalProperties`, which trusted host code sets
+  and the model never sees.
+- **Package status, read from nuget.org on 2026-11-25.** `Microsoft.Agents.AI.Harness`
+  1.28.0 is stable (first stable version 1.14.0). `Microsoft.Agents.AI.Hyperlight`,
+  `Microsoft.Agents.AI.LocalCodeAct`, `Microsoft.Agents.AI.A2A` and
+  `Microsoft.Agents.AI.DevUI` ship only `-preview` versions (latest
+  1.28.0-preview.261106.1).

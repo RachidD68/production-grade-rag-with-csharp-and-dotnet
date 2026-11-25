@@ -1,6 +1,6 @@
 # Chapter reference
 
-Detailed reference material moved out of the book's chapters; one file per chapter or appendix that needed one (Chapter 19 has none; Chapter 23 has two).
+Detailed reference material moved out of the book's chapters; one file per chapter or appendix that needed one (Chapter 19 has none; Chapters 1, 23 and 24 have two, Chapter 2 has four).
 
 The second edition keeps each chapter centered on a decision, a failure mode, a
 measurement and a path through the code. The lower-level material that used to
@@ -16,8 +16,10 @@ numbers in the book's chapter registry.
 |---|---|---|
 | Chapter 1, Choosing RAG for the Right Problem | [ch01-hello-world-wiring.md](ch01-hello-world-wiring.md) | Two details of the Hello World wiring |
 | Chapter 1, Choosing RAG for the Right Problem | [ch01-rag-evolution-timeline.md](ch01-rag-evolution-timeline.md) | The RAG evolution timeline |
+| Chapter 2, The .NET Toolkit and Reproducible Environments | [ch02-cohort-history.md](ch02-cohort-history.md) | How the dependency cohort got here |
 | Chapter 2, The .NET Toolkit and Reproducible Environments | [ch02-maf-preview-breaks.md](ch02-maf-preview-breaks.md) | Moving off a MAF preview |
 | Chapter 2, The .NET Toolkit and Reproducible Environments | [ch02-package-map.md](ch02-package-map.md) | The package map |
+| Chapter 2, The .NET Toolkit and Reproducible Environments | [ch02-solution-layout.md](ch02-solution-layout.md) | The solution layout, project by project |
 | Chapter 3, Your First Measured RAG Baseline | [ch03-run-records.md](ch03-run-records.md) | Run records and retrieval units |
 | Chapter 4, Embeddings and Retrieval Benchmarks | [ch04-embedding-service-internals.md](ch04-embedding-service-internals.md) | EmbeddingService and EmbeddingCache internals |
 | Chapter 5, Document Contracts and Reliable Ingestion | [ch05-registry-reference.md](ch05-registry-reference.md) | Document contract and registry details |
@@ -40,11 +42,14 @@ numbers in the book's chapter registry.
 | Chapter 23, Evaluation and Release Decisions | [ch23-evaluation-types.md](ch23-evaluation-types.md) | SmartDocs evaluation types and sources |
 | Chapter 23, Evaluation and Release Decisions | [ch23-meai-evaluation-catalog.md](ch23-meai-evaluation-catalog.md) | The Microsoft.Extensions.AI.Evaluation catalog |
 | Chapter 24, Latency, Cost, Caching, and Backpressure | [ch24-performance-types.md](ch24-performance-types.md) | Performance registration, policies and telemetry types |
+| Chapter 24, Latency, Cost, Caching, and Backpressure | [ch24-vendor-pricing-2026-11.md](ch24-vendor-pricing-2026-11.md) | Vendor prices and prompt-caching rules (November 2026) |
 | Chapter 25, Freshness, Generations, and Model Migration | [ch25-freshness-types.md](ch25-freshness-types.md) | Freshness, backfill and erasure types |
 | Chapter 26, Security Testing and Incident Response | [ch26-security-reference.md](ch26-security-reference.md) | Security frameworks, approval guarantees and keyless wiring |
 | Chapter 27, Governance and Evidence of Compliance | [ch27-governance-reference.md](ch27-governance-reference.md) | High-risk conformity steps, the Annex IV dossier and catalog tooling |
 | Chapter 28, Production Failure Labs | [ch28-failure-lab-internals.md](ch28-failure-lab-internals.md) | Failure-lab build and evidence details |
 | Chapter 29, The Reproducible Production Capstone | [ch29-capstone-reference.md](ch29-capstone-reference.md) | Composition types, the Azure resource list, packaging and wiring notes |
+| Appendix A, Solutions | [appa-solutions-listings.md](appa-solutions-listings.md) | Reader-code listings for the worked solutions |
+| Appendix C, Backend Comparison Workbook | [appc-comparison-workbook.md](appc-comparison-workbook.md) | The backend comparison workbook |
 | Appendix D, Embedding Experiment Protocol | [appd-embedding-landscape-2026-11.md](appd-embedding-landscape-2026-11.md) | The embedding landscape, November 2026 |
 | Appendix E, Python to .NET Rosetta | [appe-python-rosetta-notes.md](appe-python-rosetta-notes.md) | Python-to-.NET Rosetta notes |
 | Appendix F, Companion Repository Guide | [appf-per-chapter-code-map.md](appf-per-chapter-code-map.md) | Per-chapter code map |

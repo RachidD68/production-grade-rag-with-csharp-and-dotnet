@@ -17,8 +17,9 @@ namespace SmartDocs.Retrieval.VectorStores;
 /// <c>doc-1#0</c> and two versions of one chunk live side by side.
 /// <see cref="DeleteAsync"/> removes unstamped rows only;
 /// <see cref="DeleteByStorageKeyAsync"/> removes any row by its full key.
+/// <see cref="ScrollAsync"/> returns every row a filter matches, in insertion order.
 /// </remarks>
-public sealed class InMemoryVectorStore : IVectorStore
+public sealed class InMemoryVectorStore : IVectorStore, IVectorStoreScroll
 {
     private readonly List<EmbeddedChunk> _chunks = [];
     private readonly Lock _lock = new();
@@ -81,6 +82,24 @@ public sealed class InMemoryVectorStore : IVectorStore
             .ToList();
 
         return Task.FromResult<IReadOnlyList<RetrievalResult>>(ranked);
+    }
+
+    /// <inheritdoc />
+    public async IAsyncEnumerable<DocumentChunk> ScrollAsync(
+        MetadataFilter? filter = null,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        EmbeddedChunk[] snapshot;
+        lock (_lock) { snapshot = [.. _chunks]; }
+        foreach (var c in snapshot)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (filter is null || filter.Matches(c.Chunk.Metadata))
+            {
+                yield return c.Chunk;
+            }
+        }
+        await Task.CompletedTask.ConfigureAwait(false);
     }
 
     /// <inheritdoc />

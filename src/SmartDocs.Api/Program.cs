@@ -28,11 +28,15 @@ using SmartDocs.Generation;
 using SmartDocs.Operations.Budgeting;
 using SmartDocs.Performance;
 using SmartDocs.Performance.Conversations;
+using SmartDocs.Performance.Observability;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddOpenApi();
 builder.Services.AddSmartDocsCore(builder.Configuration);
+// The SmartDocs meters (cost, cache lookups, audit-writer lag, online faithfulness) and the
+// pipeline trace source; exported over OTLP when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+builder.Services.AddSmartDocsTelemetryWithExport(builder.Configuration);   // calls AddSmartDocsTelemetry()
 
 // --- Ch 25 production hardening -------------------------------------------------
 

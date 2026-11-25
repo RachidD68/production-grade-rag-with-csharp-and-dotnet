@@ -73,8 +73,67 @@ changes a line of the SmartDocs client (`samples/McpServer/Client.cs`). See
 
 ## Security record
 
-GHSA-x863-g495-4cjc (high, published 2026-11-03) affects
-ModelContextProtocol.AspNetCore before 2.3.1 for stateful sessions whose principal
-has no NameIdentifier, sub or UPN claim. Fixed in 2.3.1 and kept in 2.4.0 (the
+GHSA-x863-g495-4cjc (high, published 2026-11-03, "Missing user ID claims collapse
+authenticated principals and allow MCP session hijacking") affects
+ModelContextProtocol.AspNetCore `>= 2.0.0-preview.1, < 2.3.1` (and `< 1.4.2` on the
+1.x line) for stateful sessions whose principal has no NameIdentifier, sub or UPN
+claim. Source: https://github.com/modelcontextprotocol/csharp-sdk/security/advisories/GHSA-x863-g495-4cjc
+(checked 2026-11-25). Fixed in 2.3.1 and kept in 2.4.0 (the
 pin); the SmartDocs HTTP host runs stateless, so it is not exposed. Recorded in
 ADR-0019 and `docs/qualification/maf-1.28.md`.
+
+## What the 2026-07-28 revision changed (moved from the chapter, 2026-11-25)
+
+Checked on 2026-11-25 against the official changelog,
+https://modelcontextprotocol.io/specification/2026-07-28/changelog.md, and the .NET
+blog announcement of SDK 2.0 (2026-07-28),
+https://devblogs.microsoft.com/dotnet/announcing-v20-of-the-official-mcp-csharp-sdk/.
+
+- **Handshake removed.** Before this revision the two sides negotiated through a
+  three-message `initialize` / `notifications/initialized` exchange that opened a
+  session. It is gone: every request carries `io.modelcontextprotocol/protocolVersion`
+  and the client capabilities in `_meta`, and `server/discover` (which servers MUST
+  implement) advertises versions, capabilities and identity. The server identity is
+  a SHOULD, which is why `McpClient.ServerInfo` is nullable in the SDK
+  (`client.ServerInfo?.Name ?? "Unknown server"`).
+- **Sessions removed from Streamable HTTP.** No `Mcp-Session-Id` header, no
+  standalone GET stream, no `Last-Event-ID` resumption. A broken stream loses the
+  in-flight request and the client re-issues it with a new id.
+- **Callbacks replaced by MRTR.** Server-initiated `roots/list`,
+  `sampling/createMessage` and `elicitation/create` are replaced by multi round-trip
+  requests (`InputRequiredResult`, `resultType: "input_required"`). Roots, Sampling
+  and Logging are Deprecated under the new feature-lifecycle policy, which sets a
+  minimum twelve-month deprecation window; `ping` and `logging/setLevel` are removed.
+- **HTTP+SSE.** The older two-endpoint HTTP+SSE transport (deprecated since
+  2025-03-26) is reclassified as Deprecated. WebSocket was never part of the spec.
+- **Routing headers.** `Mcp-Method` and `Mcp-Name` are required on Streamable HTTP
+  POSTs; a header that disagrees with the body is `HeaderMismatch` (`-32020`).
+- **Cacheable results.** `ttlMs` and `cacheScope` are required on discover, list and
+  read results (`ICacheableResult` in the SDK).
+
+## Client API notes
+
+- The `McpClientFactory` type from 1.x-era samples is gone; `McpClient.CreateAsync`
+  is the entry point.
+- OpenTelemetry span names are moving onto the GenAI semantic conventions
+  (`mcp.method.name` next to `gen_ai.tool.name`); read them from a live trace before
+  writing dashboard queries.
+
+## Boundary tests, by name
+
+The chapter names the rules; these are the tests that pin them.
+
+- `tests/SmartDocs.UnitTests/Mcp/SearchToolAuthorizationTests`:
+  `SearchAndRerank_never_sends_a_chunk_outside_the_caller_scope_to_the_reranker`
+  (a `RecordingReranker` sees only Public hits when the five nearest chunks are
+  Internal), `SearchAndRerank_returns_k_authorized_hits_when_the_nearest_chunks_are_restricted`,
+  and two tests that, with `RerankingMiddleware` registered, `search` never reranks
+  and `search_and_rerank` reranks exactly once.
+- `tests/SmartDocs.UnitTests/Mcp/McpBoundaryTests`: for example
+  `Search_returns_only_the_callers_tenant_when_two_tenants_own_the_same_document_id`
+  and `Every_tool_denies_a_call_that_has_no_retrieval_context`.
+- Revocation SLA (also in `McpBoundaryTests`): `After_a_revocation_the_same_context_is_served_inside_the_TTL_and_denied_after_it`
+  (FileEntitlementSource two-second reload plus the guard's thirty-second TTL).
+- Integration (`tests/SmartDocs.IntegrationTests/Mcp/`): `McpServerSmokeTests` (all five tools advertised; `search` and
+  `search_and_rerank` return hits) and `McpHttpBoundaryTests` (the two-tenant output
+  shown in the chapter).

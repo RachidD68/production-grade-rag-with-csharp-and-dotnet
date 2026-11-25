@@ -20,9 +20,10 @@ Check the release notes of the server you run; the companion repo pins
   tracker (the map from point ids to internal offsets, historically about 52
   bytes per point in RAM) and made inline vectors follow the HNSW index's tier,
   which can raise RAM use on upgrade. Check node memory before and after.
-- **Search API.** 1.19 removed the old `/search` REST endpoints. SmartDocs
-  searches through `QueryAsync` (the Universal Query API), not the obsolete
-  `SearchAsync` overload.
+- **Search API.** 1.19 dropped the deprecated search endpoints from its REST
+  (OpenAPI) specification and deprecated them in gRPC (per the 1.19.0 release
+  notes, checked 2026-11-25). SmartDocs searches through `QueryAsync` (the
+  Universal Query API), not the obsolete `SearchAsync` overload.
 - **ACORN (1.16 and later).** An opt-in, per-query filtered-search mode for
   filters the payload index cannot help with: when a neighbor is filtered out,
   it also examines neighbors of neighbors. In Qdrant's benchmark it cost about

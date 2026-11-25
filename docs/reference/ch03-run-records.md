@@ -101,6 +101,58 @@ fixed `RetrievalEvaluator` credits each relevant key once, at its first slot.
 counterexamples: A#0, A#1 against {A} at K = 2 now scores nDCG 1.0 with
 precision 0.5, and A three times against {A, B} scores 0.6131.
 
+## The credit-once loop
+
+*Moved out of the book on 2026-11-25.* The fixed evaluator walks the top-K
+slots once and credits each relevant key at its first slot; the ideal is built
+from the same keys:
+
+```csharp
+// from src/SmartDocs.Evaluation/RetrievalEvaluator.cs
+// Walk the top-K slots once; credit each relevant key at its first slot.
+var credited = new HashSet<string>(StringComparer.Ordinal);
+double dcg = 0;
+int firstRelevantRank = 0;
+int slots = Math.Min(k, hits.Count);
+for (int i = 0; i < slots; i++)
+{
+    var key = relevanceKey(hits[i]);
+    if (!relevant.Contains(key) || !credited.Add(key))
+    {
+        continue;
+    }
+    dcg += 1.0 / Math.Log2(i + 2);
+    if (firstRelevantRank == 0)
+    {
+        firstRelevantRank = i + 1;
+    }
+}
+
+double idcg = 0;
+for (int i = 0; i < Math.Min(k, relevant.Count); i++)
+{
+    idcg += 1.0 / Math.Log2(i + 2);
+}
+```
+
+## The run header line
+
+*Moved out of the book on 2026-11-25.* Line 1 of a `JsonlEvalResultRecorder`
+file holds the schema version and the `EvalRunIdentity`. The header of the
+sample's K=5 run (2026-11-22), spread out for print:
+
+```json
+{"schemaVersion":4,
+ "identity":{
+   "runId":"baseline-k5-20261122T184923Z-9eac2acb",
+   "goldSetName":"smartdocs-hr",
+   "goldSetSha256":"sha256:83558e25432a86c278546c490edbabda92a23847363a7c4b7e5c5cda91b64a5b",
+   "corpusFingerprint":"sha256:331dac692bfa3056f35229c734de5e9328826cb97c7bb35d228be99402447d03",
+   "k":5,
+   "generator":"offline-extractive",
+   "judge":"sample-word-overlap", ...}}
+```
+
 ## Passage-level evaluation
 
 For passage-level evaluation, pass a relevance key of

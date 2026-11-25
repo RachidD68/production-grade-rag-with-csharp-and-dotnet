@@ -242,6 +242,24 @@ public sealed class CachedDependencyTracker
         }
     }
 
+    /// <summary>
+    /// Every tracked cache key, removed from the index: what a generation move or a
+    /// listener resync evicts. Rows registered through <see cref="RegisterDocumentChunks"/>
+    /// stay known; they are bounded by the corpus and cite no entry.
+    /// </summary>
+    public IReadOnlyCollection<string> DrainAll()
+    {
+        lock (_gate)
+        {
+            var keys = _entries.Keys.ToArray();
+            foreach (var key in keys)
+            {
+                RemoveEntry(key);
+            }
+            return keys;
+        }
+    }
+
     // Caller holds _gate.
     private HashSet<string> Drain(IEnumerable<StorageKey> storageKeys)
     {

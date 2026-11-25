@@ -86,3 +86,59 @@ public interface IErasureTombstoneLog
     IAsyncEnumerable<ErasureTombstone> ReadSinceAsync(long afterSequence, CancellationToken cancellationToken = default);
 }
 ```
+
+## Legal sources checked for the chapter (2026-11-25)
+
+- **AI Act timeline.** The Commission's AI Act page
+  (https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai,
+  last updated 25 November 2026) gives: prohibited practices and AI literacy from
+  2 February 2025; GPAI and governance from 2 August 2025; general application
+  and Article 50 from 2 August 2026; Annex III high-risk from 2 December 2027 and
+  Annex I high-risk from 2 August 2028, both moved by the AI Omnibus, which it
+  says entered into force on 27 July 2026.
+- **Digital Omnibus on AI** is Regulation (EU) 2026/1744, published in the
+  Official Journal on 24 July 2026. Systems generating synthetic content that
+  were on the market before 2 August 2026 have until 2 December 2026 for the
+  Article 50(2) marking duty (law-firm summaries of the published text, e.g.
+  Orrick, July 2026; Cuatrecasas; Garrigues). Garrigues reports that the AI
+  literacy duty now centers on adopting measures that support literacy; the
+  Commission page does not describe that change, so read the consolidated
+  Article 4 yourself.
+- **AI Act articles** (EUR-Lex, Regulation (EU) 2024/1689, and the Commission's
+  AI Act Service Desk): Article 25 (rebranding, substantial modification or a
+  change of intended purpose that makes a system high-risk turns the actor into
+  a provider); Article 26(6) (deployer logs kept at least six months); Article 27
+  (FRIA for bodies governed by public law, private entities providing public
+  services, and deployers of Annex III points 5(b) and (c)); Article 43
+  (internal control for Annex III points 2 to 8); Article 73 (15 days; 10 days
+  after a death; 2 days for a widespread infringement or an Article 3(49)(b)
+  critical-infrastructure incident; an incomplete initial report is allowed);
+  Article 86 (explanation of an Annex III deployer decision, point 2 excluded).
+- **GDPR** (EUR-Lex, Regulation (EU) 2016/679): Article 6(1) six lawful bases;
+  Article 12(3) one month, extendable by two further months with notice and
+  reasons inside the first month; Article 17(3) exceptions (a) to (e); Article 30
+  records of processing; Article 33(1) 72 hours where feasible, unless the
+  breach is unlikely to result in a risk; Article 34 communication when the risk
+  is high; Article 35 DPIA before processing likely to result in a high risk.
+
+## Details that moved out of the chapter (2026-11-25)
+
+- `CitationPipeline.ExtractCitations` maps each `[Source N]` marker to a
+  `Citation` pinning chunk id, document id, tenant, document version, index
+  generation and the SHA-256 of the chunk text; a marker with no source becomes
+  an `InvalidMarker` citation. The `ChainStep` also reports the generation the
+  answer read, so a re-embedding of the same version is not mistaken for changed
+  evidence. The sample's trace for `q-1001` prints
+  `[Source 1] hr-001#0 ... signature valid: True, generation g-20261120-002`.
+- A permitted citation whose row hash changed comes back from
+  `ExplanationPanel.RenderReplayAsync` as `ChangedSinceAnswer`, not `Withheld`.
+- `ErasureExtension` refuses an empty reason. `GenerationAwareErasureStore`
+  refuses to run without a recorded tenant (`InMemorySubjectDataInventory.SetTenant`
+  in the sample) and skips a `Failed` generation only when its provisioner's
+  `ExistsAsync` reports no physical index (`indexAbsent` on the receipt).
+- The full per-store erasure output of the sample also lists `document-records`
+  (1), `chunk-lookup` (1), `graph-store` (1), `conversation-state` (1) and
+  `agent-sessions` (2), each `remaining 0 verified True`.
+- For an EU deployment the usual Microsoft baseline is the EU Data Boundary
+  (customer data and processing within the EU and EFTA); the templates'
+  `dataResidency` parameter takes `eu` or `us`.

@@ -182,6 +182,13 @@ public sealed class KeyedErasureStore : IErasureStore
 /// snapshot keep the old points until they age out. Backups and snapshots are out
 /// of scope of the receipt; re-apply the erasure log after any restore.
 /// </para>
+/// <para>
+/// A store that implements <see cref="IVectorStoreScroll"/> is read with its cursor, so
+/// the erasure and the count see every matching row. Over a store without one, a probe
+/// page that comes back full with no row of the subject makes
+/// <see cref="CountRemainingAsync"/> throw <see cref="ErasureVerificationInconclusiveException"/>:
+/// the store is reported unverified rather than verified on what one page shows.
+/// </para>
 /// </remarks>
 public sealed class VectorStoreErasureStore : IErasureStore
 {
@@ -241,17 +248,18 @@ public sealed class VectorStoreErasureStore : IErasureStore
         var erased = 0;
 
         // Page through the matches: delete one page, search again, until a search
-        // returns nothing new. The guard stops a store that ignores deletes.
+        // returns nothing new. The guard stops a store that ignores deletes. A store that
+        // scrolls returns every match at once, so one pass erases them all.
         for (var guard = 0; guard < 10_000; guard++)
         {
-            var page = await MatchesAsync(footprint, cancellationToken).ConfigureAwait(false);
+            var (_, page, exhaustive) = await MatchesAsync(footprint, cancellationToken).ConfigureAwait(false);
             if (page.Count == 0)
             {
                 break;
             }
             await _vector.DeleteByStorageKeyAsync(page, cancellationToken).ConfigureAwait(false);
             erased += page.Count;
-            if (page.Count < _pageSize)
+            if (exhaustive || page.Count < _pageSize)
             {
                 break;
             }
@@ -260,10 +268,19 @@ public sealed class VectorStoreErasureStore : IErasureStore
     }
 
     /// <inheritdoc />
+    /// <exception cref="ErasureVerificationInconclusiveException">
+    /// The store cannot scroll and a probe page came back full of rows the subject does
+    /// not own, so rows of the subject beyond it are not seen.
+    /// </exception>
     public async Task<int> CountRemainingAsync(string subjectId, CancellationToken cancellationToken = default)
     {
         var footprint = await FootprintAsync(subjectId, cancellationToken).ConfigureAwait(false);
-        return (await MatchesAsync(footprint, cancellationToken).ConfigureAwait(false)).Count;
+        var (served, keys, exhaustive) = await MatchesAsync(footprint, cancellationToken).ConfigureAwait(false);
+        if (keys.Count == 0 && !exhaustive && served >= _pageSize)
+        {
+            throw new ErasureVerificationInconclusiveException(Name, generationId: null, _pageSize);
+        }
+        return keys.Count;
     }
 
     private async Task<SubjectDataFootprint> FootprintAsync(string subjectId, CancellationToken cancellationToken)
@@ -272,14 +289,17 @@ public sealed class VectorStoreErasureStore : IErasureStore
         return await _inventory.GetAsync(subjectId, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<IReadOnlyList<StorageKey>> MatchesAsync(SubjectDataFootprint footprint, CancellationToken cancellationToken)
+    // The subject's rows the store serves: how many rows the probe read, the subject's keys
+    // among them, and whether the probe saw every matching row (a scroll) or one page.
+    private async Task<(int Served, IReadOnlyList<StorageKey> Keys, bool Exhaustive)> MatchesAsync(
+        SubjectDataFootprint footprint, CancellationToken cancellationToken)
     {
         var ownedDocs = footprint.SourceDocumentIds.ToHashSet(StringComparer.Ordinal);
         var listedChunks = footprint.Chunks.Select(c => c.ChunkId).ToHashSet(StringComparer.Ordinal);
         string[] docIds = [.. ownedDocs.Concat(footprint.Chunks.Select(c => c.DocumentId)).Distinct(StringComparer.Ordinal)];
         if (docIds.Length == 0)
         {
-            return [];
+            return (0, [], true);
         }
 
         // A document id is unique only within a tenant: the tenant clause keeps another
@@ -295,13 +315,29 @@ public sealed class VectorStoreErasureStore : IErasureStore
         var filter = tenant is null
             ? MetadataFilter.Where(m => docIds.Contains(m.Id) && m.TenantId == null)
             : MetadataFilter.Where(m => docIds.Contains(m.Id) && (m.TenantId == tenant || m.TenantId == null));
+        bool IsSubjects(DocumentChunk c) =>
+            (c.Metadata.TenantId is null || string.Equals(c.Metadata.TenantId, tenant, StringComparison.Ordinal))
+            && (ownedDocs.Contains(c.DocumentId) || listedChunks.Contains(c.ChunkId));
+        if (_vector is IVectorStoreScroll scroll)
+        {
+            var served = 0;
+            var keys = new HashSet<StorageKey>();
+            await foreach (var chunk in scroll.ScrollAsync(filter, cancellationToken).ConfigureAwait(false))
+            {
+                served++;
+                if (IsSubjects(chunk))
+                {
+                    keys.Add(chunk.StorageKey);
+                }
+            }
+            return (served, [.. keys], true);
+        }
         var hits = await _vector.SearchAsync(_probeVector, _pageSize, filter, cancellationToken).ConfigureAwait(false);
-        return [.. hits
+        return (hits.Count, [.. hits
             .Select(h => h.Chunk)
-            .Where(c => c.Metadata.TenantId is null || string.Equals(c.Metadata.TenantId, tenant, StringComparison.Ordinal))
-            .Where(c => ownedDocs.Contains(c.DocumentId) || listedChunks.Contains(c.ChunkId))
+            .Where(IsSubjects)
             .Select(c => c.StorageKey)
-            .Distinct()];
+            .Distinct()], false);
     }
 
     // A footprint without a tenant can address only unstamped rows. A stamped row of a

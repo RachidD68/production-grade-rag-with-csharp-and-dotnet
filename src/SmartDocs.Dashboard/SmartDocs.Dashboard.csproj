@@ -6,4 +6,9 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- The Evaluation page reads eval-runner run records through the evaluation library. -->
+    <ProjectReference Include="..\SmartDocs.Evaluation\SmartDocs.Evaluation.csproj" />
+  </ItemGroup>
+
 </Project>

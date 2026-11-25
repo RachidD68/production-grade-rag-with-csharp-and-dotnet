@@ -89,3 +89,35 @@ These are summarized here and recorded in full in `docs/production-readiness.md`
   erasures are verified one probe page at a time.
 - No cross-process cache eviction: a publish evicts dependent cache entries only
   in the publishing process.
+
+## Known limits recorded on 2026-11-25
+
+The chapter states these limits in one neutral sentence each. This is the
+detail as of `edition-2` at `ef9092a`; update or remove an entry when the code
+that closes it lands.
+
+- **PostgreSQL generations.** `PostgresGenerationPointer` and a retriever that
+  reads the pinned table name exist, but no `IGenerationIndexProvisioner`
+  creates or drops a table per generation, so the reindex tool cannot build,
+  publish or collect a pgvector generation. Create and drop the per-generation
+  table yourself, or implement the provisioner.
+- **Qdrant hybrid generations from the reindex tool.**
+  `QdrantGenerationIndexProvisioner` has a hybrid mode, but
+  `ReindexBackend.Select` constructs it without `QdrantHybridVectors`, and
+  `IndexGenerationSpec` does not record the vector layout, so a generation the
+  tool builds is single-vector. Build hybrid generations from code that
+  registers `QdrantHybridVectors` (`AddSmartDocsQdrantGenerations`).
+- **Cross-process cache eviction.** `CachedDependencyTracker` lives in one
+  process, so a publish evicts only the entries the publishing process
+  registered. The reindex job and a separate ingest host publish in their own
+  process; the API instances' entries fall back to their TTL (still safe: the
+  generation is in every partition key and every hit is reauthorized). Keep
+  TTLs short, or broadcast publications (Redis pub/sub, Service Bus) to an
+  `ICacheInvalidator` in every instance. The process-local `QueryCache` is not
+  tracked, and no host composes it.
+- **Partial-erasure verification.** `IVectorStore` has no cursor or offset, so
+  the generation-aware store's `CountRemainingAsync` probes one page at a time
+  by filter. A whole-document erasure always converges; for a partial erasure,
+  unlisted rows that fill a full probe page can hide later rows. Confirm with
+  the backend's own scroll or count API (Qdrant scroll, Azure AI Search
+  `$count`) before signing a receipt for a partial erasure.

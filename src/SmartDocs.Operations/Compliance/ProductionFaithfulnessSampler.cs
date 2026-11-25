@@ -70,7 +70,11 @@ public sealed record FaithfulnessSamplerOptions(double SampleRate = 0.005, doubl
 /// sampling decision, threshold, window, and clock are all injectable so the
 /// component is deterministic offline: pass a seeded RNG and a stub judge and the
 /// alert behavior is fully reproducible. Samples are kept in memory here; a
-/// production sink would persist them alongside the audit log.
+/// production sink would persist them alongside the audit log. Every score is
+/// recorded on <c>rag.faithfulness.sample</c> and every threshold crossing on
+/// <c>rag.faithfulness.alerts</c> (<see cref="SmartDocs.Generation.Observability.FaithfulnessMetrics"/>).
+/// In SmartDocs.Api it is hosted by <see cref="FaithfulnessSamplingService"/> behind
+/// <c>SmartDocs:Faithfulness:Sampling:Enabled</c>.
 /// </summary>
 public sealed class ProductionFaithfulnessSampler
 {
@@ -129,6 +133,7 @@ public sealed class ProductionFaithfulnessSampler
         }
 
         var score = await _judge.ScoreAsync(answer, cancellationToken).ConfigureAwait(false);
+        SmartDocs.Generation.Observability.FaithfulnessMetrics.Sample.Record(score);
         var now = _timeProvider.GetUtcNow();
         var sample = new FaithfulnessSample(answer.QueryId, score, now);
 
@@ -145,6 +150,7 @@ public sealed class ProductionFaithfulnessSampler
 
         if (rollingAverage < _options.Threshold)
         {
+            SmartDocs.Generation.Observability.FaithfulnessMetrics.Alerts.Add(1);
             await _alerts.AlertAsync(
                 new FaithfulnessAlert(rollingAverage, _options.Threshold, windowCount, now),
                 cancellationToken).ConfigureAwait(false);

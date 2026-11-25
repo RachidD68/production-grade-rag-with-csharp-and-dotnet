@@ -218,14 +218,19 @@ request `api://<client-id>/.default`.
 
 **One writer.** The document and generation registries are written by one
 process, the reindex job, and read lock-free by every API instance over the
-App Service `/home` mount (design Q6). After each API deployment (staging
-and prod), `deploy-prod.yml` publishes `tools/SmartDocs.Reindex`
-self-contained for linux-x64, ships it to `/home/site/tools/reindex` and runs
-one command through the Kudu command API:
-`<verb> --state /home/smartdocs --azure-search <searchEndpoint> --alias
-smartdocs`. The verb is the dispatch input `reindex_command` (default
-`status`, which only reports; building and publishing a generation are
-operator decisions, see the reindex cutover runbook). Kudu answers HTTP 200
+App Service `/home` mount (design Q6). The writer is a scheduled triggered
+WebJob of the production site: `deploy-prod.yml` (manual-only) publishes
+`tools/SmartDocs.Reindex` self-contained for linux-x64 and installs it with
+`deploy/webjobs/smartdocs-reindex/run.sh` on the schedule `main.bicep`
+outputs. Its settings (`enableScheduledReindex`, `REINDEX_MODE` = `maintain`
+or `rebuild`, `REINDEX_AUTO_PUBLISH`, the source folder, the spec model and
+chunker, the idle timeout) are in `deploy/modules/appService.bicep`, and the
+`reindex-failed` and `reindex-missed` alert rules watch its runs
+([operations/alerts.md](operations/alerts.md)). Publishing a generation stays
+an operator decision unless `REINDEX_AUTO_PUBLISH` is on (see the reindex
+cutover runbook). The dispatch input `reindex_command` is a manual fallback:
+it runs one verb through the Kudu command API with `--state /home/smartdocs
+--azure-search <searchEndpoint> --alias smartdocs`; Kudu answers HTTP 200
 whatever the command did, so the step reads `ExitCode` from the response and
 fails the deployment when it is not 0. The Bicep sets
 `SmartDocs__Generations__Alias=smartdocs`, the tool's default `--alias`

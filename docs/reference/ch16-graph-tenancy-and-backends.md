@@ -72,7 +72,8 @@ qualified, until you run it against your server.
 
 ## Server notes
 
-`docs/local-setup.md` and the Azure template use Neo4j 5.26 Community, the long-term-support line.
+`docs/local-setup.md` and the Azure template use Neo4j 5.26 Community, the long-term-support line
+(the final 5.x release; Neo4j states support until June 2028, checked 2026-11-25).
 Newer calendar-versioned Neo4j releases add a Cypher `SEARCH` clause (an alternative to the
 `db.index.fulltext.queryNodes` procedure the adapter calls, which is still supported) and
 property-based access control that can reference user tags. Neither is used by the adapter.
@@ -86,10 +87,48 @@ these has an adapter in the repository.
 
 ## `Neo4jContextProvider` (third party)
 
-Neo4j Labs publishes `Neo4j.AgentFramework.GraphRAG` on NuGet as a preview. Its
+Neo4j publishes `Neo4j.AgentFramework.GraphRAG` on NuGet as a prerelease (0.1.0-preview.2, last
+updated 2026-03-31, checked on nuget.org on 2026-11-25; source in the `neo4j-labs/neo4j-maf-provider`
+repository). Its
 `Neo4jContextProvider` is an `AIContextProvider`: you give it the driver, an index, an embedding
 generator, a `TopK`, and optionally a Cypher `RetrievalQuery` that expands each vector hit across
 the graph. It runs before every model call, whether the question is relational or not, and it
 knows nothing about `sd_*` provenance or tenants, so tenant scoping becomes the `RetrievalQuery`'s
 job. The repository does not reference it; test it against the Agent Framework packages pinned in
 `Directory.Packages.props` before adopting it.
+
+## Provenance keys and the incremental-ingest test
+
+Moved from the book chapter on 2026-11-25.
+
+```csharp
+// from src/SmartDocs.Retrieval/Graph/GraphProvenance.cs
+public const string KeyPrefix = "sd_";
+public const string ConfidentialityKey = "sd_confidentiality";
+public const string OfficeKey = "sd_office";
+// ...
+public const string TenantKey = "sd_tenant";
+public const string SourceChunksKey = "sd_sourceChunkIds";
+public const string SourceKeyPrefix = "sd_src:";
+public const string MixedScope = "Mixed";
+public const string MostRestrictiveLevel = "Confidential";
+```
+
+`sd_lastModified` and `sd_fiscalYear` carry the latest source date among a node's sources; each
+`sd_src:{tenantId}/{chunkId}` record keeps that chunk's own labels and date.
+
+```csharp
+// from tests/SmartDocs.UnitTests/Retrieval/GraphHardeningTests.cs
+await pipeline.IngestAsync([Chunk("acme-msa", "Acme contract worth 9.9M", confidentiality: "Restricted")]);
+await pipeline.IngestAsync([Chunk("acme-brochure", "Acme brochure", confidentiality: "Public", office: "London")]);
+// ...
+var summary = await lazy.SummarizeAsync("Tell me about Acme");
+Assert.Equal("Restricted", summary.Chunk.Metadata.ConfidentialityLevel);
+Assert.Equal(GraphProvenance.MixedScope, summary.Chunk.Metadata.Office);
+Assert.False(new SecurityContext("Internal").ToFilter().Matches(summary.Chunk.Metadata));
+```
+
+The tenant rule is pinned in `GraphUnificationTests.cs`: Acme ingested for `tenant-a`, an HR
+policy for `tenant-b`, and `RetrieveAsync("Tell me about Acme", 5)` inside a `tenant-b`
+`RetrievalContext` returns no hits. The endpoint rewrite (`DocumentToGraphPipeline.Resolve`) tries
+the chunk-local id, then the run's alias table, then `GraphProvenance.EntityId(tenant, id)`.
