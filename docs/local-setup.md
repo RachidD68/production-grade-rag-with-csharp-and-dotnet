@@ -142,9 +142,10 @@ Or use **Qdrant Cloud** and point the connection string at the managed endpoint.
 
 Used by the graph store and the GraphRAG retrievers (Chapters 16 and 20).
 
-1. Install **Neo4j Community 5.26** (the LTS line; the Azure template pins
-   `neo4j:5.26.32-community`) from <https://neo4j.com/download-center/>
-   (needs a JDK 17/21). Unzip, then drop the **APOC** plugin jar into `plugins/`
+1. Install **Neo4j Community** from <https://neo4j.com/download-center/>: the 5.26 LTS line
+   (the Azure template pins `neo4j:5.26.32-community`; Java 17 or 21) or a 2026.x release
+   (Java 21 or 25; the live run of 2026-11-26 used 2026.10.2 on a Temurin 21 JRE, with
+   `JAVA_HOME` pointing at it). Unzip, then drop the **APOC** plugin jar into `plugins/`
    and allow `apoc.*` in `conf/neo4j.conf`
    (`dbms.security.procedures.unrestricted=apoc.*`).
 2. Set the initial password and start it:
@@ -230,7 +231,8 @@ and the service is running:
 | `RUN_QDRANT_INTEGRATION=1` | Qdrant | 6334 |
 | `RUN_AZURE_SEARCH_INTEGRATION=1` | Azure AI Search | (cloud) |
 | `RUN_POSTGRES_INTEGRATION=1` + `POSTGRES_CONNECTION_STRING` | PostgreSQL + pgvector | 5432 |
-| `RUN_NEO4J_INTEGRATION=1` + `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD` | Neo4j 5 | 7687 |
+| `RUN_NEO4J_INTEGRATION=1` + `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD` | Neo4j 5.26 or 2026.x | 7687 |
+| `RUN_ONNX_INTEGRATION=1` + `ONNX_RERANKER_DIR` | none (a folder with the `bge-reranker-v2-m3` `model.onnx`, `model.onnx_data` and `sentencepiece.bpe.model`) | — |
 | `RUN_BUILD_LABS=1` | none (builds the version-pair lab twice) | — |
 
 ```powershell

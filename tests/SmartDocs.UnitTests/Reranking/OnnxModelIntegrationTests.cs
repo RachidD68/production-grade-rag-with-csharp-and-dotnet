@@ -1,22 +1,29 @@
 using SmartDocs.Reranking;
 using SmartDocs.Reranking.Onnx;
+using SmartDocs.TestSupport;
 
 namespace SmartDocs.UnitTests.Reranking;
 
 /// <summary>
-/// Integration coverage for the real ONNX cross-encoder. Skipped by default:
-/// it needs the bge-reranker-v2-m3 model files, which CI does not ship. Drop
-/// the exported <c>model.onnx</c> and <c>sentencepiece.bpe.model</c> next to the
-/// test binary (or edit the paths) and remove the Skip to exercise the genuine
-/// inference path end to end.
+/// Integration coverage for the real ONNX cross-encoder. Gated behind
+/// <c>RUN_ONNX_INTEGRATION=1</c> plus <c>ONNX_RERANKER_DIR</c>: a folder holding the exported
+/// bge-reranker-v2-m3 <c>model.onnx</c> (with its <c>model.onnx_data</c> when the export keeps
+/// the weights as external data) and the <c>sentencepiece.bpe.model</c> tokenizer. CI does
+/// not ship the model files, so the test is skipped there.
 /// </summary>
+[Trait("Category", "RealOnnx")]
 public sealed class OnnxModelIntegrationTests
 {
-    [Fact(Skip = "requires bge-reranker-v2-m3 model files")]
+    private const string GateVar = "RUN_ONNX_INTEGRATION";
+    private const string HowToRun = "set ONNX_RERANKER_DIR to a folder with the bge-reranker-v2-m3 model.onnx and sentencepiece.bpe.model";
+
+    [RequiresEnvFact(GateVar, HowToRun)]
     public void Scores_documents_with_real_model()
     {
-        const string onnxModelPath = "bge-reranker-v2-m3/model.onnx";
-        const string sentencePieceModelPath = "bge-reranker-v2-m3/sentencepiece.bpe.model";
+        var modelDir = Environment.GetEnvironmentVariable("ONNX_RERANKER_DIR");
+        Assert.False(string.IsNullOrWhiteSpace(modelDir), "ONNX_RERANKER_DIR must be set when the gate is on.");
+        var onnxModelPath = Path.Combine(modelDir!, "model.onnx");
+        var sentencePieceModelPath = Path.Combine(modelDir!, "sentencepiece.bpe.model");
 
         using var model = BgeOnnxCrossEncoderModel.Create(onnxModelPath, sentencePieceModelPath);
         var reranker = new OnnxCrossEncoderReranker(model);

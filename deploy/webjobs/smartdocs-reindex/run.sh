@@ -89,6 +89,11 @@ report() {
   safe_detail=$(printf '%s' "$detail" | tr '"\\' "''" | tr -d '\r\n')
   body=$(printf '[{"name":"Microsoft.ApplicationInsights.Event","time":"%s","iKey":"%s","data":{"baseType":"EventData","baseData":{"ver":2,"name":"smartdocs.reindex.run","properties":{"outcome":"%s","mode":"%s","generation":"%s","detail":"%s"}}}}]' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ikey" "$outcome" "$MODE" "$generation" "$safe_detail")
+  # Tests and local runs set SMARTDOCS_TELEMETRY_DRY_RUN=1: print the event, never send it.
+  if [ "${SMARTDOCS_TELEMETRY_DRY_RUN:-0}" = 1 ]; then
+    log "dry run: would POST to ${endpoint%/}/v2/track: $body"
+    return
+  fi
   curl -sS -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' \
     --data "$body" "${endpoint%/}/v2/track" || log "could not record the run in Application Insights"
 }
