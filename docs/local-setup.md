@@ -144,7 +144,7 @@ Used by the graph store and the GraphRAG retrievers (Chapters 16 and 20).
 
 1. Install **Neo4j Community** from <https://neo4j.com/download-center/>: the 5.26 LTS line
    (the Azure template pins `neo4j:5.26.32-community`; Java 17 or 21) or a 2026.x release
-   (Java 21 or 25; the live run of 2026-11-26 used 2026.10.2 on a Temurin 21 JRE, with
+   (Java 21 or 25; the live runs of 2026-11-26 used 2026.10.2 on a Temurin 25 JRE, with
    `JAVA_HOME` pointing at it). Unzip, then drop the **APOC** plugin jar into `plugins/`
    and allow `apoc.*` in `conf/neo4j.conf`
    (`dbms.security.procedures.unrestricted=apoc.*`).

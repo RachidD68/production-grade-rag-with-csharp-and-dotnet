@@ -14,7 +14,7 @@ day with every local gate open; nothing is carried over from an earlier record.
 | Source | branch `edition-2`, commit `d9169ca` plus the working tree that adds `PostgresVectorStoreConformanceTests` and the `RUN_ONNX_INTEGRATION` gate |
 | Qdrant | 1.19.1 (`C:/Users/Dahir/Tools/qdrant/qdrant.exe`), started for the run on 127.0.0.1 with throw-away storage, stopped afterwards |
 | PostgreSQL | 18.4 (`postgresql-x64-18` Windows service, port 5432), user `postgres`, with **pgvector 0.8.7** built from the official source tag `v0.8.7` with MSVC 14.52 (`nmake /F Makefile.win`, then `install`) |
-| Neo4j | Community **2026.10.2** (zip from `dist.neo4j.org`, SHA-256 checked against the published `.sha256`) on a Temurin 21.0.13 JRE (Neo4j 2026.x supports Java 21 and 25); Bolt on `localhost:7687`; no plugins |
+| Neo4j | Community **2026.10.2** (zip from `dist.neo4j.org`, SHA-256 checked against the published `.sha256`) on a Temurin 21.0.13 JRE for the full run (Neo4j 2026.x supports Java 21 and 25); Bolt on `localhost:7687`; no plugins. Re-run the same day on a **Temurin 25.0.5.1** JRE, which replaced the 21 runtime on this machine: `Neo4jGraphTenantTraversalTests` 1/1 |
 | Ollama | 0.40.18 at `localhost:11434` (`llama3.2`, `nomic-embed-text`) |
 | ONNX reranker | `bge-reranker-v2-m3`: `model.onnx` + `model.onnx_data` (fp32, 2,271,088,656 bytes, SHA-256 matching the Hugging Face LFS id) from `onnx-community/bge-reranker-v2-m3-ONNX`, the ONNX conversion of `BAAI/bge-reranker-v2-m3`; `sentencepiece.bpe.model` from `BAAI/bge-reranker-v2-m3` |
 

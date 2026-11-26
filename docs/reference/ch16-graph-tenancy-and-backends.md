@@ -67,7 +67,7 @@ over a stub `IChatClient` returning canned JSON (`tests/SmartDocs.UnitTests/Retr
 
 The live leg is `tests/SmartDocs.IntegrationTests/Neo4j/Neo4jGraphTenantTraversalTests.cs`,
 gated behind `RUN_NEO4J_INTEGRATION=1` plus `NEO4J_URI`, `NEO4J_USER` and `NEO4J_PASSWORD`. It
-passed on 2026-11-26 against a local Neo4j Community 2026.10.2 on a Temurin 21 JRE
+passed on 2026-11-26 against a local Neo4j Community 2026.10.2 on a Temurin 21 JRE, and again on Temurin 25
 ([live-matrix-2026-11-26.md](../qualification/live-matrix-2026-11-26.md)). That qualifies the
 tenant-scoped walk on one local server, not Neo4j AuraDB, the Container Apps deployment or
 capacity; run it against your own server before relying on it.
