@@ -66,14 +66,17 @@ over a stub `IChatClient` returning canned JSON (`tests/SmartDocs.UnitTests/Retr
 `GraphUnificationTests.cs`).
 
 The live leg is `tests/SmartDocs.IntegrationTests/Neo4j/Neo4jGraphTenantTraversalTests.cs`,
-gated behind `RUN_NEO4J_INTEGRATION=1` plus `NEO4J_URI`, `NEO4J_USER` and `NEO4J_PASSWORD`. The
-repository has no recorded run of it; treat the Neo4j adapter as written and compiled, not
-qualified, until you run it against your server.
+gated behind `RUN_NEO4J_INTEGRATION=1` plus `NEO4J_URI`, `NEO4J_USER` and `NEO4J_PASSWORD`. It
+passed on 2026-11-26 against a local Neo4j Community 2026.10.2 on a Temurin 21 JRE
+([live-matrix-2026-11-26.md](../qualification/live-matrix-2026-11-26.md)). That qualifies the
+tenant-scoped walk on one local server, not Neo4j AuraDB, the Container Apps deployment or
+capacity; run it against your own server before relying on it.
 
 ## Server notes
 
-`docs/local-setup.md` and the Azure template use Neo4j 5.26 Community, the long-term-support line
-(the final 5.x release; Neo4j states support until June 2028, checked 2026-11-25).
+The Azure template pins Neo4j 5.26 Community, the long-term-support line (the final 5.x release;
+Neo4j states support until June 2028, checked 2026-11-25); `docs/local-setup.md` accepts 5.26 or a
+2026.x release.
 Newer calendar-versioned Neo4j releases add a Cypher `SEARCH` clause (an alternative to the
 `db.index.fulltext.queryNodes` procedure the adapter calls, which is still supported) and
 property-based access control that can reference user tags. Neither is used by the adapter.

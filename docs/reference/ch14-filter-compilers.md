@@ -84,16 +84,18 @@ protected cases; each fixture declares one fact per case.
 | Fixture | Runs | Recorded live run |
 |---|---|---|
 | `InMemoryVectorStoreConformanceTests` (`tests/SmartDocs.UnitTests/VectorStores/`) | Every offline build. | Not applicable. |
-| `QdrantVectorStoreConformanceTests` (`tests/SmartDocs.IntegrationTests/Qdrant/`) | `RUN_QDRANT_INTEGRATION=1` and a Qdrant on `localhost:6334`. | The 2026-11-05 Qdrant record (ADR-0018, MAF 1.27.0 cohort) predates this fixture, which arrived in `911743c` (2026-11-19). That commit records 9 passed against a local Qdrant 1.19.1; the 1.28.0 cohort re-run on 2026-11-22 against Qdrant 1.19.1 passed 6/6 ([ch08-vector-store-notes.md](ch08-vector-store-notes.md)). Latest: 2026-11-25, Qdrant 1.19.1, all six passed inside the 16/16 `Category=RealQdrant` run ([live-matrix-2026-11-25.md](../qualification/live-matrix-2026-11-25.md)). No run against a Qdrant 1.20 server. |
+| `QdrantVectorStoreConformanceTests` (`tests/SmartDocs.IntegrationTests/Qdrant/`) | `RUN_QDRANT_INTEGRATION=1` and a Qdrant on `localhost:6334`. | The 2026-11-05 Qdrant record (ADR-0018, MAF 1.27.0 cohort) predates this fixture, which arrived in `911743c` (2026-11-19). That commit records 9 passed against a local Qdrant 1.19.1; the 1.28.0 cohort re-run on 2026-11-22 against Qdrant 1.19.1 passed 6/6 ([ch08-vector-store-notes.md](ch08-vector-store-notes.md)). 2026-11-25 and, latest, 2026-11-26, Qdrant 1.19.1: all six passed inside the 16/16 `Category=RealQdrant` run ([live-matrix-2026-11-26.md](../qualification/live-matrix-2026-11-26.md)). No run against a Qdrant 1.20 server. |
+| `PostgresVectorStoreConformanceTests` (`tests/SmartDocs.IntegrationTests/Postgres/`) | `RUN_POSTGRES_INTEGRATION=1` plus `POSTGRES_CONNECTION_STRING`, on a database that allows `CREATE EXTENSION vector`. | 2026-11-26, PostgreSQL 18.4 with pgvector 0.8.7: all six passed inside the 11/11 PostgreSQL run ([live-matrix-2026-11-26.md](../qualification/live-matrix-2026-11-26.md)). No managed PostgreSQL. |
 | `AzureAiSearchConformanceTests` (`tests/SmartDocs.IntegrationTests/AzureSearch/`) | `RUN_AZURE_SEARCH_INTEGRATION=1` plus `AZURE_SEARCH_ENDPOINT`. | None. Written and compiled, not qualified. |
 
-The pgvector path has no fixture here. `PostgresHybridRetriever` is a retriever, and
-`PostgresVectorStore` (the `IVectorStore` the pgvector generation provisioner opens, which shares
-`PostgresFilterCompiler`) has no conformance subclass. The hybrid SQL is checked offline by
-`PostgresHybridSqlTests` and live, behind `RUN_POSTGRES_INTEGRATION=1`, by
-`PostgresHybridRetrieverTests`. On 2026-11-25 those live tests failed with
-`0A000: extension "vector" is not available`: the local PostgreSQL 18.4 has no pgvector, so the
-pgvector path is not qualified ([live-matrix-2026-11-25.md](../qualification/live-matrix-2026-11-25.md)).
+`PostgresHybridRetriever` is a retriever, so it has no conformance subclass; it shares
+`PostgresFilterCompiler` with `PostgresVectorStore` (the `IVectorStore` the pgvector generation
+provisioner opens, covered above). The hybrid SQL is checked offline by `PostgresHybridSqlTests`
+and live, behind `RUN_POSTGRES_INTEGRATION=1`, by `PostgresHybridRetrieverTests`, which passed on
+2026-11-26 against PostgreSQL 18.4 with pgvector 0.8.7
+([live-matrix-2026-11-26.md](../qualification/live-matrix-2026-11-26.md)). On 2026-11-25, before
+pgvector was installed, they failed with `0A000: extension "vector" is not available`
+([live-matrix-2026-11-25.md](../qualification/live-matrix-2026-11-25.md)).
 Without its service a gated fact reports a skip, never a pass. See
 [production-readiness.md](../production-readiness.md) (level 4) for the current record.
 

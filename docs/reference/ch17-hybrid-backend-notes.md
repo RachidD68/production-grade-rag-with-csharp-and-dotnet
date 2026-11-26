@@ -68,8 +68,8 @@ belongs in its own project, measured against the classic adapter on the same cas
 
 | Adapter | Offline tests (every build) | Live test | Recorded live run |
 |---|---|---|---|
-| `PostgresHybridRetriever` | `tests/SmartDocs.UnitTests/Retrieval/PostgresHybridSqlTests.cs` (SQL text and bound parameters) | `tests/SmartDocs.IntegrationTests/Postgres/PostgresHybridRetrieverTests.cs`, `RUN_POSTGRES_INTEGRATION=1` plus `POSTGRES_CONNECTION_STRING` | 2026-11-25 against a local PostgreSQL 18.4: both tests failed with `0A000: extension "vector" is not available` (no pgvector on that server, nothing installed for the run). Not qualified. |
-| `QdrantHybridRetriever` | `tests/SmartDocs.UnitTests/VectorStores/QdrantHybridRetrieverContextTests.cs` (a fake gRPC server records the request) | `tests/SmartDocs.IntegrationTests/Qdrant/QdrantGenerationIntegrationTests.cs`, `RUN_QDRANT_INTEGRATION=1` | The 2026-11-05 Qdrant record (ADR-0018, MAF 1.27.0 cohort) predates the hybrid case, which arrived in `911743c` (2026-11-19) and `fd63bdd` (2026-11-20). One local run on 2026-11-22, 1.28.0 cohort, against Qdrant 1.19.1: every Qdrant-named integration test passed, 26/26 ([ch08-vector-store-notes.md](ch08-vector-store-notes.md)). On 2026-11-25, Qdrant 1.19.1: `Category=RealQdrant` 16/16, including the hybrid generation served by `QdrantHybridRetriever` and the reindex CLI building a `qdrant/hybrid/v1` generation that the hybrid retriever answers from ([live-matrix-2026-11-25.md](../qualification/live-matrix-2026-11-25.md)). No run against a Qdrant 1.20 server. |
+| `PostgresHybridRetriever` | `tests/SmartDocs.UnitTests/Retrieval/PostgresHybridSqlTests.cs` (SQL text and bound parameters) | `tests/SmartDocs.IntegrationTests/Postgres/PostgresHybridRetrieverTests.cs`, `RUN_POSTGRES_INTEGRATION=1` plus `POSTGRES_CONNECTION_STRING` | 2026-11-25 against a local PostgreSQL 18.4: both tests failed with `0A000: extension "vector" is not available` (no pgvector on that server). 2026-11-26, the same server with pgvector 0.8.7: both passed ([live-matrix-2026-11-26.md](../qualification/live-matrix-2026-11-26.md)). No managed PostgreSQL. |
+| `QdrantHybridRetriever` | `tests/SmartDocs.UnitTests/VectorStores/QdrantHybridRetrieverContextTests.cs` (a fake gRPC server records the request) | `tests/SmartDocs.IntegrationTests/Qdrant/QdrantGenerationIntegrationTests.cs`, `RUN_QDRANT_INTEGRATION=1` | The 2026-11-05 Qdrant record (ADR-0018, MAF 1.27.0 cohort) predates the hybrid case, which arrived in `911743c` (2026-11-19) and `fd63bdd` (2026-11-20). One local run on 2026-11-22, 1.28.0 cohort, against Qdrant 1.19.1: every Qdrant-named integration test passed, 26/26 ([ch08-vector-store-notes.md](ch08-vector-store-notes.md)). On 2026-11-25, Qdrant 1.19.1: `Category=RealQdrant` 16/16, including the hybrid generation served by `QdrantHybridRetriever` and the reindex CLI building a `qdrant/hybrid/v1` generation that the hybrid retriever answers from ([live-matrix-2026-11-25.md](../qualification/live-matrix-2026-11-25.md)); 16/16 again on 2026-11-26 ([live-matrix-2026-11-26.md](../qualification/live-matrix-2026-11-26.md)). No run against a Qdrant 1.20 server. |
 | `AzureAiSearchHybridRetriever` | `tests/SmartDocs.UnitTests/VectorStores/AzureAiSearchHybridContextTests.cs` | None for the hybrid adapter. `AzureAiSearchConformanceTests` covers the plain vector store behind `RUN_AZURE_SEARCH_INTEGRATION=1`. | None. |
 
 `tests/SmartDocs.UnitTests/Routing/AuthorizedRetrievalWiringTests.cs` checks offline that every
@@ -77,7 +77,7 @@ backend registered through `AddSmartDocsHybridRetriever` is wrapped in `Authoriz
 receives the context accessor. See [production-readiness.md](../production-readiness.md)
 (level 4) for the current record of every gate.
 
-## Generations for hybrid backends (updated 2026-11-25)
+## Generations for hybrid backends (updated 2026-11-26)
 
 Both former gaps are closed in code (CodeSample `edition-2` @ `bcfe0d8`); see the limitations
 table of [production-readiness.md](../production-readiness.md) for what remains unqualified.
@@ -87,9 +87,11 @@ table of [production-readiness.md](../production-readiness.md) for what remains 
   table `{alias}__{id}` per generation through `PostgresVectorStore`, with HNSW, GIN, chunk-id and
   tenant indexes, and drops it unless a `PostgresGenerationPointer` row still names it. The
   reindex tool selects it with `--postgres <connection | env:VARIABLE>` (pointer `postgres-row`).
-  Not live-qualified: on 2026-11-25 the local PostgreSQL 18.4 had no pgvector extension, so
-  `PostgresGenerationProvisionerIntegrationTests` failed at `CREATE EXTENSION`; the pointer row
-  test passed.
+  Live-tested on 2026-11-26 against PostgreSQL 18.4 with pgvector 0.8.7: the reindex provisioner
+  ran end to end (discover, build, validate, publish, pointer row moved)
+  ([live-matrix-2026-11-26.md](../qualification/live-matrix-2026-11-26.md)). On 2026-11-25, before
+  pgvector was installed, `PostgresGenerationProvisionerIntegrationTests` failed at
+  `CREATE EXTENSION`.
 - **Hybrid Qdrant generations.** The spec records the layout in `IndexFormatVersion`:
   `qdrant/hybrid/v1` is a named `dense` vector plus an IDF-modified `sparse` vector (what
   `QdrantHybridRetriever` queries), `qdrant/hnsw/v1` one unnamed dense vector. The reindex tool

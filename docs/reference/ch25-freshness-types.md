@@ -78,17 +78,15 @@ validation, `Stale`, or `Skipped` (the progress cursor already had it).
 
 ## Known gaps that touch this chapter
 
-These are summarized here and recorded in full in `docs/production-readiness.md`:
-
-- No pgvector generation provisioner (ADR-0021): the reindex job cannot build,
-  publish or collect a pgvector generation.
-- Incomplete Qdrant hybrid provisioning in the reindex tool:
-  `ReindexBackend.Select` constructs `QdrantGenerationIndexProvisioner` without
-  `QdrantHybridVectors`, so job-built generations are single-vector.
-- Cursorless erasure verification: `IVectorStore` has no cursor, so partial
-  erasures are verified one probe page at a time.
-- No cross-process cache eviction: a publish evicts dependent cache entries only
-  in the publishing process.
+The current list is `docs/production-readiness.md`. The four gaps recorded below
+on 2026-11-25 are closed in code (`edition-2` @ `bcfe0d8`): the reindex job builds
+pgvector generations (`--postgres`) and hybrid Qdrant generations, a store that
+implements `IVectorStoreScroll` verifies a partial erasure over every matching
+row, and the `postgres` invalidation bus carries evictions to other instances.
+The Qdrant and PostgreSQL paths passed against local servers on 2026-11-26
+([live-matrix-2026-11-26.md](../qualification/live-matrix-2026-11-26.md)). Azure
+AI Search has never run and has no scroll here, so a partial erasure there can
+end inconclusive.
 
 ## Known limits recorded on 2026-11-25
 

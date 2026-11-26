@@ -70,9 +70,11 @@ public sealed partial class LastSentenceIndexingStrategy : IIndexingStrategy
   `DisposeStoreAsync`, and is gated with `RequiresEnvFact` on its own connection-string variable
   (the repository's Postgres tests use `RUN_POSTGRES_INTEGRATION=1` plus `POSTGRES_CONNECTION_STRING`).
 - Since 2026-11-25 the repository ships its own `PostgresVectorStore`
-  (`src/SmartDocs.Retrieval/VectorStores/PostgresVectorStore.cs`). No conformance fixture covers it,
-  and it was not live-qualified on that date (the local PostgreSQL 18.4 had no pgvector), so compare
-  your adapter's choices with it rather than assume either is correct.
+  (`src/SmartDocs.Retrieval/VectorStores/PostgresVectorStore.cs`). Its conformance fixture
+  (`tests/SmartDocs.IntegrationTests/Postgres/PostgresVectorStoreConformanceTests.cs`) passed the six
+  cases against PostgreSQL 18.4 with pgvector 0.8.7 on 2026-11-26
+  ([live-matrix-2026-11-26.md](../qualification/live-matrix-2026-11-26.md)). Compare your adapter's
+  choices with it rather than assume either is correct.
 
 ## Capstone: LocalReference settings
 
