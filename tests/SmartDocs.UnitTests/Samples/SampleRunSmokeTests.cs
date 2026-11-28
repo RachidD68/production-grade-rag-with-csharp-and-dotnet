@@ -15,7 +15,8 @@ namespace SmartDocs.UnitTests.Samples;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Each run gets <c>OLLAMA_ENDPOINT=http://127.0.0.1:9</c> (a closed port) and no Azure,
+/// Each run gets <c>OLLAMA_ENDPOINT=http://127.0.0.1:9</c> (a closed port),
+/// <c>SmartDocs__Llm__Provider=Offline</c> for the samples built on <c>AddSmartDocsCore</c>, and no Azure,
 /// Cohere, Qdrant or Foundry settings, so a developer machine with a local Ollama runs
 /// the same offline path as CI.
 /// </para>
@@ -227,6 +228,7 @@ public sealed partial class SampleRunSmokeTests
 
         // The offline path, whatever runs on this machine.
         start.Environment["OLLAMA_ENDPOINT"] = "http://127.0.0.1:9";
+        start.Environment["SmartDocs__Llm__Provider"] = "Offline";
         foreach (var name in OnlineSettings)
         {
             start.Environment.Remove(name);

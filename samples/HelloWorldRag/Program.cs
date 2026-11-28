@@ -21,13 +21,14 @@ using RagInDotNet.Samples.HelloWorldRag;
 using SmartDocs.Core.DependencyInjection;
 
 // Pin ContentRoot to the binary directory so `dotnet run --project ...`
-// finds appsettings.json regardless of the caller's CWD.
+// finds appsettings.json regardless of the caller's CWD. The builder loads it
+// below environment variables and command-line arguments, so
+// SmartDocs__Llm__Provider=... (or --SmartDocs:Llm:Provider=...) overrides it.
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
     Args = args,
     ContentRootPath = AppContext.BaseDirectory,
 });
-builder.Configuration.AddJsonFile("appsettings.json", optional: false);
 
 // The Challenge exercise's no-result threshold: when the best match is too
 // weak, skip the LLM call and return a grounded "not enough information".

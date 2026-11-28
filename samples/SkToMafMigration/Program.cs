@@ -29,13 +29,14 @@ using RagInDotNet.Samples.SkToMafMigration;
 using SmartDocs.Core.DependencyInjection;
 
 // Pin ContentRoot to the binary directory so `dotnet run --project ...`
-// finds appsettings.json regardless of the caller's CWD.
+// finds appsettings.json regardless of the caller's CWD. The builder loads it
+// below environment variables and command-line arguments, so
+// SmartDocs__Llm__Provider=... (or --SmartDocs:Llm:Provider=...) overrides it.
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
     Args = args,
     ContentRootPath = AppContext.BaseDirectory,
 });
-builder.Configuration.AddJsonFile("appsettings.json", optional: false);
 builder.Services.AddSmartDocsCore(builder.Configuration);
 using var host = builder.Build();
 
