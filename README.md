@@ -1,12 +1,12 @@
 # Production-Grade RAG with C# and .NET
 
 <p align="center">
-  <img src="assets/cover-front.png" alt="Production-Grade RAG with C# and .NET — cover" width="420">
+  <img src="assets/cover-front.png" alt="Production-Grade RAG with C# and .NET, Second Edition — cover" width="420">
 </p>
 
 <p align="center"><strong>Building Retrieval-Augmented Generation Systems with C#, the Microsoft Agent Framework, and Azure</strong></p>
 
-<p align="center"><em>From a Hello-World retriever in ten minutes to an evaluated, secured, compliant RAG system running on Azure — in C# 14 and .NET 10.</em></p>
+<p align="center"><em>Second Edition — from a first measured baseline to a reproducible production capstone, with authorization at every boundary, in C# 14 and .NET 10.</em></p>
 
 <p align="center"><strong>📖 <a href="https://leanpub.com/production-graderagwithcsandnet">Read it on Leanpub</a> — pay what you want.</strong></p>
 
@@ -18,11 +18,11 @@
 
 **Retrieval-Augmented Generation** is how you make a language model answer from *your* documents instead of improvising from its training data. This book builds one production system — **Contoso SmartDocs** — across twenty-nine chapters, entirely in **C# 14 / .NET 10**, on the **Microsoft Agent Framework** and **Microsoft.Extensions.AI**.
 
-Across seven parts you go from a ten-minute Hello-World RAG through the whole pipeline — embeddings, chunking with Anthropic's Contextual Retrieval, multimodal content, vector databases, indexing, retrieval, reranking, and first-class SSE streaming — into query intelligence, graph and hybrid storage, and the modern design patterns: HyDE, RAPTOR, RAG-Fusion, Self-RAG, CRAG, Vectorless, GraphRAG, LazyGraphRAG, MCP-served retrieval, and multi-agent orchestration. The last third is the part most RAG books skip: evaluation, latency and cost, freshness and drift, security, trust and compliance, and a capstone that ships to Azure with Bicep, runbooks, and an eval gate in CI.
+Across seven parts you take a measured baseline before you tune anything, then build the whole pipeline — document contracts and reliable ingestion, embeddings, chunking with Contextual Retrieval, multimodal evidence, vector indexes, hybrid retrieval, reranking, context assembly with citations and streaming — put authorization across every boundary, and move on to graph and hybrid storage and the design patterns: measured enhancements such as HyDE, RAG-Fusion and CRAG, structural and vectorless retrieval, GraphRAG with deferred graph retrieval, MCP as a secure contract, and bounded agents. The last third is the part most RAG books skip: evaluation and release decisions, latency and cost, freshness and model migration, security testing, governance, five reproducible failure labs, and a capstone with named compositions, index generations, an Azure deployment shape (Bicep, alert rules, runbooks) and an eval gate in CI.
 
 Every code listing is anchored in a runnable project in this repository, every package is pinned centrally, and the whole solution builds warnings-as-errors with its full test suite green.
 
-> **Editions.** First-edition readers (MAF 1.20.0): use the [`edition-1`](../../tree/edition-1) branch, which also carries the [first-edition errata](../../blob/edition-1/ERRATA.md). This branch tracks the second edition, now in preparation, on **MAF 1.28.0**.
+> **Editions.** This branch is the **second edition** (MAF 1.28.0), also kept on [`edition-2`](../../tree/edition-2) and tagged [`v2.0.0`](../../tree/v2.0.0). First-edition readers (MAF 1.20.0): use the [`edition-1`](../../tree/edition-1) branch or the [`v1.0-maf-1.20.0`](../../tree/v1.0-maf-1.20.0) tag, which carry the [first-edition errata](../../blob/edition-1/ERRATA.md).
 
 ## What production-grade means here
 
@@ -62,7 +62,7 @@ SmartDocs is a reference architecture with production disciplines, not a turnkey
 | 28 | Production Failure Labs | VI |
 | 29 | The Reproducible Production Capstone | **VII — Capstone Project** |
 
-Nine appendices follow: worked exercise solutions, a design-pattern quick reference, a vector-database comparison, an embedding benchmark, a Python-to-.NET Rosetta stone, this repository's tour, a production debugging checklist, prompt-engineering patterns, and the math behind RAG.
+Nine appendices follow: worked exercise solutions, a design-pattern quick reference, a backend comparison workbook, an embedding experiment protocol, a Python-to-.NET Rosetta stone, this repository's tour, a debugging checklist, prompt-engineering patterns, and the math behind RAG.
 
 ---
 
