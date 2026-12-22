@@ -101,10 +101,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup .NET ${{ env.DOTNET_VERSION }}
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
@@ -124,21 +124,21 @@ jobs:
         run: dotnet pack -c Release -o packages
 
       - name: Upload API artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: api
           path: publish/api
           if-no-files-found: error
 
       - name: Upload MCP artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mcp
           path: publish/mcp
           if-no-files-found: error
 
       - name: Upload packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: packages
           path: packages
@@ -155,10 +155,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup .NET ${{ env.DOTNET_VERSION }}
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
@@ -179,10 +179,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup .NET ${{ env.DOTNET_VERSION }}
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
@@ -206,16 +206,16 @@ jobs:
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP_STAGING || 'rg-smartdocs-staging' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Download API artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: api
           path: publish/api
 
       - name: Azure login (OIDC)
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -224,7 +224,7 @@ jobs:
       # staging.bicepparam reads the API's Entra client id from SMARTDOCS_API_CLIENT_ID (a
       # repository variable): v2.0 tokens carry it as aud, so without it every token is rejected.
       - name: Provision infrastructure (Bicep)
-        uses: azure/cli@v2
+        uses: azure/cli@v3
         env:
           SMARTDOCS_API_CLIENT_ID: ${{ vars.SMARTDOCS_API_CLIENT_ID }}
           RESOURCE_GROUP: ${{ env.RESOURCE_GROUP }}
@@ -268,7 +268,7 @@ jobs:
             --src-path api.zip
 
       - name: Setup .NET ${{ env.DOTNET_VERSION }}
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
@@ -372,16 +372,16 @@ jobs:
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP_PROD || 'rg-smartdocs-prod' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Download API artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: api
           path: publish/api
 
       - name: Azure login (OIDC)
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -390,7 +390,7 @@ jobs:
       # prod.bicepparam reads the API's Entra client id from SMARTDOCS_API_CLIENT_ID (a
       # repository variable): v2.0 tokens carry it as aud, so without it every token is rejected.
       - name: Provision infrastructure (Bicep)
-        uses: azure/cli@v2
+        uses: azure/cli@v3
         env:
           SMARTDOCS_API_CLIENT_ID: ${{ vars.SMARTDOCS_API_CLIENT_ID }}
           RESOURCE_GROUP: ${{ env.RESOURCE_GROUP }}
@@ -432,7 +432,7 @@ jobs:
             --src-path api.zip
 
       - name: Setup .NET ${{ env.DOTNET_VERSION }}
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
