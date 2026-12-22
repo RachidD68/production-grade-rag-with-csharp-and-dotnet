@@ -192,10 +192,12 @@
          2.3.0 made McpClient.ServerInfo nullable; 2.3.1 fixed GHSA-x863-g495-4cjc
          (authenticated stateful sessions). 2.4.0 requires Microsoft.Extensions.AI.Abstractions
          >= 10.11.0 and Microsoft.Extensions.* >= 10.0.14 (met by the 10.0.15 pins).
+         2.4.1 (2026-12-04) is a serialization patch: annotated tool-result content,
+         schema-required nulls in structuredContent, sampling media base64. Same floors.
          See ADR-0019. -->
-    <PackageVersion Include="ModelContextProtocol" Version="2.4.0" />
-    <PackageVersion Include="ModelContextProtocol.Core" Version="2.4.0" />
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
+    <PackageVersion Include="ModelContextProtocol" Version="2.4.1" />
+    <PackageVersion Include="ModelContextProtocol.Core" Version="2.4.1" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
   </ItemGroup>
 
   <ItemGroup Label="CLI tooling">
@@ -214,6 +216,11 @@
          Microsoft.IdentityModel.* / System.IdentityModel.Tokens.Jwt come in
          transitively and are auto-pinned by CPM transitive pinning. -->
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <!-- Transitive of Microsoft.IdentityModel.Tokens 8.19.2 (via JwtBearer), which floors it
+         at 10.0.2. Pinned to 10.0.16 for GHSA-jhxf-6qff-p2jg / CVE-2026-128145 (.NET DoS,
+         2026-12-10; 10.0.0-10.0.15 affected), which otherwise fails restore under
+         NuGetAudit + TreatWarningsAsErrors. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup Label="Testing">
