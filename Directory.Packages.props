@@ -24,7 +24,7 @@
       accepted 2026-11-20; supersedes 0018, which stays the record of the 1.27 bump)
     -->
     <PackageVersion Include="Microsoft.Agents.AI" Version="1.28.0" />
-    <PackageVersion Include="Microsoft.Agents.AI.Abstractions" Version="1.28.0" />
+    <PackageVersion Include="Microsoft.Agents.AI.Abstractions" Version="1.29.0" />
     <PackageVersion Include="Microsoft.Agents.AI.Workflows" Version="1.28.0" />
     <!-- Foundry, A2A and Hosting.* are not pinned: no project consumes them, and a
          pin nothing references is untested. Add one only beside a sample that
@@ -45,7 +45,7 @@
          MEAI.OpenAI >= 10.11.0. The whole family takes the 10.11.1 servicing patch
          together (ADR-0019); 11.0.0 is not adopted (decision D-B). -->
     <PackageVersion Include="Microsoft.Extensions.AI" Version="10.11.1" />
-    <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.1" />
+    <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.1" />
   </ItemGroup>
 
